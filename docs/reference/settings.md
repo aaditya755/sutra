@@ -1,0 +1,86 @@
+# Settings (environment variables)
+
+Sutra reads its server settings from `SUTRA_*` environment variables. If a variable is missing or empty, the default is used. A bad value (for example, `SUTRA_TIMER_INTERVAL=fast`) stops the server at start with a config error.
+
+The source of truth is `internal/config/config.go`. `.env.example` shows the same values.
+
+## Server settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
+| `SUTRA_DATABASE_URL` | `postgres://sutra:sutra@localhost:5432/sutra?sslmode=disable` | Postgres connection string. Use `sslmode=require` or stricter outside local dev. |
+| `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the database pool, per server process |
+| `SUTRA_PAYLOAD_MAX` | `10485760` (10 MB) | Max size of one payload (request body, minus 64 KB of slack). Larger bodies get `413 PAYLOAD_TOO_LARGE`. |
+| `SUTRA_POLL_TIMEOUT` | `60s` | How long a worker's poll waits for a task before it gets `204`. Also the cap for `?wait=` on `GET workflow`. |
+| `SUTRA_WORKFLOW_TASK_LEASE` | `30s` | How long a worker may hold a workflow task without finishing it. After this, the reaper hands the task to another worker. |
+| `SUTRA_TIMER_INTERVAL` | `500ms` | How often the timer loop checks for due timers. Timers fire within about this time after they are due. |
+| `SUTRA_REAPER_INTERVAL` | `1s` | How often the reaper checks for expired leases |
+| `SUTRA_SHUTDOWN_GRACE` | `30s` | On SIGINT or SIGTERM, how long the server waits for in-flight HTTP requests before it stops |
+| `SUTRA_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn` or `error` |
+
+Durations use Go format: `500ms`, `30s`, `5m`, `1h`.
+
+## Payload settings (Phase 2)
+
+Big payloads go to Google Cloud Storage (GCS). See [Payloads and GCS](../concepts/payloads-and-gcs.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_PAYLOAD_INLINE_MAX` | `65536` (64 KB) | Payloads up to this size stay in Postgres. Bigger ones go to GCS. |
+| `SUTRA_GCS_BUCKET` | empty | Bucket for big payloads. Empty keeps everything in Postgres (dev only). |
+| `STORAGE_EMULATOR_HOST` | not set | Not read by Sutra's config. The Google Cloud client reads it. Set it to a fake GCS server (`host:port`) in local tests. Leave it unset in production. |
+
+Server auth to GCS uses Workload Identity or Application Default Credentials. There is no key setting.
+
+## Phase 3 settings: auth, schedules, archive, metrics
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_AUTH` | `on` | `on` requires an API key on every `/api/v1` call. `off` turns it off and makes every call a super admin. Use `off` only for local dev. Any other value stops the server. |
+| `SUTRA_BOOTSTRAP_ADMIN_KEY` | empty | When set, the server makes sure a super-admin key (name `bootstrap`) with this value exists at start. Must be at least 16 characters. Keep it in your secret store. Local compose uses `sutra_local_dev_admin_key`. |
+| `SUTRA_AUTH_CACHE_TTL` | `30s` | How long a key lookup is cached. A revoked key stops on its own replica at once, and on the others within this time. |
+| `SUTRA_SCHEDULER_INTERVAL` | `1s` | How often every replica checks for due schedules. |
+| `SUTRA_ARCHIVE_INTERVAL` | `10m` | How often the retention archiver runs. Only one replica does the work at a time. |
+| `SUTRA_METRICS_INTERVAL` | `15s` | How often each replica refreshes the database gauges on `/metrics` (queue backlog, open runs, blocked runs, lag). |
+
+Notes:
+- Retention (how many days closed runs stay in Postgres) is set per namespace with the API, not with a setting. The default is 30 days. See [Retention and archive](../concepts/retention-and-archive.md).
+- The archive needs `SUTRA_GCS_BUCKET`. Without it, closed runs are deleted with no copy. That is for dev only.
+- Example for tests: `SUTRA_ARCHIVE_INTERVAL=2s` and `SUTRA_AUTH_CACHE_TTL=1s` make the e2e tests run fast (see `deploy/compose/docker-compose.e2e.yml`).
+
+## Worker settings (SDK, not env vars)
+
+Workers do not read `SUTRA_*` variables. Their settings are Go options, set in code. See [Task queues, workers and leases](../concepts/queues-workers-leases.md).
+
+| Option | Default |
+|---|---|
+| `WorkerOptions.MaxConcurrentActivities` | 100 |
+| `WorkerOptions.MaxConcurrentWorkflowTasks` | 10 |
+| `WorkerOptions.ShutdownGrace` | 10s |
+| `WorkerOptions.WorkflowTaskHeartbeat` | 5s |
+| `WorkerOptions.MaxWorkflowTaskTime` | 1m |
+| `ClientOptions.RetryFor` | 2m |
+| `ClientOptions.Namespace` | `default` |
+
+## Example: a production-style setting block
+
+```bash
+SUTRA_HTTP_ADDR=:7233
+SUTRA_DATABASE_URL=postgres://sutra:CHANGE_ME@10.20.0.5:5432/sutra?sslmode=require
+SUTRA_DB_MAX_CONNS=40
+SUTRA_POLL_TIMEOUT=60s
+SUTRA_WORKFLOW_TASK_LEASE=30s
+SUTRA_TIMER_INTERVAL=500ms
+SUTRA_REAPER_INTERVAL=1s
+SUTRA_SHUTDOWN_GRACE=30s
+SUTRA_LOG_LEVEL=info
+```
+
+Do not commit real passwords. Keep them in your secret store.
+
+## Notes
+
+- `SUTRA_WORKFLOW_TASK_LEASE` and `SUTRA_SHUTDOWN_GRACE` are separate from the worker's `ShutdownGrace`. The worker's value controls when a worker gives up on its running activities. The server's value controls when the HTTP server stops.
+- If you change `SUTRA_POLL_TIMEOUT`, workers may see `204` after a different wait. This does not lose any work.
+- The server runs database migrations when it starts. You can also run them alone with `sutra migrate`.

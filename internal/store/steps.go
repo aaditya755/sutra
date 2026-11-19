@@ -1,0 +1,237 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+// StepRow is one row of the steps table (the journal).
+type StepRow struct {
+	RunID           uuid.UUID
+	Seq             int
+	Kind            string
+	Name            string
+	Status          string
+	Input           []byte
+	Output          []byte
+	Error           *api.Error
+	Options         *api.ActivityOptions
+	Attempt         int
+	Heartbeat       []byte
+	LastHeartbeatAt *time.Time
+	FireAt          *time.Time
+	SignalID        *int64
+	SeenTask        *int
+	CancelRequested bool
+	ChildRunID      *uuid.UUID
+	ScheduledAt     time.Time
+	StartedAt       *time.Time
+	ClosedAt        *time.Time
+}
+
+func (s *StepRow) API() api.Step {
+	out := api.Step{
+		Seq: s.Seq, Kind: s.Kind, Name: s.Name, Status: s.Status,
+		Input: s.Input, Output: s.Output, Error: s.Error, Attempt: s.Attempt,
+		Heartbeat: s.Heartbeat, LastHeartbeatAt: s.LastHeartbeatAt, FireAt: s.FireAt,
+		ScheduledAt: s.ScheduledAt, StartedAt: s.StartedAt, ClosedAt: s.ClosedAt,
+	}
+	if s.SignalID != nil {
+		out.SignalID = *s.SignalID
+	}
+	if s.SeenTask != nil {
+		out.SeenTask = *s.SeenTask
+	}
+	out.CancelRequested = s.CancelRequested
+	if s.ChildRunID != nil {
+		out.ChildRunID = s.ChildRunID.String()
+	}
+	return out
+}
+
+const stepCols = `run_id, seq, kind, name, status, input, output, error, options, attempt,
+	heartbeat, last_heartbeat_at, fire_at, signal_id, seen_task, cancel_requested, child_run_id,
+	scheduled_at, started_at, closed_at`
+
+func scanStep(row pgx.Row) (*StepRow, error) {
+	var s StepRow
+	var errJSON, optsJSON []byte
+	if err := row.Scan(&s.RunID, &s.Seq, &s.Kind, &s.Name, &s.Status, &s.Input, &s.Output, &errJSON, &optsJSON,
+		&s.Attempt, &s.Heartbeat, &s.LastHeartbeatAt, &s.FireAt, &s.SignalID, &s.SeenTask, &s.CancelRequested, &s.ChildRunID,
+		&s.ScheduledAt, &s.StartedAt, &s.ClosedAt); err != nil {
+		return nil, notFound(err)
+	}
+	s.Error = decodeErr(errJSON)
+	if len(optsJSON) > 0 {
+		var o api.ActivityOptions
+		if json.Unmarshal(optsJSON, &o) == nil {
+			s.Options = &o
+		}
+	}
+	return &s, nil
+}
+
+// Steps returns a run's journal in order.
+func (db *DB) Steps(ctx context.Context, runID uuid.UUID) ([]StepRow, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT `+stepCols+` FROM steps WHERE run_id = $1 ORDER BY seq`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StepRow
+	for rows.Next() {
+		s, err := scanStep(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
+func (t *Tx) GetStep(ctx context.Context, runID uuid.UUID, seq int) (*StepRow, error) {
+	return scanStep(t.tx.QueryRow(ctx, `SELECT `+stepCols+` FROM steps WHERE run_id = $1 AND seq = $2 FOR UPDATE`, runID, seq))
+}
+
+// InsertActivityStep journals a new activity and queues its first attempt.
+func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, input []byte, opts api.ActivityOptions) error {
+	optsJSON, _ := json.Marshal(opts)
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options)
+		VALUES ($1, $2, 'activity', $3, 'SCHEDULED', $4, $5)`, runID, seq, name, input, optsJSON); err != nil {
+		return err
+	}
+	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq) VALUES ($1, $2, 'activity', $3, $4)`,
+		ns, opts.Queue, runID, seq); err != nil {
+		return err
+	}
+	return t.notify(ctx, ns, opts.Queue, "activity")
+}
+
+// InsertTimerStep journals a timer and schedules it to fire after d.
+func (t *Tx) InsertTimerStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, d time.Duration) error {
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, fire_at)
+		VALUES ($1, $2, 'timer', $3, 'SCHEDULED', now() + ($4 * interval '1 millisecond'))`, runID, seq, name, d.Milliseconds()); err != nil {
+		return err
+	}
+	_, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq, ready_at)
+		VALUES ($1, '', 'timer', $2, $3, now() + ($4 * interval '1 millisecond'))`, ns, runID, seq, d.Milliseconds())
+	return err
+}
+
+// InsertClosedStep journals a step that finished inside workflow task n (a local
+// step or a consumed signal); task n already saw its result.
+func (t *Tx) InsertClosedStep(ctx context.Context, runID uuid.UUID, seq int, kind, name string, output []byte, e *api.Error, signalID *int64, n int) error {
+	status := api.StepCompleted
+	if e != nil {
+		status = api.StepFailed
+	}
+	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, output, error, signal_id, seen_task, started_at, closed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())`, runID, seq, kind, name, status, output, encodeErr(e), signalID, n)
+	return err
+}
+
+// InsertChildStep journals a child workflow start.
+func (t *Tx) InsertChildStep(ctx context.Context, runID uuid.UUID, seq int, workflowType string, input []byte, childRunID *uuid.UUID) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, child_run_id, started_at)
+		VALUES ($1, $2, 'child', $3, 'STARTED', $4, $5, now())`, runID, seq, workflowType, input, childRunID)
+	return err
+}
+
+// CloseStepIfOpen closes a step only if it is still open. Returns whether it changed.
+func (t *Tx) CloseStepIfOpen(ctx context.Context, runID uuid.UUID, seq int, status string, output []byte, e *api.Error) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `UPDATE steps SET status = $3, output = $4, error = $5, closed_at = now()
+		WHERE run_id = $1 AND seq = $2 AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELED')`, runID, seq, status, output, encodeErr(e))
+	return tag.RowsAffected() == 1, err
+}
+
+func (t *Tx) RequestStepCancel(ctx context.Context, runID uuid.UUID, seq int) error {
+	_, err := t.tx.Exec(ctx, `UPDATE steps SET cancel_requested = true WHERE run_id = $1 AND seq = $2`, runID, seq)
+	return err
+}
+
+// TaskForStep locks the task of an activity or timer step, if it still exists.
+func (t *Tx) TaskForStep(ctx context.Context, runID uuid.UUID, seq int) (*TaskRow, error) {
+	return scanTask(t.tx.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks WHERE run_id = $1 AND seq = $2 AND kind <> 'workflow' FOR UPDATE`, runID, seq))
+}
+
+// MoveUnconsumedSignals moves signals nobody received yet to another run (continue-as-new).
+func (t *Tx) MoveUnconsumedSignals(ctx context.Context, from, to uuid.UUID) error {
+	_, err := t.tx.Exec(ctx, `UPDATE signals SET run_id = $2, seen_task = NULL WHERE run_id = $1 AND consumed_seq IS NULL`, from, to)
+	return err
+}
+
+// CloseStep marks a step COMPLETED or FAILED.
+func (t *Tx) CloseStep(ctx context.Context, runID uuid.UUID, seq int, output []byte, e *api.Error) error {
+	status := api.StepCompleted
+	if e != nil {
+		status = api.StepFailed
+	}
+	_, err := t.tx.Exec(ctx, `UPDATE steps SET status = $3, output = $4, error = $5, closed_at = now()
+		WHERE run_id = $1 AND seq = $2`, runID, seq, status, output, encodeErr(e))
+	return err
+}
+
+// MarkStepRetrying puts a failed activity attempt back to SCHEDULED and keeps the last error for visibility.
+func (t *Tx) MarkStepRetrying(ctx context.Context, runID uuid.UUID, seq int, e *api.Error) error {
+	_, err := t.tx.Exec(ctx, `UPDATE steps SET status = 'SCHEDULED', error = $3 WHERE run_id = $1 AND seq = $2`,
+		runID, seq, encodeErr(e))
+	return err
+}
+
+// Now returns the database clock (the one clock all replicas agree on).
+func (t *Tx) Now(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	err := t.tx.QueryRow(ctx, `SELECT now()`).Scan(&now)
+	return now, err
+}
+
+// ---- signals ----
+
+// InsertSignal adds a signal to the run's mailbox. Returns false if a signal
+// with the same request ID was already stored (a retried call).
+func (t *Tx) InsertSignal(ctx context.Context, runID uuid.UUID, name string, payload []byte, requestID *string) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `INSERT INTO signals (run_id, name, payload, request_id) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (run_id, request_id) WHERE request_id IS NOT NULL DO NOTHING`, runID, name, payload, requestID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ConsumeSignal marks a signal as read at a journal seq and returns its payload.
+func (t *Tx) ConsumeSignal(ctx context.Context, runID uuid.UUID, signalID int64, seq int) (name string, payload []byte, err error) {
+	err = t.tx.QueryRow(ctx, `UPDATE signals SET consumed_seq = $3 WHERE id = $1 AND run_id = $2 AND consumed_seq IS NULL
+		RETURNING name, payload`, signalID, runID, seq).Scan(&name, &payload)
+	return name, payload, notFound(err)
+}
+
+// AllSignals returns every signal of a run, oldest first (replay needs consumed ones too).
+func (db *DB) AllSignals(ctx context.Context, runID uuid.UUID) ([]api.Signal, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT id, name, payload, coalesce(seen_task, 0), coalesce(consumed_seq, 0)
+		FROM signals WHERE run_id = $1 ORDER BY id`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.Signal{}
+	for rows.Next() {
+		var s api.Signal
+		if err := rows.Scan(&s.ID, &s.Name, &s.Payload, &s.SeenTask, &s.ConsumedSeq); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// SetChildRun points a parent's child step at a new run (after the child continued as new).
+func (t *Tx) SetChildRun(ctx context.Context, parent uuid.UUID, seq int, child uuid.UUID) error {
+	_, err := t.tx.Exec(ctx, `UPDATE steps SET child_run_id = $3 WHERE run_id = $1 AND seq = $2`, parent, seq, child)
+	return err
+}

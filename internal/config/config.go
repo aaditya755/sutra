@@ -1,0 +1,114 @@
+// Package config reads server settings from environment variables.
+// Every setting and its default is listed in .env.example and docs/reference/settings.md.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	HTTPAddr          string
+	DatabaseURL       string
+	DBMaxConns        int32
+	PayloadMax        int           // max bytes for any single payload
+	PayloadInlineMax  int           // payloads up to this size stay in Postgres; bigger ones go to GCS
+	GCSBucket         string        // bucket for big payloads ("" = keep everything inline; dev only)
+	PollTimeout       time.Duration // how long a long poll waits for a task
+	WorkflowTaskLease time.Duration // how long a worker may hold a workflow task without finishing it
+	TimerInterval     time.Duration // how often due timers are checked
+	ReaperInterval    time.Duration // how often expired leases are checked
+	ShutdownGrace     time.Duration
+	SchedulerInterval time.Duration // how often due schedules are checked
+	ArchiveInterval   time.Duration // how often the retention archiver runs
+	MetricsInterval   time.Duration // how often database gauges are refreshed
+	AuthOff           bool          // SUTRA_AUTH=off: no API keys (local dev only)
+	AuthCacheTTL      time.Duration // how long key lookups are cached
+	BootstrapAdminKey string        // ensures a super-admin key with this value exists
+	LogLevel          string
+}
+
+func Load() (Config, error) {
+	c := Config{
+		HTTPAddr:    env("SUTRA_HTTP_ADDR", ":7233"),
+		DatabaseURL: env("SUTRA_DATABASE_URL", "postgres://sutra:sutra@localhost:5432/sutra?sslmode=disable"),
+		LogLevel:    env("SUTRA_LOG_LEVEL", "info"),
+	}
+	var err error
+	if c.DBMaxConns, err = envInt32("SUTRA_DB_MAX_CONNS", 20); err != nil {
+		return c, err
+	}
+	if c.PayloadMax, err = envInt("SUTRA_PAYLOAD_MAX", 10<<20); err != nil {
+		return c, err
+	}
+	if c.PayloadInlineMax, err = envInt("SUTRA_PAYLOAD_INLINE_MAX", 64<<10); err != nil {
+		return c, err
+	}
+	c.GCSBucket = env("SUTRA_GCS_BUCKET", "")
+	switch a := env("SUTRA_AUTH", "on"); a {
+	case "on":
+	case "off":
+		c.AuthOff = true
+	default:
+		return c, fmt.Errorf("SUTRA_AUTH must be on or off, got %q", a)
+	}
+	c.BootstrapAdminKey = env("SUTRA_BOOTSTRAP_ADMIN_KEY", "")
+	for _, d := range []struct {
+		key  string
+		def  time.Duration
+		dest *time.Duration
+	}{
+		{"SUTRA_POLL_TIMEOUT", 60 * time.Second, &c.PollTimeout},
+		{"SUTRA_WORKFLOW_TASK_LEASE", 30 * time.Second, &c.WorkflowTaskLease},
+		{"SUTRA_TIMER_INTERVAL", 500 * time.Millisecond, &c.TimerInterval},
+		{"SUTRA_REAPER_INTERVAL", time.Second, &c.ReaperInterval},
+		{"SUTRA_SHUTDOWN_GRACE", 30 * time.Second, &c.ShutdownGrace},
+		{"SUTRA_SCHEDULER_INTERVAL", time.Second, &c.SchedulerInterval},
+		{"SUTRA_ARCHIVE_INTERVAL", 10 * time.Minute, &c.ArchiveInterval},
+		{"SUTRA_METRICS_INTERVAL", 15 * time.Second, &c.MetricsInterval},
+		{"SUTRA_AUTH_CACHE_TTL", 30 * time.Second, &c.AuthCacheTTL},
+	} {
+		if *d.dest, err = envDuration(d.key, d.def); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+func env(k, def string) string {
+	if v, ok := os.LookupEnv(k); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(k string, def int) (int, error) {
+	v := env(k, "")
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", k, err)
+	}
+	return n, nil
+}
+
+func envInt32(k string, def int32) (int32, error) {
+	n, err := envInt(k, int(def))
+	return int32(n), err
+}
+
+func envDuration(k string, def time.Duration) (time.Duration, error) {
+	v := env(k, "")
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", k, err)
+	}
+	return d, nil
+}

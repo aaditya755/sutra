@@ -1,0 +1,454 @@
+// Package engine holds Sutra's core rules: starting runs, signals, handing out
+// tasks, applying workflow commands, retrying activities and closing runs.
+// Every state change happens inside one database transaction (store.InTx).
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/payload"
+	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+// Error codes returned to API callers.
+const (
+	CodeNotFound       = "NOT_FOUND"
+	CodeAlreadyStarted = "ALREADY_STARTED"
+	CodeLeaseLost      = "LEASE_LOST" // the caller no longer owns this task (expired, or the run closed)
+	CodeBadRequest     = "BAD_REQUEST"
+	CodeConflict       = "CONFLICT"
+)
+
+// Error is an engine error with a code the API maps to an HTTP status.
+type Error struct {
+	Code string
+	Msg  string
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Msg }
+
+func errf(code, format string, a ...any) *Error {
+	return &Error{Code: code, Msg: fmt.Sprintf(format, a...)}
+}
+
+type Engine struct {
+	DB                *store.DB
+	Log               *slog.Logger
+	WorkflowTaskLease time.Duration
+	Payloads          *payload.Store // nil = keep every payload inline
+
+	knownNS sync.Map // namespaces this replica already made sure exist
+}
+
+// EnsureNamespace creates the namespace row on first use (cached per replica).
+func (e *Engine) EnsureNamespace(ctx context.Context, ns string) error {
+	if _, ok := e.knownNS.Load(ns); ok {
+		return nil
+	}
+	if err := e.DB.EnsureNamespace(ctx, ns); err != nil {
+		return err
+	}
+	e.knownNS.Store(ns, true)
+	return nil
+}
+
+// CodePayloadTooLarge is returned when a payload is over the size limit.
+const CodePayloadTooLarge = "PAYLOAD_TOO_LARGE"
+
+// put stores a payload inline or in GCS and returns what goes into Postgres.
+func (e *Engine) put(ctx context.Context, ns string, b []byte) ([]byte, error) {
+	if len(b) == 0 {
+		return b, nil
+	}
+	out, err := e.Payloads.Put(ctx, ns, b)
+	if errors.Is(err, payload.ErrTooLarge) {
+		return nil, errf(CodePayloadTooLarge, "payload of %d bytes is over the limit", len(b))
+	}
+	return out, err
+}
+
+// get turns a stored payload back into the real bytes.
+func (e *Engine) get(ctx context.Context, b []byte) ([]byte, error) {
+	if !payload.IsRef(b) {
+		return b, nil
+	}
+	return e.Payloads.Get(ctx, b)
+}
+
+// Resolve turns one stored payload into the real bytes.
+func (e *Engine) Resolve(ctx context.Context, b []byte) ([]byte, error) { return e.get(ctx, b) }
+
+// ResolveRun replaces payload references in a run with the real payloads.
+func (e *Engine) ResolveRun(ctx context.Context, r *api.Run) error {
+	var err error
+	if r.Input, err = e.get(ctx, r.Input); err != nil {
+		return err
+	}
+	if r.Result, err = e.get(ctx, r.Result); err != nil {
+		return err
+	}
+	r.State, err = e.get(ctx, r.State)
+	return err
+}
+
+// ResolveStep replaces payload references in a step with the real payloads.
+func (e *Engine) ResolveStep(ctx context.Context, s *api.Step) error {
+	var err error
+	if s.Input, err = e.get(ctx, s.Input); err != nil {
+		return err
+	}
+	if s.Output, err = e.get(ctx, s.Output); err != nil {
+		return err
+	}
+	s.Heartbeat, err = e.get(ctx, s.Heartbeat)
+	return err
+}
+
+// ---- client calls ----
+
+// StartWorkflow creates a run and queues its first workflow task. If the run is in a
+// full concurrency group it is created as QUEUED and starts when a slot frees up.
+func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWorkflowRequest) (api.StartWorkflowResponse, error) {
+	if req.WorkflowID == "" || req.WorkflowType == "" || req.Queue == "" {
+		return api.StartWorkflowResponse{}, errf(CodeBadRequest, "workflow_id, workflow_type and queue are required")
+	}
+	if err := e.EnsureNamespace(ctx, ns); err != nil {
+		return api.StartWorkflowResponse{}, err
+	}
+	var err error
+	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
+		return api.StartWorkflowResponse{}, err
+	}
+	var resp api.StartWorkflowResponse
+	attempt := func() error {
+		return e.DB.InTx(ctx, func(tx *store.Tx) error {
+			// A retried call with the same request ID returns the run it already created.
+			if req.RequestID != "" {
+				if r, err := tx.FindRunByRequestID(ctx, ns, req.WorkflowID, req.RequestID); err == nil {
+					resp = api.StartWorkflowResponse{RunID: r.RunID.String(), Started: false}
+					return nil
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+			}
+			if r, err := tx.LockOpenRun(ctx, ns, req.WorkflowID); err == nil {
+				return errf(CodeAlreadyStarted, "workflow %q is already running (run %s)", req.WorkflowID, r.RunID)
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err := checkReusePolicy(ctx, tx, ns, req); err != nil {
+				return err
+			}
+			run := &store.RunRow{RunID: uuid.New(), NS: ns, WorkflowID: req.WorkflowID, WorkflowType: req.WorkflowType,
+				Queue: req.Queue, Input: req.Input, Tags: req.Tags, Priority: req.Priority}
+			if req.RequestID != "" {
+				run.RequestID = &req.RequestID
+			}
+			if req.ConcurrencyKey != "" {
+				run.ConcurrencyKey = &req.ConcurrencyKey
+			}
+			if err := e.createRun(ctx, tx, run); err != nil {
+				return err
+			}
+			resp = api.StartWorkflowResponse{RunID: run.RunID.String(), Started: true}
+			return nil
+		})
+	}
+	err = attempt()
+	if store.IsUniqueViolation(err) {
+		// Two starts raced for the same workflow ID. Run again: we now see the winner.
+		err = attempt()
+	}
+	return resp, err
+}
+
+// createRun inserts a run as RUNNING (with its first workflow task) or as QUEUED
+// when its concurrency group is full.
+func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow) error {
+	run.Status = api.StatusRunning
+	if run.ConcurrencyKey != nil {
+		limit, running, err := tx.LockGroup(ctx, run.NS, *run.ConcurrencyKey)
+		if err != nil {
+			return err
+		}
+		if limit >= 0 && running >= limit {
+			run.Status = api.StatusQueued
+		}
+	}
+	if err := tx.InsertRun(ctx, run); err != nil {
+		return err
+	}
+	if run.Status == api.StatusRunning {
+		return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
+	}
+	return nil
+}
+
+func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.StartWorkflowRequest) error {
+	policy := req.ReusePolicy
+	if policy == "" || policy == api.ReuseAllowDuplicate {
+		return nil
+	}
+	last, err := tx.LatestClosedRunStatus(ctx, ns, req.WorkflowID)
+	if err != nil || last == "" {
+		return err
+	}
+	switch policy {
+	case api.ReuseRejectDuplicate:
+		return errf(CodeAlreadyStarted, "workflow %q already ran (last status %s) and reuse policy is REJECT_DUPLICATE", req.WorkflowID, last)
+	case api.ReuseAllowDuplicateFailedOnly:
+		if last == api.StatusCompleted {
+			return errf(CodeAlreadyStarted, "workflow %q already completed and reuse policy is ALLOW_DUPLICATE_FAILED_ONLY", req.WorkflowID)
+		}
+		return nil
+	default:
+		return errf(CodeBadRequest, "unknown reuse_policy %q", policy)
+	}
+}
+
+// Signal stores a signal in the open run's mailbox and wakes the workflow.
+// A QUEUED run keeps the signal until it starts.
+func (e *Engine) Signal(ctx context.Context, ns, workflowID string, req api.SignalRequest) error {
+	if req.Name == "" || req.Name == api.CancelSignal {
+		return errf(CodeBadRequest, "a signal name is required (and %q is reserved)", api.CancelSignal)
+	}
+	var err error
+	if req.Payload, err = e.put(ctx, ns, req.Payload); err != nil {
+		return err
+	}
+	return e.DB.InTx(ctx, func(tx *store.Tx) error {
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		if err != nil {
+			return err
+		}
+		return e.addSignal(ctx, tx, run, req.Name, req.Payload, req.RequestID)
+	})
+}
+
+func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow, name string, payload []byte, requestID string) error {
+	var reqID *string
+	if requestID != "" {
+		reqID = &requestID
+	}
+	inserted, err := tx.InsertSignal(ctx, run.RunID, name, payload, reqID)
+	if err != nil || !inserted || run.Status != api.StatusRunning {
+		return err // !inserted: a retried call; already stored
+	}
+	return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
+}
+
+// Cancel asks a workflow to stop. The workflow code sees the request (its context is
+// canceled), can clean up, and closes as CANCELED. A QUEUED run is canceled at once.
+func (e *Engine) Cancel(ctx context.Context, ns, workflowID, reason string) error {
+	return e.DB.InTx(ctx, func(tx *store.Tx) error {
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		if err != nil {
+			return err
+		}
+		return e.requestCancel(ctx, tx, run, reason)
+	})
+}
+
+func (e *Engine) requestCancel(ctx context.Context, tx *store.Tx, run *store.RunRow, reason string) error {
+	if run.Status == api.StatusQueued {
+		return e.closeRun(ctx, tx, run, api.StatusCanceled, nil, &api.Error{Type: "Canceled", Message: reason}, closeOpts{})
+	}
+	payload := []byte(fmt.Sprintf("%q", reason))
+	return e.addSignal(ctx, tx, run, api.CancelSignal, payload, "sutra-cancel")
+}
+
+// Terminate force-closes an open run. Pending activities lose their lease on the next heartbeat.
+func (e *Engine) Terminate(ctx context.Context, ns, workflowID, reason string) error {
+	return e.DB.InTx(ctx, func(tx *store.Tx) error {
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		if err != nil {
+			return err
+		}
+		return e.closeRun(ctx, tx, run, api.StatusTerminated, nil, &api.Error{Type: "Terminated", Message: reason}, closeOpts{})
+	})
+}
+
+// RetryTask makes a waiting workflow task (e.g. of a BLOCKED run) run again now, instead of after its backoff.
+func (e *Engine) RetryTask(ctx context.Context, ns, workflowID string) error {
+	return e.DB.InTx(ctx, func(tx *store.Tx) error {
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		if err != nil {
+			return err
+		}
+		return tx.RetryWorkflowTaskNow(ctx, ns, run.Queue, run.RunID)
+	})
+}
+
+// SetConcurrencyLimit creates or changes a concurrency group and starts QUEUED runs that now fit.
+func (e *Engine) SetConcurrencyLimit(ctx context.Context, ns, key string, maxRunning int) error {
+	if key == "" || maxRunning < 0 {
+		return errf(CodeBadRequest, "key is required and max_running must be >= 0")
+	}
+	return e.DB.InTx(ctx, func(tx *store.Tx) error {
+		if err := tx.UpsertGroup(ctx, ns, key, maxRunning); err != nil {
+			return err
+		}
+		return e.promote(ctx, tx, ns, key)
+	})
+}
+
+// GetRun returns a run by run ID, or the newest run for the workflow ID.
+func (e *Engine) GetRun(ctx context.Context, ns, workflowID, runID string) (*store.RunRow, error) {
+	var r *store.RunRow
+	var err error
+	if runID != "" {
+		id, perr := uuid.Parse(runID)
+		if perr != nil {
+			return nil, errf(CodeBadRequest, "bad run_id")
+		}
+		r, err = e.DB.GetRun(ctx, id)
+		if err == nil && (r.NS != ns || r.WorkflowID != workflowID) {
+			err = store.ErrNotFound
+		}
+	} else {
+		r, err = e.DB.LatestRun(ctx, ns, workflowID)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errf(CodeNotFound, "workflow %q not found", workflowID)
+	}
+	return r, err
+}
+
+// ---- closing runs ----
+
+type closeOpts struct {
+	keepSlot   bool // continue-as-new: the next run takes over the concurrency slot
+	skipParent bool // don't report to the parent (continue-as-new, or the parent is closing us)
+}
+
+// closeRun closes a run and applies every consequence in the same transaction:
+// its tasks are removed, its children follow their parent-close policy, its parent
+// learns the result, and its concurrency slot goes to the next QUEUED run.
+func (e *Engine) closeRun(ctx context.Context, tx *store.Tx, run *store.RunRow, status string, result []byte, failure *api.Error, o closeOpts) error {
+	wasRunning := run.Status == api.StatusRunning
+	if err := tx.SetRunClosed(ctx, run.RunID, status, result, failure); err != nil {
+		return err
+	}
+	metrics.RunsClosed.WithLabelValues(status).Inc()
+	run.Status = status
+
+	children, err := tx.OpenChildren(ctx, run.RunID)
+	if err != nil {
+		return err
+	}
+	for i := range children {
+		c := &children[i]
+		policy := api.ParentCloseTerminate
+		if c.ParentClosePolicy != nil && *c.ParentClosePolicy != "" {
+			policy = *c.ParentClosePolicy
+		}
+		switch policy {
+		case api.ParentCloseAbandon:
+		case api.ParentCloseRequestCancel:
+			if err := e.requestCancel(ctx, tx, c, "parent closed"); err != nil {
+				return err
+			}
+		default:
+			if err := e.closeRun(ctx, tx, c, api.StatusTerminated, nil,
+				&api.Error{Type: "Terminated", Message: "parent workflow closed"}, closeOpts{skipParent: true}); err != nil {
+				return err
+			}
+		}
+	}
+
+	if run.ParentRunID != nil && run.ParentSeq != nil && !o.skipParent {
+		parent, err := tx.LockRun(ctx, *run.ParentRunID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && parent.Status == api.StatusRunning {
+			stepStatus, stepErr := api.StepCompleted, (*api.Error)(nil)
+			if status != api.StatusCompleted {
+				stepStatus = api.StepFailed
+				stepErr = &api.Error{Type: "ChildWorkflowFailed", Message: fmt.Sprintf("child %s %s", run.WorkflowID, status)}
+				if failure != nil {
+					stepErr = &api.Error{Type: failure.Type, Message: fmt.Sprintf("child %s %s: %s", run.WorkflowID, status, failure.Message),
+						NonRetryable: failure.NonRetryable}
+				}
+			}
+			changed, err := tx.CloseStepIfOpen(ctx, parent.RunID, *run.ParentSeq, stepStatus, result, stepErr)
+			if err != nil {
+				return err
+			}
+			if changed {
+				if err := tx.EnqueueWorkflowTask(ctx, parent.NS, parent.Queue, parent.RunID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if wasRunning && run.ConcurrencyKey != nil && !o.keepSlot {
+		return e.promote(ctx, tx, run.NS, *run.ConcurrencyKey)
+	}
+	return nil
+}
+
+// promote starts QUEUED runs of a concurrency group while it has free slots.
+func (e *Engine) promote(ctx context.Context, tx *store.Tx, ns, key string) error {
+	limit, running, err := tx.LockGroup(ctx, ns, key)
+	if err != nil {
+		return err
+	}
+	free := 1000
+	if limit >= 0 {
+		free = limit - running
+	}
+	if free <= 0 {
+		return nil
+	}
+	next, err := tx.NextQueued(ctx, ns, key, free)
+	if err != nil {
+		return err
+	}
+	for i := range next {
+		r := &next[i]
+		if err := tx.SetRunStatus(ctx, r.RunID, api.StatusRunning); err != nil {
+			return err
+		}
+		if err := tx.EnqueueWorkflowTask(ctx, r.NS, r.Queue, r.RunID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- small helpers ----
+
+func (e *Engine) lockOpenRun(ctx context.Context, tx *store.Tx, ns, workflowID string) (*store.RunRow, error) {
+	run, err := tx.LockOpenRun(ctx, ns, workflowID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errf(CodeNotFound, "no running workflow %q", workflowID)
+	}
+	return run, err
+}
+
+func parseToken(s string) (uuid.UUID, error) {
+	t, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.Nil, errf(CodeBadRequest, "bad lease_token")
+	}
+	return t, nil
+}
+
+func leaseLost(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		metrics.LeaseLost.Inc()
+		return errf(CodeLeaseLost, "task not found or lease expired")
+	}
+	return err
+}

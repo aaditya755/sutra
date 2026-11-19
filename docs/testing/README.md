@@ -1,0 +1,107 @@
+# Test plan
+
+Sutra is a reliability engine, so tests are about proving **no run is lost, done twice by mistake, or stuck**, even when things break.
+
+## Three levels
+
+| Level | Where | Runs with | What it proves |
+|---|---|---|---|
+| Unit | `*_test.go` next to code | `make test` | Logic is right (retry math, cron parsing, replay matching) |
+| End-to-end | `test/e2e/` | `make e2e` | The real server + Postgres + workers in Docker behave right, including when things fail |
+| Load | `test/load/` | `make load` | It stays correct and fast under heavy load, and while things fail |
+
+## End-to-end: the failure cases every feature is checked against
+
+| # | Case | Expected |
+|---|---|---|
+| F1 | Kill a worker in the middle of an activity | Activity retried on another worker; run completes |
+| F2 | Kill a worker in the middle of a workflow task | Task re-delivered after lease; no step repeated wrongly |
+| F3 | Pause a worker (zombie), then let it send a late result | Late result rejected; newer result kept |
+| F4 | Kill a server replica while workers poll | Workers move to the other replica; nothing lost |
+| F5 | Stop all server replicas for 1 minute | Runs resume after; nothing lost |
+| F6 | Restart Postgres | Short errors, then everything resumes; nothing lost |
+| F7 | Same start / signal / API call sent twice | Only one effect |
+| F8 | Activity times out (start-to-close, heartbeat) | Retried per policy; fails cleanly when attempts run out |
+| F9 | Non-retryable error | Fails at once, no retries |
+| F10 | Timer due while all servers were down | Fires right after they come back |
+| F11 | Rolling restart of workers during long activities | Handover in seconds (lease release), not minutes |
+| F12 | Code change that breaks replay | Run goes BLOCKED, not FAILED; resumes after fix |
+
+## Load scenarios
+
+| # | Scenario | Pass rule |
+|---|---|---|
+| L1 | Many short workflows (3 activities each), steady rate | Target throughput reached; p99 task pickup under 1s |
+| L2 | 100k+ sleeping runs (timers) waking together | All wake; timer lag under 5s |
+| L3 | Long activities with heartbeats at scale | No false lease expiries |
+| L4 | L1 while killing workers and a server replica every 30s | 0 lost, 0 stuck, duplicates only where at-least-once allows |
+| L5 | Signal storm to the same runs | All signals consumed once, in order |
+
+Every run checks a **ledger**: each workflow writes what it did to a side table. After the test, a checker compares the ledger with what was started. Any lost, stuck or wrongly duplicated run fails the test.
+
+## Phase 2 cases
+
+Phase 2 adds these end-to-end cases. Each one is a test in `test/e2e/phase2_test.go`.
+
+| # | Case | Expected |
+|---|---|---|
+| P1 | Two parallel branches finish in the opposite order to how they started | Replay follows the first order. No `NonDeterminism`, ever. |
+| P2 | Select with a cancel scope (pause and resume) | Pause cancels the running activity. It learns on a heartbeat and stops. Resume starts a new one. |
+| P3 | A timer raced against a signal | The signal wins. The timer is canceled. |
+| P4 | Child workflows: result, failure, parent-close policies | Each policy does what it says. |
+| P5 | Cancel a workflow from outside | Its activity is canceled, it runs cleanup, and it closes `CANCELED`. |
+| P6 | Continue-as-new | One workflow ID, many runs. `Get` follows the chain. |
+| P7 | `GetVersion` | Old in-flight runs keep the old path. New runs take the new one. |
+| P8 | Incompatible code | The run goes BLOCKED, not FAILED. `RetryWorkflowTask` resumes it at once after the fix. |
+| P9 | Tags (search) and live state | Search finds the run. State is readable with no worker running. |
+| P10 | Concurrency groups | Never more than the limit running. The rest wait as `QUEUED`. |
+| P11 | Queue limits | Max running activities, pause and unpause, and max rate are all enforced. |
+| P12 | Slow workflow code | Code slower than the task lease keeps its lease through heartbeats. No second worker takes it. |
+| P13 | Big payloads | Over the 1 KB inline limit in e2e, they go to GCS and come back intact (input, activity result, signal, workflow result). |
+
+Phase 2 load scenarios:
+
+| # | Scenario | Pass rule |
+|---|---|---|
+| L3 | 600 long activities (20s each, heartbeat timeout 3s) all at once | No false lease expiries (no retries from a lease that should have held). |
+| L6 | 1,500 runs in a concurrency group with a limit of 40 | Never more than 40 `RUNNING` at once. All runs finish. |
+
+## Phase 3 cases
+
+Phase 3 adds these end-to-end cases. Each one is a test in `test/e2e/phase3_test.go`.
+
+| # | Case | Expected |
+|---|---|---|
+| A1 | Auth and roles | Missing or bad key gets 401. Each role does only its part. A key works only in its namespace. A revoked key stops working. |
+| S1 | Schedule with SKIP overlap | An interval schedule never overlaps its runs, and counts the skipped fires. |
+| S2 | BUFFER_ONE overlap | The next run starts right after the current one finishes. |
+| S3 | Pause, trigger, resume | Pause stops fires. Trigger starts a run now. Resume fires again. |
+| S4 | Exactly once per fire, 2 replicas | Every fire starts exactly one run (1 per second, not 2). |
+| S5 | Catch-up window after a full outage | Fires missed while every server was down are caught up only inside the window. Older ones are skipped. |
+| R1 | Retention archive to GCS | Closed runs past retention are written to GCS, recorded, and deleted from Postgres. |
+| M1 | Metrics and console | `/metrics` exports the Sutra metrics. The console is served at `/sutra-con/`. |
+| M2 | Console and API under `/sutra-con` | Through nginx with 2 replicas: deep links load, assets come from every replica with long cache, a missing asset gets 404, API auth, write and delete work under the prefix, internal endpoints are not exposed, old `/ui` links redirect, and other methods get 405. |
+
+More load scenarios:
+
+| # | Scenario | Pass rule |
+|---|---|---|
+| L7 | Rolling deploy under load: each replica gets a graceful SIGTERM (stop signal) one at a time, 2 rounds, while starts continue | No lost, stuck or duplicate runs |
+| L8 | Postgres restarts twice under load (like a Cloud SQL failover, a switch to a standby copy) | No lost or stuck runs; no duplicate runs |
+
+## Capacity tests
+
+Run with `test/capacity/run.sh dev` or `test/capacity/run.sh prod` (pod values, then e2e, L1 to L8, step load C and L9). Compare setups with `test/capacity/sweep.sh` (a list of `replicas:cpus:mem[:pgcpus]`).
+
+| # | Scenario | Pass rule |
+|---|---|---|
+| C | Step load: fixed start rate per 30s step, rising until it falls behind twice | Safe = all starts accepted, completions >= 90% of rate, backlog small, p99 < 10s. Afterwards every run must finish with 0 lost, stuck or duplicate runs. |
+| L9 | 200,000 sleeping workflows parked, then the same probe | Pass = same latency as without the parked runs |
+
+## Results
+Each run is saved in `results/` as `YYYY-MM-DD-<suite>.md` with the version, machine, settings and numbers.
+
+- [2026-11-17 e2e (Phase 1)](results/2026-11-17-e2e.md)
+- [2026-11-17 load (Phase 1)](results/2026-11-17-load.md)
+- [2026-11-17 e2e (Phase 2)](results/2026-11-17-e2e-phase2.md): 28/28 passed
+- [2026-11-17 load (Phase 2)](results/2026-11-17-load-phase2.md): L1 to L6 passed

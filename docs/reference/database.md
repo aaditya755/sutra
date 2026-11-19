@@ -1,0 +1,272 @@
+# Database (Postgres)
+
+Postgres is the only place Sutra keeps state. Every change happens in one transaction. The schema is in `migrations/0001_init.sql`. Almost all SQL lives in `internal/store/`. The one exception is the `LISTEN` connection in `internal/matcher/`, which wakes waiting workers.
+
+Phase 1 made four tables. Phase 2 adds two more (`concurrency_groups` and `queues`) and new columns on `runs`, `steps` and `signals`. Phase 3 adds four more (`namespaces`, `api_keys`, `schedules`, `archived_runs`) and a `schedule_id` column on `runs`. The migration files are `migrations/0001_init.sql`, `migrations/0002_phase2.sql` and `migrations/0003_phase3.sql`. A table named `schema_migrations` is made by the migration runner.
+
+## Locking rule
+
+From the package comment in `internal/store/db.go`:
+
+> A transaction that changes a run's state locks the run row first, then its task rows, then its step rows. Background loops lock runs with SKIP LOCKED so they never wait. Claims and heartbeats touch only a task row (then its step), never a run row.
+
+Why it matters: if every transaction locks in the same order, two transactions cannot wait on each other forever (a deadlock). Background loops (timers, reaper) use `SKIP LOCKED`. They skip runs that another replica is working on, and try again next time.
+
+If Postgres still reports a deadlock (`40P01`) or a serialization failure (`40001`), Sutra retries the transaction up to 4 times.
+
+## `runs`
+
+One row per workflow run. A run is one execution of a workflow ID.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `run_id` | uuid, primary key | The run's unique ID |
+| `ns` | text | Namespace (for example `default`) |
+| `workflow_id` | text | Your workflow ID |
+| `workflow_type` | text | Name of the workflow function, for example `OrderWorkflow` |
+| `queue` | text | Queue whose workers run the workflow |
+| `status` | text | `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED` or `CONTINUED_AS_NEW` |
+| `request_id` | text, optional | The start call's `request_id`. Used to make start calls safe to retry. |
+| `input` | bytea | The workflow input, as JSON bytes |
+| `result` | bytea | The output, once `COMPLETED` |
+| `error` | jsonb | Why the run `FAILED` or was `TERMINATED` (`type`, `message`, `non_retryable`) |
+| `task_error` | jsonb | The last workflow-task error. The run stays `RUNNING` while it is set. Cleared when a task succeeds. |
+| `created_at` | timestamptz | When the run started |
+| `updated_at` | timestamptz | When the row last changed |
+| `closed_at` | timestamptz | When the run closed (null while `RUNNING` or `QUEUED`) |
+| `task_count` | int | Workflow tasks finished so far. The next task's number is this + 1. |
+| `parent_run_id` | uuid, optional | Child runs: the parent run |
+| `parent_seq` | int, optional | Child runs: the parent's step seq for this child |
+| `parent_close_policy` | text, optional | Child runs: `TERMINATE`, `REQUEST_CANCEL` or `ABANDON` |
+| `tags` | jsonb | Search tags. Default `{}`. |
+| `state` | bytea, optional | The last value saved with `SetState` |
+| `versions` | jsonb | `GetVersion` choices: change ID to version. Default `{}`. |
+| `concurrency_key` | text, optional | The concurrency group of the run |
+| `priority` | int | Higher starts first among `QUEUED` runs of a group. Default 0. |
+| `continued_from` | uuid, optional | The run this one continued (continue-as-new) |
+
+Indexes:
+
+| Index | Columns | Rule | Used for |
+|---|---|---|---|
+| `runs_open_workflow_id` | `(ns, workflow_id)` | **Unique**, only where `status` is `RUNNING` or `QUEUED` | Makes sure only one open run exists per workflow ID |
+| `runs_by_workflow_id` | `(ns, workflow_id, created_at DESC)` | | Finding the newest run of a workflow ID |
+| `runs_by_status` | `(ns, status, created_at DESC)` | | Listing runs by status |
+| `runs_queued` | `(ns, concurrency_key, priority DESC, created_at)` | Only where `QUEUED` | Picking the next queued run of a group |
+| `runs_group_running` | `(ns, concurrency_key)` | Only where `RUNNING` and a key is set | Counting running runs in a group |
+| `runs_open_children` | `(parent_run_id)` | Only where a parent is set and the run is open | Closing children when a parent closes |
+| `runs_tags` | `tags` (GIN) | | Searching by tags |
+
+## `steps`
+
+The journal. One row per durable call a workflow makes (activity, timer, local step, or signal).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `run_id` | uuid | The run. Deleted with the run (`ON DELETE CASCADE`). |
+| `seq` | int | The call's sequence number in the run: 1, 2, 3, ... |
+| `kind` | text | `activity`, `timer`, `local`, `signal` or `child` |
+| `name` | text | Activity name, timer name (`timer`), local step name, signal name, or child workflow type |
+| `status` | text | `SCHEDULED`, `STARTED`, `COMPLETED`, `FAILED` or `CANCELED` |
+| `input` | bytea | Activity input |
+| `output` | bytea | Result: activity output, local step output, timer (none), or the signal payload |
+| `error` | jsonb | Last error. For an activity that is retrying, this is the last failed attempt. |
+| `options` | jsonb | Activity options: queue, timeouts, retry policy |
+| `attempt` | int | Attempt number of the current or last try. 0 before the first claim. |
+| `heartbeat` | bytea | Details from the last heartbeat |
+| `last_heartbeat_at` | timestamptz | Time of the last heartbeat |
+| `fire_at` | timestamptz | Timers only: when the timer fires |
+| `signal_id` | bigint | Signal steps only: the `signals.id` that was received |
+| `scheduled_at` | timestamptz | When the call was journaled. Used for `ScheduleToClose`. |
+| `started_at` | timestamptz | When the current attempt started |
+| `closed_at` | timestamptz | When the step finished (`COMPLETED`, `FAILED` or `CANCELED`) |
+| `seen_task` | int, optional | The workflow task number that first saw this step's result. Keeps replay in order. |
+| `cancel_requested` | boolean | An activity was asked to cancel (it learns on its next heartbeat) |
+| `child_run_id` | uuid, optional | Child steps: the child run's ID |
+
+Primary key: `(run_id, seq)`. Each seq exists once per run. A second write with the same seq fails with `409 CONFLICT`.
+
+## `tasks`
+
+The work queue. A row exists only while there is work to hand out, or work in progress. When the work is done, the row is deleted. Timer rows are deleted when they fire.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | bigserial, primary key | Task ID. Sent to workers as `task_id`. |
+| `ns` | text | Namespace |
+| `queue` | text | Queue name. Empty (`''`) for timers, because the server fires them. |
+| `kind` | text | `workflow`, `activity` or `timer` |
+| `run_id` | uuid | The run. Deleted with the run. |
+| `seq` | int | The step's seq. 0 for workflow tasks. |
+| `ready_at` | timestamptz | The task can be claimed from this time on. Used for timers and retry waits. |
+| `attempt` | int | Try number of this task. Starts at 1. Goes up on each failure. |
+| `rerun` | boolean | Set when something new happened while a workflow task was leased. The task runs again after the current worker finishes. |
+| `lease_token` | uuid, optional | The fencing token. Null when the task is not leased. |
+| `lease_owner` | text, optional | Worker identity that holds the lease (for debugging) |
+| `lease_expires_at` | timestamptz, optional | When the lease runs out. The reaper looks at this. |
+| `attempt_deadline` | timestamptz, optional | Activities: end of this attempt (`StartToClose`) |
+| `heartbeat_ms` | bigint, optional | Activities: heartbeat timeout in milliseconds. Null if none. |
+| `created_at` | timestamptz | When the row was made |
+
+Indexes:
+
+| Index | Columns | Rule | Used for |
+|---|---|---|---|
+| `tasks_one_workflow_task` | `(run_id)` | **Unique**, only where `kind = 'workflow'` | At most one workflow task per run |
+| `tasks_one_per_step` | `(run_id, seq)` | **Unique**, only where `kind <> 'workflow'` | At most one activity or timer task per step |
+| `tasks_ready` | `(ns, queue, kind, ready_at)` | Only where `lease_token IS NULL` | Finding the next ready task to claim |
+| `tasks_leased` | `(lease_expires_at)` | Only where `lease_token IS NOT NULL` | The reaper finding expired leases |
+| `tasks_leased_by_queue` | `(ns, queue, kind)` | Only where `lease_token IS NOT NULL` | Counting running activities for queue limits |
+
+Claiming uses `FOR UPDATE SKIP LOCKED`. So many workers can claim at once, and no two get the same task.
+
+## `signals`
+
+The mailbox. One row per signal sent to a run.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | bigserial, primary key | Signal ID. Gives the order: lower IDs were sent first. |
+| `run_id` | uuid | The run it was sent to. Deleted with the run. |
+| `name` | text | Signal name, for example `approve` |
+| `payload` | bytea | The payload, as JSON bytes |
+| `request_id` | text, optional | The request's `request_id`. Used to store a retried send only once. |
+| `consumed_seq` | int, optional | The seq of the journal step that received it. Null while unread. |
+| `seen_task` | int, optional | The workflow task number that first saw this signal |
+| `created_at` | timestamptz | When the signal arrived |
+
+Indexes:
+
+| Index | Columns | Rule | Used for |
+|---|---|---|---|
+| `signals_unconsumed` | `(run_id, id)` | Only where `consumed_seq IS NULL` | Finding unread signals in order |
+| `signals_request_id` | `(run_id, request_id)` | **Unique**, only where `request_id IS NOT NULL` | Dropping duplicate sends |
+
+When a workflow receives a signal, `consumed_seq` is set in the same transaction that writes the journal step. The update only happens if `consumed_seq` is still null. So a signal is received only once.
+
+## `concurrency_groups`
+
+Limits for concurrency groups. A run with a `concurrency_key` counts against its group. A group with no row has no limit.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text | Namespace |
+| `key` | text | The group key, for example `batch:acme` |
+| `max_running` | int | Max runs of the group in `RUNNING` at once. 0 or more. |
+| `updated_at` | timestamptz | When the limit last changed |
+
+Primary key: `(ns, key)`.
+
+## `queues`
+
+Limits for activity tasks on a queue. A queue with no row has no limits.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text | Namespace |
+| `name` | text | Queue name |
+| `max_running` | int, optional | Max activity tasks leased at once. Null means no limit. |
+| `max_rate` | double, optional | Max activity tasks started per second. Null means no limit. |
+| `burst` | int | Token bucket size for `max_rate`. Default 1. |
+| `tokens` | double | Tokens left in the bucket at `tokens_at` |
+| `tokens_at` | timestamptz | When `tokens` was last updated |
+| `paused` | boolean | `true` stops new activity starts on this queue |
+| `updated_at` | timestamptz | When the limits last changed |
+
+Primary key: `(ns, name)`.
+
+## `namespaces`
+
+One row per namespace. Made on first use, or by the migration for namespaces that already had runs.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `name` | text, primary key | Namespace name, for example `billing` |
+| `retention_days` | int | Days a closed run stays in Postgres before it is archived. Default 30. Must be 1 or more. |
+| `created_at` | timestamptz | When it was made |
+| `updated_at` | timestamptz | When retention last changed |
+
+The migration also adds a row named `default`.
+
+## `api_keys`
+
+API keys. Only a SHA-256 hash of each key is stored. The key itself is shown once, when it is created.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | uuid, primary key | Key ID, used to revoke it |
+| `ns` | text | Namespace. `*` means every namespace (super admin). |
+| `name` | text | A label, for example `invoice-service` |
+| `role` | text | `admin`, `client` or `worker` |
+| `prefix` | text | The first characters of the key, so people can recognise it in lists |
+| `hash` | bytea, unique | SHA-256 of the key. Looked up on every call (cached for `SUTRA_AUTH_CACHE_TTL`). |
+| `created_at` | timestamptz | When it was made |
+| `last_used_at` | timestamptz, optional | Last time it was used. Updated about once per cache period, not on every call. |
+| `revoked_at` | timestamptz, optional | Set when revoked. A revoked key is rejected. |
+
+Index: `api_keys_ns (ns, created_at DESC)`.
+
+## `schedules`
+
+One row per schedule. The scheduler reads the rows that are due.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns`, `id` | text | Primary key together. `id` is the schedule ID. |
+| `spec` | jsonb | Cron or interval, timezone, jitter, start and end times |
+| `overlap` | text | `SKIP` (default), `BUFFER_ONE`, `ALLOW_ALL`, `CANCEL_OTHER` or `TERMINATE_OTHER` |
+| `catchup_ms` | bigint | Catch-up window in milliseconds. Default 1 hour. |
+| `paused` | boolean | `true` stops fires |
+| `note` | text | Why it was paused, or any note you add. A bad spec found at fire time writes `paused by Sutra: ...` here. |
+| `action` | jsonb | What each fire starts: workflow type, queue, input, tags, concurrency key, priority |
+| `next_nominal_at` | timestamptz | Next fire time (the one used in the workflow ID) |
+| `next_fire_at` | timestamptz | When that fire actually starts (nominal time plus jitter) |
+| `last_fire_at` | timestamptz | When the last run was started |
+| `last_workflow_id` | text | Workflow ID of the last run |
+| `buffered` | int | `BUFFER_ONE` only: 1 when a fire waits for the open run to finish |
+| `fires_total` | bigint | Runs started, including manual triggers |
+| `skipped_total` | bigint | Fires not started (overlap, or missed beyond the catch-up window) |
+| `created_at`, `updated_at` | timestamptz | When it was made and last changed |
+
+Indexes:
+- `schedules_due (next_fire_at)` where not paused and next fire is set. The scheduler uses it.
+- `schedules_buffered (ns, id)` where `buffered > 0`.
+
+## `archived_runs`
+
+An index of runs moved to GCS. One row per archived run. The archive file itself is in GCS. See [Retention and archive](../concepts/retention-and-archive.md).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `run_id` | uuid, primary key | The archived run |
+| `ns`, `workflow_id` | text | Where the run was |
+| `workflow_type` | text | Workflow type |
+| `status` | text | Final status |
+| `created_at`, `closed_at` | timestamptz | When it started and closed |
+| `object` | text, optional | GCS object name. Empty means the run was deleted with no copy (dev without a bucket). |
+| `archived_at` | timestamptz | When it was archived |
+
+Index: `archived_runs_wid (ns, workflow_id, closed_at DESC)`. Used by `GET .../workflows/{wid}/archived`.
+
+## Changes to `runs`
+
+- `schedule_id` (text, optional): the schedule that started the run. Set only for scheduled runs.
+- Index `runs_by_schedule (ns, schedule_id, created_at DESC)`, for scheduled runs only.
+- Index `runs_closed_at (ns, closed_at)`, for closed runs only. The archiver uses it to find runs past retention.
+
+## `schema_migrations`
+
+Made by the migration runner (`internal/store/migrate.go`), not by a migration file.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `version` | text, primary key | Migration file name without `.sql`, for example `0001_init` |
+| `applied_at` | timestamptz | When it ran |
+
+The runner takes a Postgres advisory lock (ID `7233_0001`), so only one process migrates at a time. Each file runs in its own transaction. Old migration files must not change. Add a new numbered file instead.
+
+## Notes
+
+- Timestamps use `timestamptz`. Sutra uses the database clock (`now()`) for every time that matters, so replicas agree.
+- Payloads are `bytea` (raw JSON bytes). Payloads up to `SUTRA_PAYLOAD_INLINE_MAX` (64 KB) are kept inline. Bigger ones go to GCS, and the column holds a reference that starts with a zero byte. See [Payloads and GCS](../concepts/payloads-and-gcs.md).
+- When a run closes, its `tasks` rows are deleted. Its `runs`, `steps` and `signals` rows stay until retention passes. Then the archiver writes the run to GCS, adds a row to `archived_runs`, and deletes the run. Its steps and signals go with it (`ON DELETE CASCADE`). See [Retention and archive](../concepts/retention-and-archive.md).

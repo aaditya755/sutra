@@ -1,0 +1,93 @@
+# Metrics and alerts
+
+Sutra exports Prometheus metrics at `GET /metrics` on every server replica. The endpoint is not behind an API key, so keep it inside your network.
+
+Alert rules are in `deploy/prometheus/sutra-alerts.yml`. For what to do when an alert fires, see [Operating Sutra](../guides/operating.md).
+
+## How to read the numbers
+
+Two kinds of metrics:
+
+- **Counters** (values that only go up) are counted **per replica**. To get the total, use `sum` across replicas, for example `sum(rate(sutra_tasks_claimed_total[5m]))`.
+- **Database gauges** (values that come from Postgres) are the **same on every replica**. Use `max`, not `sum`, or you count each value twice.
+
+Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (default 15 seconds).
+
+## Metrics
+
+### Requests
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_http_requests_total` | counter | `route`, `code` | API calls, by route pattern and status code. |
+| `sutra_http_request_duration_seconds` | histogram | `route` | How long each call takes. Long polls are not counted. |
+
+### Tasks and workflows
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_tasks_claimed_total` | counter | `kind` | Tasks handed to workers. `kind` is `workflow` or `activity`. |
+| `sutra_workflow_tasks_total` | counter | `result` | Workflow tasks finished. `result` is `completed`, or the failure type. |
+| `sutra_activity_attempts_total` | counter | `result` | Activity attempts finished: `completed`, `retried`, `failed` or `canceled`. |
+| `sutra_leases_expired_total` | counter | `kind` | Tasks whose worker died or stalled, so the lease ran out. |
+| `sutra_stale_results_rejected_total` | counter | none | Results rejected because the worker no longer held the lease. |
+| `sutra_timers_fired_total` | counter | none | Durable timers fired. |
+| `sutra_runs_closed_total` | counter | `status` | Runs closed, by final status. |
+| `sutra_pollers_waiting` | gauge | `ns`, `queue`, `kind` | Worker long polls waiting on this replica. |
+
+### Schedules and retention
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_schedule_runs_started_total` | counter | none | Runs started by schedules. |
+| `sutra_archived_runs_total` | counter | `result` | Closed runs moved out of Postgres. `result` is `ok` or `error`. |
+| `sutra_archiver_last_success_timestamp_seconds` | gauge | none | When the archiver last finished a pass with no errors. |
+
+### Queues and runs (from the database, same on every replica)
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_queue_ready_tasks` | gauge | `ns`, `queue`, `kind` | Tasks ready and waiting for a worker. |
+| `sutra_queue_oldest_ready_seconds` | gauge | `ns`, `queue`, `kind` | Age of the oldest waiting task. |
+| `sutra_queue_running_tasks` | gauge | `ns`, `queue`, `kind` | Tasks leased by workers right now. |
+| `sutra_runs_open` | gauge | `ns`, `status` | Open runs, by status (`RUNNING`, `QUEUED`). |
+| `sutra_runs_blocked` | gauge | `ns` | Runs BLOCKED because their code no longer matches their journal. |
+| `sutra_timer_lag_seconds` | gauge | none | How late the most overdue unfired timer is. |
+| `sutra_schedule_lag_seconds` | gauge | none | How late the most overdue schedule fire is. |
+
+## Example queries
+
+```promql
+# API error rate (5xx) over 5 minutes
+sum(rate(sutra_http_requests_total{code=~"5.."}[5m]))
+  / clamp_min(sum(rate(sutra_http_requests_total[5m])), 1)
+
+# Oldest waiting activity task, per queue
+max by (ns, queue) (sutra_queue_oldest_ready_seconds{kind="activity"})
+
+# Archived runs per minute, by result
+sum by (result) (rate(sutra_archived_runs_total[5m])) * 60
+```
+
+## Alert rules
+
+All rules are in `deploy/prometheus/sutra-alerts.yml`. Route them to Slack with Alertmanager.
+
+| Alert | Severity | Fires when | Means |
+|---|---|---|---|
+| `SutraQueueHasNoWorkers` | critical | Tasks wait for 5 min and no worker is polling that queue | No worker is running for this queue. |
+| `SutraBacklogOld` | warning | The oldest waiting task is over 5 min old, for 5 min | Workers are too slow or too few. |
+| `SutraRunsBlocked` | critical | Any run is BLOCKED for 2 min | Code no longer matches a run's journal. |
+| `SutraTimerLag` | critical | A timer is over 60 s late, for 2 min | Timers are not firing on time. |
+| `SutraScheduleLag` | critical | A schedule fire is over 120 s late, for 2 min | Schedules are not firing on time. |
+| `SutraServerErrors` | warning | Over 5% of API calls return 5xx, for 5 min | Often a database problem. |
+| `SutraManyLeaseExpiries` | warning | Over 50 leases expire in 10 min, for 10 min | Workers are crashing, or the heartbeat timeout is too short. |
+| `SutraArchiverStuck` | warning | No successful archiver pass for over 1 hour, for 15 min | Retention is not running, so Postgres keeps growing. |
+| `SutraDown` | critical | No Sutra server is up (`up{job="sutra"}`), for 2 min | Every replica is down or not scraped. |
+
+`SutraDown` needs a Prometheus scrape job named `sutra`. Other alerts do not depend on the job name.
+
+## See also
+
+- [Operating Sutra](../guides/operating.md): what to do for each alert.
+- [Settings](settings.md): `SUTRA_METRICS_INTERVAL` and `SUTRA_ARCHIVE_INTERVAL`.

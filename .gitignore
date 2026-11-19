@@ -1,0 +1,12 @@
+bin/
+.env
+web/node_modules/
+web/dist/
+test/load/out/
+*.test
+coverage.out
+.DS_Store
+test/e2e/last-run.log
+internal/ui/dist/*
+!internal/ui/dist/placeholder.html
+/worker

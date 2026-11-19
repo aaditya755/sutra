@@ -1,0 +1,146 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { REFRESH_MS } from "../../constants/api";
+import { useNamespace } from "../namespace/namespaceStore";
+import { workflowsApi, type WorkflowFilters } from "./api";
+import { isOpen } from "./status";
+import type { SignalRequest, StartWorkflowRequest } from "../../types/sutra.types";
+
+export const workflowKeys = {
+  all: (ns: string) => ["workflows", ns] as const,
+  list: (ns: string, f: WorkflowFilters) => ["workflows", ns, "list", f] as const,
+  one: (ns: string, wid: string) => ["workflows", ns, "one", wid] as const,
+  run: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "run", runId ?? ""] as const,
+  history: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "history", runId ?? ""] as const,
+  runs: (ns: string, wid: string) => ["workflows", ns, "one", wid, "runs"] as const,
+  children: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "children", runId ?? ""] as const,
+  signals: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "signals", runId ?? ""] as const,
+  archived: (ns: string, wid: string) => ["workflows", ns, "one", wid, "archived"] as const,
+};
+
+export function useWorkflows(filters: WorkflowFilters) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.list(ns, filters),
+    queryFn: () => workflowsApi.list(ns, filters),
+    select: (d) => d.runs ?? [],
+    enabled: !!ns,
+    placeholderData: keepPreviousData,
+    refetchInterval: REFRESH_MS.list,
+  });
+}
+
+/** The run itself, refreshed every few seconds while it is still open. */
+export function useRun(wid: string, runId?: string) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.run(ns, wid, runId),
+    queryFn: () => workflowsApi.get(ns, wid, runId),
+    enabled: !!ns && !!wid,
+    refetchInterval: (q) => (q.state.data && isOpen(q.state.data.status) ? REFRESH_MS.openRun : false),
+  });
+}
+
+export function useHistory(wid: string, runId: string | undefined, live: boolean) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.history(ns, wid, runId),
+    queryFn: () => workflowsApi.history(ns, wid, runId),
+    enabled: !!ns && !!wid,
+    refetchInterval: live ? REFRESH_MS.openRun : false,
+  });
+}
+
+export function useRunsOfWorkflow(wid: string, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.runs(ns, wid),
+    queryFn: () => workflowsApi.runs(ns, wid),
+    select: (d) => d.runs ?? [],
+    enabled: enabled && !!ns && !!wid,
+  });
+}
+
+export function useChildren(wid: string, runId: string | undefined, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.children(ns, wid, runId),
+    queryFn: () => workflowsApi.children(ns, wid, runId),
+    select: (d) => d.runs ?? [],
+    enabled: enabled && !!ns && !!wid,
+  });
+}
+
+export function useSignals(wid: string, runId: string | undefined, live: boolean, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.signals(ns, wid, runId),
+    queryFn: () => workflowsApi.signals(ns, wid, runId),
+    select: (d) => d.signals ?? [],
+    enabled: enabled && !!ns && !!wid,
+    refetchInterval: live ? REFRESH_MS.openRun : false,
+  });
+}
+
+export function useArchivedRuns(wid: string, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.archived(ns, wid),
+    queryFn: () => workflowsApi.archived(ns, wid),
+    select: (d) => d.runs ?? [],
+    enabled: enabled && !!ns && !!wid,
+  });
+}
+
+export function useStartWorkflow() {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: StartWorkflowRequest) => workflowsApi.start(ns, body),
+    onSuccess: (res, body) => {
+      toast.success(res.started ? `Started workflow ${body.workflow_id}` : `Workflow ${body.workflow_id} was already started by this request`);
+      void qc.invalidateQueries({ queryKey: workflowKeys.all(ns) });
+    },
+  });
+}
+
+/** Signal, cancel, terminate and retry: each refreshes this workflow afterwards. */
+export function useWorkflowActions(wid: string) {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: workflowKeys.one(ns, wid) });
+    void qc.invalidateQueries({ queryKey: ["workflows", ns, "list"] });
+    void qc.invalidateQueries({ queryKey: ["stats", ns] });
+  };
+  return {
+    signal: useMutation({
+      mutationFn: (body: SignalRequest) => workflowsApi.signal(ns, wid, body),
+      onSuccess: (_d, body) => {
+        toast.success(`Signal "${body.name}" sent`);
+        refresh();
+      },
+    }),
+    cancel: useMutation({
+      mutationFn: (reason: string) => workflowsApi.cancel(ns, wid, reason),
+      onSuccess: () => {
+        toast.success("Cancel requested. The workflow will close as soon as its code handles it.");
+        refresh();
+      },
+    }),
+    terminate: useMutation({
+      mutationFn: (reason: string) => workflowsApi.terminate(ns, wid, reason),
+      onSuccess: () => {
+        toast.success("Workflow terminated");
+        refresh();
+      },
+    }),
+    retryTask: useMutation({
+      mutationFn: () => workflowsApi.retryTask(ns, wid),
+      onSuccess: () => {
+        toast.success("Retry requested. A worker will run the workflow task again.");
+        refresh();
+      },
+    }),
+  };
+}

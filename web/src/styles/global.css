@@ -1,0 +1,260 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Class-based dark mode: `.dark` on <html> (ThemeProvider; a pre-paint script in
+   index.html sets it first). A `.dark` wrapper also works locally - the landing
+   page is always dark that way. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* -------------------------------------------------------------------
+   Sutra design tokens.
+   Brand: a saffron/gold "thread" on deep indigo ink. Neutrals carry a
+   slight indigo tint (hue ~278). Status colours are shared by every
+   page: running blue, queued slate, completed green, failed red,
+   canceled/terminated amber, continued-as-new violet, blocked red.
+   ------------------------------------------------------------------- */
+:root {
+  --radius: 0.75rem;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-deva: "Noto Sans Devanagari", "Space Grotesk Variable", sans-serif;
+
+  --background: oklch(0.984 0.004 278);
+  --foreground: oklch(0.2 0.03 278);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.03 278);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.2 0.03 278);
+
+  --primary: oklch(0.47 0.2 277); /* indigo */
+  --primary-foreground: oklch(0.985 0.005 278);
+  --secondary: oklch(0.955 0.01 278);
+  --secondary-foreground: oklch(0.26 0.04 278);
+  --muted: oklch(0.962 0.008 278);
+  --muted-foreground: oklch(0.5 0.03 278);
+  --accent: oklch(0.952 0.016 278);
+  --accent-foreground: oklch(0.26 0.05 278);
+
+  /* The thread: saffron/gold accent used for the brand, focus and highlights. */
+  --thread: oklch(0.74 0.16 66);
+  --thread-strong: oklch(0.62 0.16 58);
+  --thread-foreground: oklch(0.22 0.05 60);
+
+  --destructive: oklch(0.56 0.21 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.57 0.15 155);
+  --success-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.63 0.16 62);
+  --warning-foreground: oklch(0.25 0.06 62);
+  --info: oklch(0.55 0.18 252);
+  --info-foreground: oklch(0.985 0 0);
+  --violet: oklch(0.53 0.2 302);
+  --violet-foreground: oklch(0.985 0 0);
+  --slate: oklch(0.55 0.025 265);
+  --verified: oklch(0.58 0.1 190);
+  --verified-foreground: oklch(0.985 0 0);
+
+  --border: oklch(0.91 0.012 278);
+  --input: oklch(0.88 0.016 278);
+  --ring: oklch(0.62 0.16 58);
+
+  /* The sidebar is ink in both themes. */
+  --sidebar: oklch(0.205 0.045 279);
+  --sidebar-foreground: oklch(0.93 0.015 278);
+  --sidebar-muted: oklch(0.68 0.04 278);
+  --sidebar-accent: oklch(0.27 0.055 279);
+  --sidebar-border: oklch(1 0 0 / 9%);
+
+  --shadow-card: 0 1px 2px oklch(0.2 0.05 278 / 5%), 0 1px 1px oklch(0.2 0.05 278 / 3%);
+  --shadow-lift: 0 10px 30px -12px oklch(0.25 0.1 278 / 25%);
+}
+
+.dark {
+  --background: oklch(0.155 0.025 279);
+  --foreground: oklch(0.95 0.01 278);
+  --card: oklch(0.195 0.03 279);
+  --card-foreground: oklch(0.95 0.01 278);
+  --popover: oklch(0.215 0.032 279);
+  --popover-foreground: oklch(0.95 0.01 278);
+
+  --primary: oklch(0.72 0.14 277);
+  --primary-foreground: oklch(0.16 0.04 279);
+  --secondary: oklch(0.27 0.035 279);
+  --secondary-foreground: oklch(0.95 0.01 278);
+  --muted: oklch(0.235 0.03 279);
+  --muted-foreground: oklch(0.72 0.03 278);
+  --accent: oklch(0.26 0.04 279);
+  --accent-foreground: oklch(0.95 0.01 278);
+
+  --thread: oklch(0.8 0.15 72);
+  --thread-strong: oklch(0.8 0.15 72);
+  --thread-foreground: oklch(0.2 0.05 60);
+
+  --destructive: oklch(0.7 0.18 24);
+  --destructive-foreground: oklch(0.16 0.04 279);
+  --success: oklch(0.74 0.15 155);
+  --success-foreground: oklch(0.16 0.04 279);
+  --warning: oklch(0.8 0.14 75);
+  --warning-foreground: oklch(0.2 0.04 75);
+  --info: oklch(0.72 0.14 250);
+  --info-foreground: oklch(0.16 0.04 279);
+  --violet: oklch(0.74 0.15 302);
+  --violet-foreground: oklch(0.16 0.04 279);
+  --slate: oklch(0.7 0.025 265);
+  --verified: oklch(0.74 0.1 190);
+  --verified-foreground: oklch(0.16 0.04 279);
+
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.8 0.15 72);
+
+  --sidebar: oklch(0.13 0.03 280);
+  --sidebar-foreground: oklch(0.93 0.015 278);
+  --sidebar-muted: oklch(0.66 0.035 278);
+  --sidebar-accent: oklch(0.22 0.045 279);
+  --sidebar-border: oklch(1 0 0 / 8%);
+
+  --shadow-card: 0 1px 2px oklch(0 0 0 / 30%);
+  --shadow-lift: 0 14px 34px -14px oklch(0 0 0 / 70%);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-thread: var(--thread);
+  --color-thread-strong: var(--thread-strong);
+  --color-thread-foreground: var(--thread-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-violet: var(--violet);
+  --color-violet-foreground: var(--violet-foreground);
+  --color-slate: var(--slate);
+  --color-verified: var(--verified);
+  --color-verified-foreground: var(--verified-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+  --font-deva: var(--font-deva);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-lift: var(--shadow-lift);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklch, var(--ring) 60%, transparent);
+  }
+  html {
+    min-width: 320px;
+    scroll-behavior: smooth;
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+  button, a, input, select, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--thread) 35%, transparent);
+  }
+}
+
+@layer utilities {
+  .surface-panel {
+    @apply rounded-xl border bg-card shadow-card;
+  }
+  .text-meta {
+    @apply text-xs leading-5 text-muted-foreground;
+  }
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.16em];
+  }
+  /* The gold thread used as an accent line. */
+  .thread-line {
+    background: linear-gradient(90deg, var(--thread), color-mix(in oklch, var(--thread) 30%, transparent));
+  }
+  .text-thread-gradient {
+    background: linear-gradient(100deg, oklch(0.86 0.13 80), oklch(0.74 0.17 55) 55%, oklch(0.7 0.18 30));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+/* Dots that flow along a path (landing "How it works"). */
+@keyframes flow-along {
+  from { offset-distance: 0%; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  to { offset-distance: 100%; opacity: 0; }
+}
+.flow-dot {
+  offset-rotate: 0deg;
+  animation: flow-along var(--flow-dur, 2.4s) linear infinite;
+  animation-delay: var(--flow-delay, 0s);
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.8; }
+}
+.twinkle { animation: twinkle var(--tw-dur, 4s) ease-in-out infinite; animation-delay: var(--tw-delay, 0s); }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .flow-dot { display: none; }
+}

@@ -1,0 +1,137 @@
+# Task queues, workers and leases
+
+## What it is
+
+- A **task queue** is a named line of work, for example `orders` or `pipeline`.
+- A **worker** is a process you run. It listens to one queue and runs the workflows and activities registered on it.
+- A **lease** is a worker's temporary claim on a task. While the lease is alive, only that worker may finish the task.
+- A **fencing token** is the lease token (a random ID). The worker must send it with every result. Sutra rejects a result with the wrong token.
+
+Sutra never pushes work to workers. Workers ask for work (this is called **long polling**).
+
+## How to use it
+
+Create a worker for one queue, register the code, and run it:
+
+```go
+c, err := sutra.NewClient(sutra.ClientOptions{URL: "http://localhost:7233"})
+if err != nil {
+    log.Fatal(err)
+}
+
+w := sutra.NewWorker(c, "orders", sutra.WorkerOptions{
+    MaxConcurrentActivities:    100,
+    MaxConcurrentWorkflowTasks: 10,
+    ShutdownGrace:              10 * time.Second,
+})
+sutra.RegisterWorkflow(w, "OrderWorkflow", OrderWorkflow)
+sutra.RegisterActivity(w, "Charge", Charge)
+
+w.Run(sutra.InterruptCh()) // blocks; stops cleanly on Ctrl+C or SIGTERM
+```
+
+Use `w.Start()` and `w.Stop()` instead if you want to run the worker inside your own program loop. `examples/hello/main.go` does this.
+
+Which queue is used:
+- A **workflow** runs on the queue in `StartOptions.Queue`.
+- An **activity** runs on `ActivityOptions.Queue`. If you leave it empty, it uses the workflow's queue.
+
+So one workflow can call activities on another queue, for example a `download` queue for heavy work.
+
+### WorkerOptions defaults
+
+| Option | Meaning | Default |
+|---|---|---|
+| `MaxConcurrentActivities` | Activities this worker runs at once | 100 |
+| `MaxConcurrentWorkflowTasks` | Workflow tasks this worker runs at once | 10 |
+| `ShutdownGrace` | Time `Stop` waits for running activities before it hands them back | 10 seconds |
+| `Identity` | Name shown as the owner of a task | `hostname:pid:random` |
+| `WorkflowTaskHeartbeat` | How often a running workflow task renews its lease | 5 seconds |
+| `MaxWorkflowTaskTime` | Renewal stops after this long, so a stuck replay can be handed over | 1 minute |
+| `Logger` | Where logs go | `slog.Default()` |
+
+The worker starts 2 pollers for workflow tasks (only if it registered workflows) and 2 pollers for activities (only if it registered activities).
+
+## Long polling
+
+A poller asks the server for a task. The server waits up to `SUTRA_POLL_TIMEOUT` (60 seconds by default) for one to appear:
+- If a task appears, the server returns it at once.
+- If none appears in time, the server replies `204 No Content`. The poller asks again.
+- A new task wakes waiting pollers at once. A background check every second catches anything missed.
+
+Workers do not need an open port. They only make outgoing calls to the server.
+
+## Leases and fencing
+
+When a worker takes a task, Sutra gives it a lease:
+
+| Task | Lease length |
+|---|---|
+| Workflow task | `SUTRA_WORKFLOW_TASK_LEASE` (30 seconds). Extended by workflow task heartbeats (see below). |
+| Activity task | Until the next heartbeat is due (`HeartbeatTimeout`), or the end of the attempt (`StartToClose`), whichever is first. Each heartbeat extends it. |
+
+Every call the worker makes for a task (complete, fail, heartbeat, release) carries the lease token. The server checks that the token still matches. If the lease has run out, or another worker now holds the task, the server answers **409 `LEASE_LOST`**.
+
+This stops a **zombie worker**. Imagine a worker that freezes, loses its lease, and wakes up later. Its late result is rejected. The journal does not change.
+
+The SDK handles `LEASE_LOST` for you: it drops the late result and logs a message.
+
+## The reaper
+
+The **reaper** is a background loop in every server. It runs every `SUTRA_REAPER_INTERVAL` (1 second by default). It finds tasks whose lease has run out, which means the worker died or stalled:
+
+- **Workflow task:** queued again for another worker. It counts as a failed attempt, so the next try waits with backoff.
+- **Activity task:** counts as a failed attempt, with type `HeartbeatTimeout` or `StartToCloseTimeout`. The retry policy decides what happens next.
+
+## Workflow task heartbeats
+
+Workflow code runs on a worker. If it is slow, the 30-second lease could run out. So while the code runs, the worker sends a heartbeat every `WorkflowTaskHeartbeat` (5 seconds). Each heartbeat renews the lease.
+
+```go
+w := sutra.NewWorker(c, "orders", sutra.WorkerOptions{
+    WorkflowTaskHeartbeat: 5 * time.Second,  // keep well below the server lease (30s)
+    MaxWorkflowTaskTime:   time.Minute,      // stop renewing after this, so a stuck task can move
+})
+```
+
+- Slow workflow code keeps its task. No second worker takes it.
+- If the code runs longer than `MaxWorkflowTaskTime` (for example, an endless loop), renewal stops. The lease then runs out, and another worker can try.
+- The heartbeat call is `POST /api/v1/namespaces/{ns}/workflow-tasks/{id}/heartbeat`. If the lease is already lost, the worker stops heartbeating.
+
+## Graceful stop
+
+`Worker.Stop()` (or `Run` after SIGTERM) does this, in order:
+
+1. Stops asking for new tasks.
+2. Waits for running workflow tasks to finish. They are short.
+3. Waits up to `ShutdownGrace` for running activities to finish.
+4. After the grace time, cancels the rest of the activities and **releases** them. The server puts each one back in the queue at once. Another worker takes it right away.
+
+A release does not count as a failed attempt. This is why a rolling deploy does not wait for heartbeat timeouts.
+
+Keep the grace time below your pod or process shutdown limit. In Docker or Kubernetes, the default kill timeout is often 30 seconds.
+
+## On failure
+
+| What happens | Result |
+|---|---|
+| Worker crashes | Its leases run out. The reaper hands the tasks to another worker. |
+| Worker freezes, then wakes | Its late results get `LEASE_LOST` and are dropped. |
+| No worker on a queue | Tasks wait in the queue. Nothing is lost. |
+| Server replica dies | Other replicas serve the same queue. The SDK retries calls. |
+| Server or database is down | The SDK retries the same call with backoff for up to 2 minutes (`RetryFor`). It does not keep results in memory for later. If the server is still down after 2 minutes, the call fails. |
+| Shutdown takes longer than the grace time | Running activities are cancelled and released |
+
+## Limits
+
+- Workflow code that runs longer than `MaxWorkflowTaskTime` loses its lease. Keep each replay quick.
+- One worker listens to one queue. Run more workers to scale up. Use `MaxConcurrent...` to control how much each one does.
+- Queue limits (max running tasks, max rate, pause) apply to activity tasks. Set them with `SetQueueLimits`. See [Concurrency and queue limits](concurrency-and-queue-limits.md).
+- Concurrency groups limit how many **runs** of a group run at once. They are not per queue.
+
+## See also
+
+- [Activities](activities.md)
+- [Concurrency and queue limits](concurrency-and-queue-limits.md)
+- [Workflows and the step journal](workflows-and-journal.md)
+- [Settings](../reference/settings.md): the server-side lease, poll and shutdown values

@@ -1,0 +1,53 @@
+# Local stack: Postgres + fake GCS + 2 Sutra server replicas behind nginx (like 2+ pods behind a load balancer).
+# Clients and workers use http://localhost:7233.
+name: sutra
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sutra
+      POSTGRES_PASSWORD: sutra
+      POSTGRES_DB: sutra
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB", "-c", "synchronous_commit=on"]
+    ports: ["5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sutra"]
+      interval: 2s
+      retries: 30
+
+  # Fake GCS for big payloads (bucket folders under /data are created as buckets).
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.52.2
+    entrypoint: ["sh", "-c", "mkdir -p /data/sutra-dev /data/sutra-e2e && exec /bin/fake-gcs-server -scheme http -port 4443 -data /data -public-host fake-gcs:4443"]
+    ports: ["4443:4443"]
+
+  sutra-1: &sutra
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile }
+    image: sutra:dev
+    environment: &sutra-env
+      SUTRA_DATABASE_URL: postgres://sutra:sutra@postgres:5432/sutra?sslmode=disable
+      SUTRA_DB_MAX_CONNS: "40"
+      SUTRA_LOG_LEVEL: info
+      SUTRA_POLL_TIMEOUT: 20s
+      SUTRA_SHUTDOWN_GRACE: 5s
+      SUTRA_GCS_BUCKET: sutra-dev
+      # Local only. In real deploys this comes from Secret Manager.
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+      STORAGE_EMULATOR_HOST: fake-gcs:4443
+    depends_on:
+      postgres: { condition: service_healthy }
+      fake-gcs: { condition: service_started }
+    restart: unless-stopped
+
+  sutra-2:
+    <<: *sutra
+    depends_on:
+      sutra-1: { condition: service_healthy }
+
+  lb:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["7233:7233"]
+    depends_on:
+      sutra-1: { condition: service_healthy }
+      sutra-2: { condition: service_healthy }

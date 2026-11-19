@@ -1,0 +1,57 @@
+// Package metrics defines Sutra's Prometheus metrics. Counters are per replica
+// (sum them); gauges from the database are the same on every replica (use max).
+// Reference: docs/reference/metrics.md. Alert rules: deploy/prometheus/sutra-alerts.yml.
+package metrics
+
+import (
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+)
+
+var (
+	HTTPRequests = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_http_requests_total", Help: "API requests by route and status code."}, []string{"route", "code"})
+	HTTPDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "sutra_http_request_duration_seconds", Help: "API request time (long polls excluded).",
+		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5}}, []string{"route"})
+
+	TasksClaimed = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_tasks_claimed_total", Help: "Tasks handed to workers."}, []string{"kind"})
+	WorkflowTasks = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_workflow_tasks_total", Help: "Workflow tasks finished, by result (completed, or the failure type)."}, []string{"result"})
+	Activities = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_activity_attempts_total", Help: "Activity attempts finished: completed, retried, failed, canceled."}, []string{"result"})
+	LeasesExpired = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_leases_expired_total", Help: "Tasks whose worker died or stalled (lease ran out)."}, []string{"kind"})
+	LeaseLost = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_stale_results_rejected_total", Help: "Results rejected because the worker no longer held the lease (zombie workers)."})
+	TimersFired = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_timers_fired_total", Help: "Durable timers fired."})
+	RunsClosed = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_runs_closed_total", Help: "Runs closed, by final status."}, []string{"status"})
+	ScheduleFires = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_schedule_runs_started_total", Help: "Runs started by schedules."})
+	Archived = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_archived_runs_total", Help: "Closed runs moved out of Postgres after retention."}, []string{"result"})
+	ArchiverLastSuccess = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_archiver_last_success_timestamp_seconds", Help: "When the archiver last finished a pass without errors."})
+
+	PollersWaiting = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_pollers_waiting", Help: "Worker long polls waiting on this replica."}, []string{"ns", "queue", "kind"})
+
+	// From the database (refreshed every 15s by every replica).
+	QueueReady = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_queue_ready_tasks", Help: "Tasks ready and waiting for a worker."}, []string{"ns", "queue", "kind"})
+	QueueOldest = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_queue_oldest_ready_seconds", Help: "Age of the oldest ready task (backlog age)."}, []string{"ns", "queue", "kind"})
+	QueueRunning = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_queue_running_tasks", Help: "Tasks leased by workers."}, []string{"ns", "queue", "kind"})
+	RunsOpen = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_runs_open", Help: "Open runs by status."}, []string{"ns", "status"})
+	RunsBlocked = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_runs_blocked", Help: "Runs whose code no longer matches their journal (BLOCKED)."}, []string{"ns"})
+	TimerLag = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_timer_lag_seconds", Help: "How late the most overdue unfired timer is."})
+	ScheduleLag = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_schedule_lag_seconds", Help: "How late the most overdue schedule fire is."})
+)

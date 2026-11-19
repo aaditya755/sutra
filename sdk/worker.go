@@ -1,0 +1,505 @@
+package sutra
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+// WorkerOptions configure a Worker. Zero values get sensible defaults.
+type WorkerOptions struct {
+	// MaxConcurrentActivities is how many activities this worker runs at once. Default 100.
+	MaxConcurrentActivities int
+	// MaxConcurrentWorkflowTasks is how many workflow tasks run at once. Default 10.
+	MaxConcurrentWorkflowTasks int
+	// ShutdownGrace is how long Stop waits for running activities before
+	// canceling them and handing them back to Sutra. Default 10s.
+	ShutdownGrace time.Duration
+	// WorkflowTaskHeartbeat is how often a running workflow task renews its lease. Default 5s
+	// (keep it well below the server's SUTRA_WORKFLOW_TASK_LEASE).
+	WorkflowTaskHeartbeat time.Duration
+	// MaxWorkflowTaskTime stops renewing the lease of workflow code that runs longer
+	// than this (a bug, e.g. an endless loop), so another worker can try. Default 1m.
+	MaxWorkflowTaskTime time.Duration
+	// Identity shows up as the task's owner. Default hostname:pid:random.
+	Identity string
+	Logger   *slog.Logger
+}
+
+type workflowDef struct {
+	run func(Context, json.RawMessage) (json.RawMessage, error)
+}
+
+type activityDef struct {
+	run func(context.Context, json.RawMessage) (json.RawMessage, error)
+}
+
+// Worker polls one task queue and runs the workflows and activities registered on it.
+type Worker struct {
+	c     *Client
+	queue string
+	opts  WorkerOptions
+	log   *slog.Logger
+
+	workflows  map[string]workflowDef
+	activities map[string]activityDef
+
+	pollCtx    context.Context
+	stopPoll   context.CancelFunc
+	actCtx     context.Context // canceled when shutdown grace ends
+	stopActs   context.CancelFunc
+	pollers    sync.WaitGroup
+	running    sync.WaitGroup
+	wfSlots    chan struct{}
+	actSlots   chan struct{}
+	shutdownMu sync.Mutex
+	stopped    bool
+}
+
+// NewWorker creates a worker for queue. Register workflows and activities, then call Run or Start.
+func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
+	if opts.MaxConcurrentActivities <= 0 {
+		opts.MaxConcurrentActivities = 100
+	}
+	if opts.MaxConcurrentWorkflowTasks <= 0 {
+		opts.MaxConcurrentWorkflowTasks = 10
+	}
+	if opts.WorkflowTaskHeartbeat <= 0 {
+		opts.WorkflowTaskHeartbeat = 5 * time.Second
+	}
+	if opts.MaxWorkflowTaskTime <= 0 {
+		opts.MaxWorkflowTaskTime = time.Minute
+	}
+	if opts.ShutdownGrace <= 0 {
+		opts.ShutdownGrace = 10 * time.Second
+	}
+	if opts.Identity == "" {
+		host, _ := os.Hostname()
+		opts.Identity = fmt.Sprintf("%s:%d:%s", host, os.Getpid(), uuid.NewString()[:8])
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	w := &Worker{c: c, queue: queue, opts: opts, log: opts.Logger.With("queue", queue),
+		workflows: map[string]workflowDef{}, activities: map[string]activityDef{},
+		wfSlots: make(chan struct{}, opts.MaxConcurrentWorkflowTasks), actSlots: make(chan struct{}, opts.MaxConcurrentActivities)}
+	w.pollCtx, w.stopPoll = context.WithCancel(context.Background())
+	w.actCtx, w.stopActs = context.WithCancel(context.Background())
+	return w
+}
+
+// RegisterWorkflow registers workflow code under a name.
+func RegisterWorkflow[In, Out any](w *Worker, name string, fn func(Context, In) (Out, error)) {
+	w.workflows[name] = workflowDef{run: func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
+		var in In
+		if len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return nil, NewNonRetryableError("BadInput", "decode workflow input: %v", err)
+			}
+		}
+		out, err := fn(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
+	}}
+}
+
+// RegisterActivity registers activity code under a name.
+func RegisterActivity[In, Out any](w *Worker, name string, fn func(context.Context, In) (Out, error)) {
+	w.activities[name] = activityDef{run: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		var in In
+		if len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return nil, NewNonRetryableError("BadInput", "decode activity input: %v", err)
+			}
+		}
+		out, err := fn(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
+	}}
+}
+
+// Start begins polling in the background. Call Stop to shut down.
+func (w *Worker) Start() {
+	if len(w.workflows) > 0 {
+		for range 2 {
+			w.pollers.Add(1)
+			go w.pollLoop("workflow", w.wfSlots, w.pollWorkflowTask)
+		}
+	}
+	if len(w.activities) > 0 {
+		for range 2 {
+			w.pollers.Add(1)
+			go w.pollLoop("activity", w.actSlots, w.pollActivityTask)
+		}
+	}
+}
+
+// Run starts the worker and blocks until stop is closed (e.g. InterruptCh()), then stops gracefully.
+func (w *Worker) Run(stop <-chan struct{}) {
+	w.Start()
+	<-stop
+	w.Stop()
+}
+
+// InterruptCh returns a channel closed on SIGINT or SIGTERM.
+func InterruptCh() <-chan struct{} {
+	ch := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() { <-sig; close(ch) }()
+	return ch
+}
+
+// Stop shuts down gracefully:
+//  1. stop asking for new tasks;
+//  2. let workflow tasks finish (they are short);
+//  3. give running activities up to ShutdownGrace to finish;
+//  4. cancel the rest and hand them back to Sutra at once (no wait for a timeout).
+func (w *Worker) Stop() {
+	w.shutdownMu.Lock()
+	if w.stopped {
+		w.shutdownMu.Unlock()
+		return
+	}
+	w.stopped = true
+	w.shutdownMu.Unlock()
+
+	w.stopPoll()
+	w.pollers.Wait()
+	done := make(chan struct{})
+	go func() { w.running.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(w.opts.ShutdownGrace):
+		w.log.Info("shutdown grace over; handing back running activities")
+		w.stopActs()
+		<-done
+	}
+	w.stopActs()
+}
+
+func (w *Worker) pollLoop(kind string, slots chan struct{}, poll func() bool) {
+	defer w.pollers.Done()
+	backoff := 100 * time.Millisecond
+	for w.pollCtx.Err() == nil {
+		select { // wait for a free slot before asking for work
+		case slots <- struct{}{}:
+		case <-w.pollCtx.Done():
+			return
+		}
+		if poll() {
+			backoff = 100 * time.Millisecond
+			continue
+		}
+		<-slots
+		if w.pollCtx.Err() != nil {
+			return
+		}
+		select { // poll failed: back off a little
+		case <-w.pollCtx.Done():
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 5*time.Second)
+	}
+}
+
+// ---- workflow tasks ----
+
+// pollWorkflowTask returns true if it got a task (and took ownership of the slot), or if the
+// queue was simply empty (slot returned by the caller). It returns false only on errors.
+func (w *Worker) pollWorkflowTask() bool {
+	var t api.WorkflowTask
+	status, err := w.c.t.once(w.pollCtx, http.MethodPost,
+		w.c.path("/queues/%s/workflow-tasks/poll", url.PathEscape(w.queue)), mustJSON(api.PollRequest{WorkerID: w.opts.Identity}), &t)
+	if err != nil {
+		if w.pollCtx.Err() == nil {
+			w.log.Warn("poll workflow task failed", "error", err)
+		}
+		return false
+	}
+	if status == http.StatusNoContent {
+		<-w.wfSlots
+		return true
+	}
+	w.running.Add(1)
+	go func() {
+		defer w.running.Done()
+		defer func() { <-w.wfSlots }()
+		w.runWorkflowTask(&t)
+	}()
+	return true
+}
+
+func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
+	ctx := context.Background()
+	def, ok := w.workflows[t.Run.WorkflowType]
+	if !ok {
+		w.failWorkflowTask(ctx, t, &api.Error{Type: "UnknownWorkflowType",
+			Message: fmt.Sprintf("workflow type %q is not registered on this worker", t.Run.WorkflowType)})
+		return
+	}
+	// Keep the lease alive while the workflow code runs (up to MaxWorkflowTaskTime).
+	hbCtx, stopHB := context.WithTimeout(ctx, w.opts.MaxWorkflowTaskTime)
+	go w.workflowTaskHeartbeats(hbCtx, t)
+	req, failure := replay(def, t)
+	stopHB()
+	if failure != nil {
+		w.failWorkflowTask(ctx, t, failure)
+		return
+	}
+	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete", t.TaskID), req, nil)
+	if err != nil && !IsLeaseLost(err) {
+		w.log.Warn("complete workflow task failed", "workflow_id", t.Run.WorkflowID, "error", err)
+	}
+}
+
+func (w *Worker) workflowTaskHeartbeats(ctx context.Context, t *api.WorkflowTask) {
+	tick := time.NewTicker(w.opts.WorkflowTaskHeartbeat)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		_, err := w.c.t.once(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/heartbeat", t.TaskID),
+			mustJSON(api.WorkflowTaskHeartbeatRequest{LeaseToken: t.LeaseToken}), nil)
+		if IsLeaseLost(err) {
+			return
+		}
+	}
+}
+
+func (w *Worker) failWorkflowTask(ctx context.Context, t *api.WorkflowTask, e *api.Error) {
+	w.log.Warn("workflow task failed", "workflow_id", t.Run.WorkflowID, "type", e.Type, "error", e.Message)
+	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/fail", t.TaskID),
+		api.FailWorkflowTaskRequest{LeaseToken: t.LeaseToken, Error: *e}, nil)
+	if err != nil && !IsLeaseLost(err) {
+		w.log.Warn("report workflow task failure", "error", err)
+	}
+}
+
+// replay runs the workflow code once per past workflow task (see wfEnv) and then for
+// this task, and returns the new commands plus what this task saw for the first time.
+// It returns a failure if the code panicked or no longer matches the journal.
+func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequest, *api.Error) {
+	env := newEnv(t)
+	var (
+		finished bool
+		result   json.RawMessage
+		wfErr    error
+	)
+	env.disp.spawn(func(co *coroutine) {
+		result, wfErr = def.run(Context{env: env, co: co, sc: env.root}, t.Run.Input)
+		finished = true
+	})
+	defer env.disp.close()
+	for _, r := range env.rounds() {
+		env.startRound(r)
+		if bad := env.disp.executeUntilAllBlocked(); bad != nil {
+			if nd, ok := bad.panicV.(nonDeterminismError); ok {
+				return nil, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
+			}
+			return nil, &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
+		}
+		if finished {
+			break
+		}
+	}
+	env.finalCommands()
+	req := &api.CompleteWorkflowTaskRequest{LeaseToken: t.LeaseToken, TaskNumber: t.TaskNumber, Commands: env.commands}
+	if finished {
+		var can *ContinueAsNewError
+		switch {
+		case wfErr == nil:
+			req.Commands = append(req.Commands, api.Command{Kind: api.CmdCompleteWorkflow, Output: result})
+		case errors.As(wfErr, &can):
+			req.Commands = append(req.Commands, api.Command{Kind: api.CmdContinueAsNew, Input: can.Input})
+		case IsCanceled(wfErr) && env.root.canceled:
+			req.Commands = append(req.Commands, api.Command{Kind: api.CmdCancelWorkflow, Error: toAPIError(wfErr)})
+		default:
+			req.Commands = append(req.Commands, api.Command{Kind: api.CmdFailWorkflow, Error: toAPIError(wfErr)})
+		}
+	}
+	for _, st := range t.Steps {
+		if api.StepClosed(st.Status) && st.SeenTask == 0 {
+			req.SeenSteps = append(req.SeenSteps, st.Seq)
+		}
+	}
+	for _, sg := range t.Signals {
+		if sg.SeenTask == 0 {
+			req.SeenSignals = append(req.SeenSignals, sg.ID)
+		}
+	}
+	return req, nil
+}
+
+// ---- activity tasks ----
+
+func (w *Worker) pollActivityTask() bool {
+	var t api.ActivityTask
+	status, err := w.c.t.once(w.pollCtx, http.MethodPost,
+		w.c.path("/queues/%s/activity-tasks/poll", url.PathEscape(w.queue)), mustJSON(api.PollRequest{WorkerID: w.opts.Identity}), &t)
+	if err != nil {
+		if w.pollCtx.Err() == nil {
+			w.log.Warn("poll activity task failed", "error", err)
+		}
+		return false
+	}
+	if status == http.StatusNoContent {
+		<-w.actSlots
+		return true
+	}
+	w.running.Add(1)
+	go func() {
+		defer w.running.Done()
+		defer func() { <-w.actSlots }()
+		w.runActivityTask(&t)
+	}()
+	return true
+}
+
+func (w *Worker) runActivityTask(t *api.ActivityTask) {
+	bg := context.Background()
+	def, ok := w.activities[t.Name]
+	if !ok {
+		w.finishActivity(bg, t, nil, &api.Error{Type: "UnknownActivity",
+			Message: fmt.Sprintf("activity %q is not registered on queue %q", t.Name, w.queue)})
+		return
+	}
+	state := &activityState{prev: t.Heartbeat, info: ActivityInfo{WorkflowID: t.WorkflowID, RunID: t.RunID,
+		WorkflowType: t.WorkflowType, Name: t.Name, Attempt: t.Attempt, IdempotencyKey: t.IdempotencyKey}}
+	ctx, cancel := context.WithCancelCause(context.WithValue(w.actCtx, activityKey{}, state))
+	defer cancel(nil)
+	if t.Deadline != nil {
+		state.info.Deadline = *t.Deadline
+		var c2 context.CancelFunc
+		ctx, c2 = context.WithDeadline(ctx, *t.Deadline)
+		defer c2()
+	}
+
+	// Background heartbeats: send the latest details, never block the activity.
+	hbDone := make(chan struct{})
+	if hb := t.Options.HeartbeatTimeout.D(); hb > 0 {
+		go w.heartbeatLoop(ctx, cancel, t, state, hb, hbDone)
+	} else {
+		close(hbDone)
+	}
+
+	out, err := safeRun(ctx, def, t.Input)
+	shutdownCanceled := err != nil && w.actCtx.Err() != nil
+	lostLease := errors.Is(context.Cause(ctx), errLeaseLost)
+	cancelRequested := errors.Is(context.Cause(ctx), errCancelRequested)
+	cancel(errActivityDone)
+	<-hbDone
+
+	if shutdownCanceled && !lostLease {
+		// Shutdown canceled it: hand it back so another worker starts it now.
+		_, rerr := w.c.t.do(bg, http.MethodPost, w.c.path("/tasks/%d/release", t.TaskID), api.ReleaseTaskRequest{LeaseToken: t.LeaseToken}, nil)
+		if rerr != nil && !IsLeaseLost(rerr) {
+			w.log.Warn("release activity failed", "error", rerr)
+		}
+		return
+	}
+	if lostLease {
+		w.log.Info("activity lost its lease; dropping result", "workflow_id", t.WorkflowID, "activity", t.Name)
+		return
+	}
+	if err != nil && cancelRequested {
+		w.finishActivity(bg, t, nil, &api.Error{Type: "Canceled", Message: "activity canceled by the workflow"})
+		return
+	}
+	if err != nil {
+		failure := toAPIError(err)
+		if t.Deadline != nil && !time.Now().Before(*t.Deadline) && errors.Is(err, context.DeadlineExceeded) {
+			// The attempt ran out of time; report it as the timeout it is, so retry rules and
+			// callers see the same error type as when the server detects it.
+			failure = &api.Error{Type: "StartToCloseTimeout", Message: "activity attempt ran past its start-to-close timeout"}
+		}
+		w.finishActivity(bg, t, nil, failure)
+		return
+	}
+	w.finishActivity(bg, t, out, nil)
+}
+
+var (
+	errActivityDone    = errors.New("activity finished")
+	errLeaseLost       = errors.New("lease lost")
+	errCancelRequested = errors.New("workflow requested cancel")
+)
+
+func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFunc, t *api.ActivityTask, s *activityState, timeout time.Duration, done chan struct{}) {
+	defer close(done)
+	interval := min(max(timeout/3, 200*time.Millisecond), 30*time.Second)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		details, ok := s.takeHeartbeat()
+		if !ok {
+			continue // the activity has not called RecordHeartbeat since the last send
+		}
+		hctx, hcancel := context.WithTimeout(ctx, interval)
+		var resp api.HeartbeatResponse
+		_, err := w.c.t.do(hctx, http.MethodPost, w.c.path("/activity-tasks/%d/heartbeat", t.TaskID),
+			api.HeartbeatRequest{LeaseToken: t.LeaseToken, Details: details}, &resp)
+		hcancel()
+		if IsLeaseLost(err) {
+			cancel(errLeaseLost)
+			return
+		}
+		if err == nil && resp.CancelRequested {
+			cancel(errCancelRequested)
+			return
+		}
+	}
+}
+
+func safeRun(ctx context.Context, def activityDef, input json.RawMessage) (out json.RawMessage, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = &api.Error{Type: "Panic", Message: fmt.Sprint(r)}
+		}
+	}()
+	return def.run(ctx, input)
+}
+
+func (w *Worker) finishActivity(ctx context.Context, t *api.ActivityTask, out json.RawMessage, failure *api.Error) {
+	var err error
+	if failure != nil {
+		_, err = w.c.t.do(ctx, http.MethodPost, w.c.path("/activity-tasks/%d/fail", t.TaskID),
+			api.FailActivityRequest{LeaseToken: t.LeaseToken, Error: *failure}, nil)
+	} else {
+		_, err = w.c.t.do(ctx, http.MethodPost, w.c.path("/activity-tasks/%d/complete", t.TaskID),
+			api.CompleteActivityRequest{LeaseToken: t.LeaseToken, Output: out}, nil)
+	}
+	if err != nil && !IsLeaseLost(err) {
+		w.log.Warn("report activity result failed", "workflow_id", t.WorkflowID, "activity", t.Name, "error", err)
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}

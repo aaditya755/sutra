@@ -1,0 +1,338 @@
+<title>Sutra Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: a presentation-style reading column. Each section = one slide-sized idea, a saffron "thread" runs through it; diagrams are built from boxes + arrows in HTML. */
+:root{
+  --bg:#f5f6f3; --surface:#ffffff; --fg:#16201c; --muted:#56645e; --line:#d6ddd9;
+  --accent:#0f6b5c; --accent-soft:#e3f0ec; --thread:#c96c0c; --thread-soft:#fbeedd;
+  --ok:#1d7a3e; --warn:#9a5b00; --bad:#b3261e; --pg:#2f5d9e; --pg-soft:#e6eef9;
+  --display:"Instrument Sans",system-ui,sans-serif; --body:"IBM Plex Sans",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1513; --surface:#161e1b; --fg:#e4ebe8; --muted:#98a7a1; --line:#2b3632;
+  --accent:#5cc9b3; --accent-soft:#183029; --thread:#f0a04b; --thread-soft:#33240f;
+  --ok:#6fcf8f; --warn:#e8b25c; --bad:#f2847b; --pg:#8fb4ee; --pg-soft:#1a2638; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1513; --surface:#161e1b; --fg:#e4ebe8; --muted:#98a7a1; --line:#2b3632;
+  --accent:#5cc9b3; --accent-soft:#183029; --thread:#f0a04b; --thread-soft:#33240f;
+  --ok:#6fcf8f; --warn:#e8b25c; --bad:#f2847b; --pg:#8fb4ee; --pg-soft:#1a2638; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:36px 72px}
+.wrap{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:56px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:clamp(40px,7vw,64px);letter-spacing:-.025em}
+h2{font-size:clamp(22px,3vw,28px)}
+h3{font-size:16px}
+p{margin:0;max-width:70ch}
+code{font-family:var(--mono);font-size:12.5px;background:var(--accent-soft);padding:1px 5px;border-radius:4px}
+.eyebrow{font:600 12px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--thread)}
+.muted{color:var(--muted)}
+
+/* hero */
+.hero{display:flex;flex-direction:column;gap:16px}
+.hero .lede{font-size:19px;color:var(--muted);max-width:60ch}
+.hero .lede b{color:var(--fg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 12px var(--mono);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted);background:var(--surface)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:8px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+.stat .v{font:700 28px var(--display);font-variant-numeric:tabular-nums;color:var(--accent)}
+.stat .l{font-size:13px;color:var(--muted)}
+
+/* sections */
+section{display:flex;flex-direction:column;gap:18px;border-left:2px solid var(--thread);padding-left:22px;min-width:0}
+.head{display:flex;flex-direction:column;gap:6px}
+.q{font:500 13px var(--mono);color:var(--muted)}
+.q::before{content:"Q  ";color:var(--thread);font-weight:600}
+
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.card b.t{font-family:var(--display);font-size:16px;color:var(--accent)}
+.card p{font-size:14px;color:var(--muted)}
+.note{background:var(--thread-soft);border-radius:10px;padding:14px 16px;max-width:76ch;font-size:14.5px}
+.note b{color:var(--thread)}
+
+/* architecture diagram */
+.arch{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;overflow-x:auto}
+.arch-in{min-width:640px;display:grid;grid-template-columns:1fr 34px 1fr 34px 1.5fr 34px 1fr;align-items:center;gap:0}
+.col{display:flex;flex-direction:column;gap:10px}
+.box{border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);font-size:13px;line-height:1.4}
+.box b{display:block;font-family:var(--display);font-size:14px}
+.box.app{border-color:var(--muted)}
+.box.lb{border-color:var(--thread);background:var(--thread-soft)}
+.box.lb b{color:var(--thread)}
+.pods{border:1.5px dashed var(--accent);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.pods .tag{font:600 11px var(--mono);color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.pod{border:1.5px solid var(--accent);background:var(--accent-soft);border-radius:8px;padding:8px 10px;font-size:12.5px}
+.pod b{font-family:var(--display);font-size:13px;color:var(--accent)}
+.loops{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.loops span{font:500 10.5px var(--mono);border:1px solid var(--accent);border-radius:4px;padding:0 5px;color:var(--accent)}
+.box.db{border-color:var(--pg);background:var(--pg-soft)}
+.box.db b{color:var(--pg)}
+.arrow{height:2px;background:var(--muted);position:relative;margin:0 4px}
+.arrow::after{content:"";position:absolute;right:-1px;top:-4px;border-left:7px solid var(--muted);border-top:5px solid transparent;border-bottom:5px solid transparent}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--muted);margin-top:14px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1.5px solid}
+
+/* timelines */
+.flow{display:grid;gap:0;counter-reset:s}
+.st{display:grid;grid-template-columns:40px 1fr;gap:14px;position:relative;padding-bottom:16px}
+.st:last-child{padding-bottom:0}
+.st::before{counter-increment:s;content:counter(s);width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--surface);font:600 13px var(--mono);display:grid;place-items:center;z-index:1}
+.st::after{content:"";position:absolute;left:14px;top:30px;bottom:0;width:2px;background:var(--line)}
+.st:last-child::after{display:none}
+.st div{min-width:0;padding-top:4px}
+.st b{font-family:var(--display)}
+.st p{font-size:14px;color:var(--muted)}
+.st .who{font:500 11px var(--mono);color:var(--thread);text-transform:uppercase;letter-spacing:.06em;margin-right:6px}
+
+/* journal visual */
+.journal{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto}
+.jrow{display:flex;gap:8px;min-width:560px;align-items:stretch}
+.jcell{flex:1;border-radius:8px;padding:8px 10px;font-size:12.5px;border:1.5px solid var(--line);background:var(--bg)}
+.jcell .s{font:600 11px var(--mono);color:var(--muted)}
+.jcell b{display:block;font-family:var(--display);font-size:13px}
+.jcell.done{border-color:var(--ok)} .jcell.done .s{color:var(--ok)}
+.jcell.wait{border-color:var(--thread);background:var(--thread-soft)} .jcell.wait .s{color:var(--thread)}
+.jcell.next{border-style:dashed}
+
+pre.sql{font:12.5px/1.55 var(--mono);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0;overflow-x:auto}
+pre.sql .c{color:var(--muted)}
+
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font:600 11.5px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:var(--accent-soft)}
+tr:last-child td{border-bottom:0}
+.pill{font:600 11px var(--mono);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,transparent)}
+ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;max-width:74ch}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.phase{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.phase .k{font:600 12px var(--mono);color:var(--muted)}
+.phase.doneP{border-color:var(--ok)} .phase.doneP .k{color:var(--ok)}
+.phase.nowP{border-color:var(--thread);background:var(--thread-soft)} .phase.nowP .k{color:var(--thread)}
+.phase p{font-size:13px;color:var(--muted)}
+</style>
+
+<div class="wrap">
+
+<header class="hero">
+  <span class="eyebrow">Architecture · 18 Nov 2026</span>
+  <h1>Sutra</h1>
+  <p class="lede">Our own workflow engine, built to replace Temporal. It is <b>one Go server and one Postgres database</b>. Workflows, timers, signals and cron schedules all survive crashes, restarts and deploys.</p>
+  <div class="chips"><span class="chip">सूत्र = thread</span><span class="chip">Go server + Go SDK</span><span class="chip">Cloud SQL Postgres</span><span class="chip">GCS for big data</span><span class="chip">GKE</span></div>
+  <div class="stats">
+    <div class="stat"><span class="v">713,800</span><span class="l">workflows run in tests</span></div>
+    <div class="stat"><span class="v">0</span><span class="l">lost, stuck or run twice</span></div>
+    <div class="stat"><span class="v">200/s</span><span class="l">safe load, prod settings</span></div>
+    <div class="stat"><span class="v">38/38</span><span class="l">end-to-end crash tests pass</span></div>
+  </div>
+</header>
+
+<section>
+  <div class="head"><span class="eyebrow">The idea</span><h2>Three rules make it reliable</h2></div>
+  <div class="grid3">
+    <div class="card"><b class="t">1 · Postgres is the only truth</b><p>Every change (step done, timer set, signal used) is saved in one database transaction. Server pods keep nothing important in memory, so any pod can die at any time.</p></div>
+    <div class="card"><b class="t">2 · Workers pull work</b><p>Workers ask the server for tasks. The server never pushes. A slow or busy worker simply asks less often, so it is never overloaded.</p></div>
+    <div class="card"><b class="t">3 · Every task has a lease</b><p>A worker owns a task only while its lease is alive. If it dies, the lease ends and another worker takes over. A late answer from a dead worker is rejected.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Big picture</span><h2>How the pieces connect</h2></div>
+  <div class="arch"><div class="arch-in">
+    <div class="col">
+      <div class="box app"><b>App code</b>start · signal · cancel · query</div>
+      <div class="box app"><b>Workers</b>Sutra Go SDK, inside each example service</div>
+      <div class="box app"><b>People</b>Sutra console in the browser</div>
+    </div>
+    <div class="arrow"></div>
+    <div class="col">
+      <div class="box lb"><b>Kubernetes Service</b>spreads calls across pods (inside the cluster)</div>
+      <div class="box lb"><b>Istio gateway</b>console only, at <code>/sutra-con</code></div>
+    </div>
+    <div class="arrow"></div>
+    <div class="pods">
+      <span class="tag">Sutra server · 3 pods (same code)</span>
+      <div class="pod"><b>HTTP API + matcher</b><div class="loops"><span>timer loop 0.5s</span><span>reaper 1s</span><span>scheduler 1s</span><span>archiver</span></div></div>
+      <div class="pod"><b>pod 2</b> · same loops</div>
+      <div class="pod"><b>pod 3</b> · same loops</div>
+    </div>
+    <div class="arrow"></div>
+    <div class="col">
+      <div class="box db"><b>Cloud SQL Postgres</b>HA + point-in-time restore. All state.</div>
+      <div class="box db"><b>GCS bucket</b>data over 64 KB, old runs archive</div>
+    </div>
+  </div>
+  <div class="legend"><span><i style="border-color:var(--muted)"></i>our services</span><span><i style="border-color:var(--thread);background:var(--thread-soft)"></i>traffic routing</span><span><i style="border-color:var(--accent);background:var(--accent-soft)"></i>Sutra (stateless)</span><span><i style="border-color:var(--pg);background:var(--pg-soft)"></i>storage</span></div>
+  </div>
+  <p class="muted">Every pod runs the same background loops. They do not step on each other because each loop locks the rows it works on (<code>FOR UPDATE SKIP LOCKED</code>: "lock this row; if another pod already has it, skip it"). So there is no leader to fail over for timers, signals or schedules.</p>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Load balancer</span><h2>Do we use a load balancer?</h2><span class="q">Where is it, and is it ours?</span></div>
+  <p><b>Yes, but we don't run our own.</b> We use the ones GKE already gives us. We only configure them in our Helm chart (<code>deployment/sutra</code>).</p>
+  <div class="grid3">
+    <div class="card"><b class="t">Workers and apps → Sutra</b><p>A Kubernetes <b>Service</b> (type ClusterIP). It gives one stable address inside the cluster and spreads connections across the healthy Sutra pods. It is internal only: never on the internet.</p></div>
+    <div class="card"><b class="t">Browser → console</b><p>The cluster's existing <b>Istio gateway</b> routes <code>example.com/sutra-con</code> to the Service. 90 s timeout. On UAT it is internal only.</p></div>
+    <div class="card"><b class="t">On a laptop (tests)</b><p>An <b>nginx</b> container plays the load balancer for 2–3 Sutra copies. If one copy is down, nginx sends the call to another.</p></div>
+  </div>
+  <div class="note"><b>Why this is enough:</b> Sutra pods hold no state, so any call can go to any pod; there are no "sticky sessions". If a pod dies, Kubernetes takes it out of the Service, and the SDK retries the call on another pod (for up to 2 minutes). At least 2 of 3 prod pods are always kept up during node maintenance, and it scales up to 6 pods on CPU.</div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Workflows</span><h2>How a workflow knows where to continue</h2><span class="q">If a worker dies, how does the next one know where to start?</span></div>
+  <p>Every durable call in the workflow (an activity, a sleep, a signal receive, a child workflow) gets a number in order: 1, 2, 3… Its result is saved in the <b>journal</b> in Postgres. To continue, a worker runs the workflow code from the top. Calls already in the journal return their saved result instantly. The first call <i>not</i> in the journal is where it really continues.</p>
+  <div class="journal">
+    <div class="jrow">
+      <div class="jcell done"><span class="s">#1 · done</span><b>Activity: StartPipe</b>result saved</div>
+      <div class="jcell done"><span class="s">#2 · done</span><b>Activity: RcReverse</b>result saved</div>
+      <div class="jcell wait"><span class="s">#3 · waiting</span><b>Sleep 3 days</b>timer row in DB</div>
+      <div class="jcell next"><span class="s">#4 · not yet</span><b>Activity: RcAdvance</b>runs after #3</div>
+    </div>
+  </div>
+  <div class="flow">
+    <div class="st"><div><span class="who">worker</span><b>Asks for a task</b><p>Gets the workflow input plus the journal (#1, #2 done, #3 waiting).</p></div></div>
+    <div class="st"><div><span class="who">worker</span><b>Replays the code</b><p>#1 and #2 return saved results in microseconds. No activity runs twice.</p></div></div>
+    <div class="st"><div><span class="who">worker</span><b>Reaches the first new call</b><p>It sends the new command (e.g. "start activity #4") back with its lease token.</p></div></div>
+    <div class="st"><div><span class="who">server</span><b>Saves it in one transaction</b><p>Journal step + new task together. Either both are saved or neither is.</p></div></div>
+  </div>
+  <div class="note"><b>One rule for workflow code:</b> make the same durable calls in the same order every time. If new code doesn't match a running job, Sutra marks that run <b>BLOCKED</b> (not failed) and alerts. Deploy a fix and it resumes. Even parallel branches replay in the order they were first seen.</div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Timers</span><h2>How a timer runs, and how it knows it ended</h2><span class="q">Who is counting the 3 days? What if every pod restarts?</span></div>
+  <p><b>Nobody counts.</b> A timer is just a row in Postgres with the time it should fire (<code>ready_at</code>). While it waits, no worker and no pod holds it in memory. "The timer ended" simply means <code>ready_at</code> is now in the past.</p>
+  <div class="flow">
+    <div class="st"><div><span class="who">workflow</span><b><code>sutra.Sleep(ctx, 72h)</code></b><p>The worker tells the server "step #3 = timer". The server saves a timer row with <code>ready_at = now + 72h</code>. The worker forgets the workflow.</p></div></div>
+    <div class="st"><div><span class="who">every pod, every 0.5 s</span><b>Timer loop asks the database: "which timers are due?"</b><p>It compares against the <b>database clock</b>, not each pod's clock, so all pods agree on the time.</p></div></div>
+    <div class="st"><div><span class="who">one pod</span><b>Fires it in one transaction</b><p>Deletes the timer row, marks step #3 done, and queues a workflow task. Rows are locked with SKIP LOCKED, so two pods never fire the same timer.</p></div></div>
+    <div class="st"><div><span class="who">worker</span><b>Replays; <code>Sleep</code> returns</b><p>The workflow continues at step #4.</p></div></div>
+  </div>
+<pre class="sql"><span class="c">-- what the timer loop runs (simplified)</span>
+SELECT run_id FROM tasks
+ WHERE kind = 'timer' AND ready_at &lt;= now()   <span class="c">-- now() = Postgres clock</span>
+ ORDER BY ready_at LIMIT 500
+ FOR UPDATE SKIP LOCKED;                      <span class="c">-- other pods skip these rows</span></pre>
+  <div class="grid2">
+    <div class="card"><b class="t">Accuracy</b><p>Fires within about 0.5 s of its time. Works the same for 5 seconds or 90 days.</p></div>
+    <div class="card"><b class="t">If all pods or the DB were down</b><p>The row is still there. It fires on the first loop after they come back. Late, never lost.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Signals</span><h2>How signals are never lost or doubled</h2><span class="q">What if a signal arrives before the workflow waits for it?</span></div>
+  <div class="flow">
+    <div class="st"><div><span class="who">app</span><b>Sends "pause" to a run</b><p>Saved in the run's <b>mailbox</b> (a table) with an increasing ID. If the workflow is not waiting yet, it just stays there.</p></div></div>
+    <div class="st"><div><span class="who">server</span><b>Wakes the workflow</b><p>Queues a workflow task so a worker looks at the mailbox.</p></div></div>
+    <div class="st"><div><span class="who">workflow</span><b><code>Receive</code> takes the oldest unread signal</b><p>Marking it "used" and saving it as a journal step happen in the same transaction. So it is used once, and a replay gets the same value from the journal.</p></div></div>
+  </div>
+  <div class="grid3">
+    <div class="card"><b class="t">In order</b><p>Same-name signals are received in the order they were sent.</p></div>
+    <div class="card"><b class="t">No duplicates</b><p>Each send carries a request ID. A network retry with the same ID is stored once.</p></div>
+    <div class="card"><b class="t">Cancel is a signal too</b><p>Cancelling a workflow uses a reserved signal, so it gets the same safety.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Cron schedules</span><h2>How a cron fires exactly once, even with 3 pods</h2><span class="q">Three pods all check the schedule. Why don't we get three runs?</span></div>
+  <div class="flow">
+    <div class="st"><div><span class="who">saved</span><b>Each schedule stores its next fire time</b><p><code>next_fire_at</code>, worked out from the cron (with time zone and optional jitter).</p></div></div>
+    <div class="st"><div><span class="who">every pod, every 1 s</span><b>Scheduler loop picks due schedules</b><p>Locked with SKIP LOCKED, so only one pod handles a schedule at a time.</p></div></div>
+    <div class="st"><div><span class="who">one pod</span><b>Starts the run with a fixed ID</b><p>The workflow ID is the schedule ID + the fire time, e.g. <code>daily-invoices-2026-11-17T02:00:00Z</code>. Workflow IDs are unique, so even if two pods race, the second one finds the run already exists and does nothing.</p></div></div>
+    <div class="st"><div><span class="who">same transaction</span><b>Moves <code>next_fire_at</code> to the next time</b></div></div>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>Situation</th><th>What Sutra does</th></tr></thead>
+    <tbody>
+      <tr><td>Last run still going when the next fire comes</td><td>Your choice: skip (default), queue one, run both, or cancel/stop the old one</td></tr>
+      <tr><td>All servers down for 3 hours</td><td>Fires inside the catch-up window (default 1 hour) run; older ones are skipped and counted</td></tr>
+      <tr><td>Schedule paused, then resumed</td><td>Starts from the next fire time; missed fires are not replayed</td></tr>
+      <tr><td>Need it now</td><td>"Trigger now" starts one extra run with its own ID</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Crashes</span><h2>Leases: what happens when a worker dies</h2></div>
+  <div class="grid3">
+    <div class="card"><b class="t">Lease</b><p>When a worker takes a task it gets a token and an end time. Workflow tasks: 30 s. Activities: until the next heartbeat is due. Heartbeats extend it.</p></div>
+    <div class="card"><b class="t">Reaper (every 1 s)</b><p>Finds leases that ran out. The task goes back to the queue (with retry backoff) for another worker.</p></div>
+    <div class="card"><b class="t">Fencing</b><p>Every answer must carry the current token. A frozen "zombie" worker that wakes up late gets <code>409 LEASE_LOST</code>; its result is thrown away.</p></div>
+  </div>
+  <p class="muted">On a normal deploy, workers <b>release</b> their tasks on shutdown, so another worker picks them up in seconds, not after a timeout. New tasks wake waiting workers instantly through Postgres <code>LISTEN/NOTIFY</code>, with no Redis.</p>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Failure guide</span><h2>What can break, and what happens</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Failure</th><th>Sutra's response</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Worker crashes mid-activity</td><td>Heartbeat stops → lease ends → retried on another worker</td><td><span class="pill ok">runs again</span></td></tr>
+      <tr><td>Worker crashes mid-workflow</td><td>Lease ends → another worker replays the journal</td><td><span class="pill ok">no progress lost</span></td></tr>
+      <tr><td>Slow zombie worker answers late</td><td>Token doesn't match → rejected</td><td><span class="pill ok">no double write</span></td></tr>
+      <tr><td>A Sutra pod dies</td><td>Service routes to other pods; SDK retries</td><td><span class="pill ok">no effect</span></td></tr>
+      <tr><td>Rolling deploy (tested)</td><td>Pods drain long polls; workers release tasks</td><td><span class="pill ok">0 lost</span></td></tr>
+      <tr><td>Postgres restart (tested)</td><td>Everyone retries with backoff for up to 2 min</td><td><span class="pill warn">short pause, 0 lost</span></td></tr>
+      <tr><td>Code change breaks replay</td><td>Run goes BLOCKED + alert</td><td><span class="pill warn">fix, then resumes</span></td></tr>
+      <tr><td>Duplicate start / signal</td><td>Unique workflow ID + request IDs</td><td><span class="pill ok">one effect</span></td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>Workflow steps:</b> exactly once. <b>Activities:</b> at least once (make them safe to repeat; each gets a fixed idempotency key).</li>
+    <li><b>Signals:</b> never lost, in order, used once. <b>Timers:</b> at or just after their time. <b>Cron:</b> at most one run per fire time.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Proof</span><h2>What we tested</h2></div>
+  <div class="grid2">
+    <div class="card"><b class="t">Crash tests in Docker</b><p>38 end-to-end tests: kill workers and servers mid-step, restart Postgres, zombies, duplicates, timeouts. All pass.</p></div>
+    <div class="card"><b class="t">Load tests</b><p>713,800 workflows finished, 0 lost, 0 stuck, 0 run twice. Prod settings handle 200 workflows/s safely. The database size is what limits speed.</p></div>
+  </div>
+  <p class="muted">Next: the same chaos and load tests on dev GKE, with 500,000 open runs.</p>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Where data lives</span><h2>Storage</h2></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Data</th><th>Where</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Runs, journal, tasks, timers, signals, schedules, leases</td><td><b>Postgres</b></td><td>Must change together in one transaction</td></tr>
+      <tr><td>Inputs/results over 64 KB (max 10 MB)</td><td><b>GCS</b>, link in Postgres</td><td>Keeps the database small</td></tr>
+      <tr><td>Finished runs past 30 days</td><td>Archived to GCS, then deleted</td><td>Database stays small forever</td></tr>
+      <tr><td>Business data (CSV rows, files)</td><td>The app's own storage</td><td>Sutra only carries IDs</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Deployment</span><h2>On GKE</h2></div>
+  <ul>
+    <li><b>Prod:</b> 3 pods (min 2 always up), scales to 6 on CPU. <b>Dev:</b> 2 pods, up to 3.</li>
+    <li><b>Dedicated Cloud SQL Postgres</b> with high availability and point-in-time restore.</li>
+    <li>GCS access through Workload Identity: no key files.</li>
+    <li>Database changes run as a Job before each upgrade.</li>
+    <li>One Sutra per environment. One <b>namespace</b> per project, each with its own API keys (admin, worker, client).</li>
+    <li>Prometheus metrics + Slack alerts: queue backlog, timer lag, expired leases, BLOCKED runs.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="head"><span class="eyebrow">Plan</span><h2>Where we are</h2></div>
+  <div class="phases">
+    <div class="phase doneP"><span class="k">1 · done</span><h3>Core</h3><p>Journal, leases, timers, signals, SDK</p></div>
+    <div class="phase doneP"><span class="k">2 · done</span><h3>Full model</h3><p>Select, cancel, children, versioning, limits</p></div>
+    <div class="phase doneP"><span class="k">3 · done</span><h3>Operate</h3><p>Cron, console, auth, metrics, archive</p></div>
+    <div class="phase nowP"><span class="k">4 · next</span><h3>Prove on GKE</h3><p>Deploy to dev, chaos + load at scale</p></div>
+    <div class="phase"><span class="k">5</span><h3>Adopt</h3><p>import-service: Pipeline → Webhook → Batch, then turn Temporal off</p></div>
+  </div>
+</section>
+
+</div>

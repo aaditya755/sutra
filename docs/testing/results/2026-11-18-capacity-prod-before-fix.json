@@ -1,0 +1,194 @@
+{
+  "label": "prod: 3 x 1 CPU / 512m, Postgres 4 CPU / 8g",
+  "when": "2026-11-18 11:38",
+  "steps": [
+    {
+      "rate": 25,
+      "started": 750,
+      "start_errors": 0,
+      "start_rate": 24.99812805684401,
+      "throughput": 24.996256185729784,
+      "backlog_end": 1,
+      "p50": 0.014165,
+      "p95": 0.01659125,
+      "p99": 0.02202532999999999,
+      "drain_seconds": 1.003242,
+      "cpu": {
+        "fake-gcs": 0.005714285714285714,
+        "lb": 1.8499999999999999,
+        "postgres": 92.73285714285713,
+        "sutra-1": 14.718571428571428,
+        "sutra-2": 6.494285714285715,
+        "sutra-3": 8.035714285714286
+      },
+      "mem_mb": {
+        "fake-gcs": 11,
+        "lb": 6.672,
+        "postgres": 692.7,
+        "sutra-1": 37.4,
+        "sutra-2": 37.96,
+        "sutra-3": 45.11
+      },
+      "sustainable": true,
+      "tasks_per_second": 174.9737933001085
+    },
+    {
+      "rate": 50,
+      "started": 1500,
+      "start_errors": 0,
+      "start_rate": 49.996344573929,
+      "throughput": 49.99268940238639,
+      "backlog_end": 1,
+      "p50": 0.012709,
+      "p95": 0.018604599999999995,
+      "p99": 0.063285,
+      "drain_seconds": 1.002405375,
+      "cpu": {
+        "fake-gcs": 0,
+        "lb": 3.29,
+        "postgres": 133.57285714285715,
+        "sutra-1": 24.972857142857144,
+        "sutra-2": 11.778571428571428,
+        "sutra-3": 13.95
+      },
+      "mem_mb": {
+        "fake-gcs": 11,
+        "lb": 6.488,
+        "postgres": 807,
+        "sutra-1": 31.47,
+        "sutra-2": 37.62,
+        "sutra-3": 44.75
+      },
+      "sustainable": true,
+      "tasks_per_second": 349.9488258167047
+    },
+    {
+      "rate": 100,
+      "started": 3000,
+      "start_errors": 0,
+      "start_rate": 99.92935938290977,
+      "throughput": 98.79365694454819,
+      "backlog_end": 18,
+      "p50": 0.017239499999999998,
+      "p95": 0.3294245,
+      "p99": 0.37749293999999994,
+      "drain_seconds": 1.004246,
+      "cpu": {
+        "fake-gcs": 0.049999999999999996,
+        "lb": 7.7299999999999995,
+        "postgres": 344.46999999999997,
+        "sutra-1": 42.115714285714276,
+        "sutra-2": 30.47714285714286,
+        "sutra-3": 29.771428571428572
+      },
+      "mem_mb": {
+        "fake-gcs": 11.5,
+        "lb": 6.867,
+        "postgres": 916,
+        "sutra-1": 31.7,
+        "sutra-2": 37.88,
+        "sutra-3": 44.86
+      },
+      "sustainable": true,
+      "tasks_per_second": 691.5555986118374
+    },
+    {
+      "rate": 150,
+      "started": 4500,
+      "start_errors": 0,
+      "start_rate": 149.38519878089465,
+      "throughput": 148.378681059361,
+      "backlog_end": 108,
+      "p50": 0.7437605,
+      "p95": 0.8471656999999999,
+      "p99": 1.0398795099999998,
+      "drain_seconds": 1.003815833,
+      "cpu": {
+        "fake-gcs": 0,
+        "lb": 13.90857142857143,
+        "postgres": 404.44,
+        "sutra-1": 40.941428571428574,
+        "sutra-2": 41.21857142857142,
+        "sutra-3": 41.09571428571428
+      },
+      "mem_mb": {
+        "fake-gcs": 11.5,
+        "lb": 9.098,
+        "postgres": 991,
+        "sutra-1": 33.86,
+        "sutra-2": 30.78,
+        "sutra-3": 47.45
+      },
+      "sustainable": true,
+      "tasks_per_second": 1038.650767415527
+    },
+    {
+      "rate": 200,
+      "started": 6000,
+      "start_errors": 0,
+      "start_rate": 198.9941398967608,
+      "throughput": 82.56530876323502,
+      "backlog_end": 3263,
+      "p50": 15.8765665,
+      "p95": 22.3260829,
+      "p99": 22.70826776,
+      "drain_seconds": 15.102204125,
+      "cpu": {
+        "fake-gcs": 0.004285714285714286,
+        "lb": 16.02,
+        "postgres": 407.71,
+        "sutra-1": 36.83,
+        "sutra-2": 37.041428571428575,
+        "sutra-3": 37.71
+      },
+      "mem_mb": {
+        "fake-gcs": 11.5,
+        "lb": 10.12,
+        "postgres": 1074.176,
+        "sutra-1": 33.98,
+        "sutra-2": 31.49,
+        "sutra-3": 48.41
+      },
+      "sustainable": false,
+      "reason": "completed only 83/s",
+      "tasks_per_second": 577.9571613426451
+    },
+    {
+      "rate": 300,
+      "started": 9000,
+      "start_errors": 0,
+      "start_rate": 299.3669822791586,
+      "throughput": 229.8280457033184,
+      "backlog_end": 1468,
+      "p50": 1.6101445,
+      "p95": 5.08834365,
+      "p99": 5.2824000600000005,
+      "drain_seconds": 3.026360583,
+      "cpu": {
+        "fake-gcs": 0,
+        "lb": 23.93142857142857,
+        "postgres": 344.90857142857146,
+        "sutra-1": 65.22857142857143,
+        "sutra-2": 64.22142857142856,
+        "sutra-3": 65.76571428571428
+      },
+      "mem_mb": {
+        "fake-gcs": 11.5,
+        "lb": 10.14,
+        "postgres": 1231.872,
+        "sutra-1": 34.18,
+        "sutra-2": 32.08,
+        "sutra-3": 48.23
+      },
+      "sustainable": false,
+      "reason": "completed only 230/s",
+      "tasks_per_second": 1608.7963199232288
+    }
+  ],
+  "max_sustainable_rate": 150,
+  "lost": 0,
+  "stuck": 0,
+  "failed": 0,
+  "duplicate_runs": 0,
+  "total_runs": 24750
+}
