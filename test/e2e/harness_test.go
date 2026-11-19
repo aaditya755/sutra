@@ -27,7 +27,7 @@ import (
 
 var (
 	sutraURL  = getenv("SUTRA_URL", "http://localhost:7233")
-	dbURL     = getenv("LEDGER_DB", "postgres://sutra:sutra@localhost:5433/sutra?sslmode=disable")
+	dbURL     = getenv("LEDGER_DB", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable")
 	adminKey  = getenv("SUTRA_API_KEY", "sutra_local_dev_admin_key")
 	workerBin string
 	client    *sutra.Client

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- 2026-11-19: `SUTRA_DATABASE_URL` is now required: the server stops at start with "SUTRA_DATABASE_URL is required" instead of quietly trying `localhost`. Local Docker files, `.env.example` and test defaults use the key=value form (`host=... user=... password=... dbname=...`), which pgx accepts the same way, so secret scanners no longer flag the throwaway local password.
 - 2026-11-18: Fix (found by capacity test C): each new task woke every idle long poll and each ran a claim query, so Postgres hit its CPU limit near 150 workflows/s and throughput collapsed to 83/s at 200/s. The matcher now wakes one waiter per task; a waiter that gets a task wakes the next (one transaction can add several tasks but sends one NOTIFY); a signal on a leaving waiter is passed on; the 1s recheck stays. Prod pod values (3 x 1 CPU, 4-CPU DB): safe load 150 -> 200 workflows/s, DB CPU at 150/s 4.0 -> 1.5 cores. Unit tests in internal/matcher/matcher_test.go.
 - 2026-11-18: Capacity tests: test/capacity/run.sh (dev|prod pod values: e2e + L1-L8 + step load C + L9) and test/capacity/sweep.sh (replicas:cpus:mem[:pgcpus] list), deploy/compose/docker-compose.limits.yml (pod CPU/memory limits, optional sutra-3) and nginx.capacity.conf. New load scenarios C (step load until it falls behind, writes JSON) and L9 (park N sleeping runs, re-probe). Test helpers honour COMPOSE_FILE.
 - 2026-11-18: Tests: make e2e now fails when a test fails; M1 reads /metrics from every replica; S5 waits for the scheduler to run after the outage instead of a fixed sleep.

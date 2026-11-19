@@ -9,7 +9,7 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
-| `SUTRA_DATABASE_URL` | `postgres://sutra:sutra@localhost:5432/sutra?sslmode=disable` | Postgres connection string. Use `sslmode=require` or stricter outside local dev. |
+| `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=require` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=require`. Use `sslmode=require` or stricter outside local dev. |
 | `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the database pool, per server process |
 | `SUTRA_PAYLOAD_MAX` | `10485760` (10 MB) | Max size of one payload (request body, minus 64 KB of slack). Larger bodies get `413 PAYLOAD_TOO_LARGE`. |
 | `SUTRA_POLL_TIMEOUT` | `60s` | How long a worker's poll waits for a task before it gets `204`. Also the cap for `?wait=` on `GET workflow`. |
@@ -67,7 +67,7 @@ Workers do not read `SUTRA_*` variables. Their settings are Go options, set in c
 
 ```bash
 SUTRA_HTTP_ADDR=:7233
-SUTRA_DATABASE_URL=postgres://sutra:CHANGE_ME@10.20.0.5:5432/sutra?sslmode=require
+SUTRA_DATABASE_URL=postgres://<user>:<password>@<private-ip>:5432/sutra?sslmode=require
 SUTRA_DB_MAX_CONNS=40
 SUTRA_POLL_TIMEOUT=60s
 SUTRA_WORKFLOW_TASK_LEASE=30s

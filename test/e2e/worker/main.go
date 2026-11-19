@@ -377,7 +377,7 @@ func BigWF(ctx sutra.Context, in string) (string, error) {
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	var err error
-	ledger, err = pgxpool.New(context.Background(), env("LEDGER_DB", "postgres://sutra:sutra@localhost:5433/sutra?sslmode=disable"))
+	ledger, err = pgxpool.New(context.Background(), env("LEDGER_DB", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable"))
 	if err != nil {
 		panic(err)
 	}

@@ -2,7 +2,7 @@
 services:
   sutra-1: &e2e
     environment:
-      SUTRA_DATABASE_URL: postgres://sutra:sutra@postgres:5432/sutra?sslmode=disable
+      SUTRA_DATABASE_URL: "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"
       SUTRA_DB_MAX_CONNS: "40"
       SUTRA_LOG_LEVEL: info
       SUTRA_POLL_TIMEOUT: 10s

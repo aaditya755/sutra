@@ -33,7 +33,7 @@ var (
 	timers   = flag.Int("timers", 20000, "sleeping workflows for L2")
 	workers  = flag.Int("workers", 4, "worker processes")
 	url      = flag.String("url", "http://localhost:7233", "sutra URL")
-	dbURL    = flag.String("db", "postgres://sutra:sutra@localhost:5433/sutra?sslmode=disable", "sutra database (read-only checks)")
+	dbURL    = flag.String("db", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable", "sutra database (read-only checks)")
 	out      = flag.String("out", "", "append a markdown report to this file")
 	apiKey   = flag.String("key", "sutra_local_dev_admin_key", "API key")
 )

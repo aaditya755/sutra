@@ -33,8 +33,12 @@ type Config struct {
 func Load() (Config, error) {
 	c := Config{
 		HTTPAddr:    env("SUTRA_HTTP_ADDR", ":7233"),
-		DatabaseURL: env("SUTRA_DATABASE_URL", "postgres://sutra:sutra@localhost:5432/sutra?sslmode=disable"),
+		DatabaseURL: env("SUTRA_DATABASE_URL", ""),
 		LogLevel:    env("SUTRA_LOG_LEVEL", "info"),
+	}
+	if c.DatabaseURL == "" {
+		// No built-in default: a pod with a missing secret must fail, not quietly try localhost.
+		return c, fmt.Errorf("SUTRA_DATABASE_URL is required")
 	}
 	var err error
 	if c.DBMaxConns, err = envInt32("SUTRA_DB_MAX_CONNS", 20); err != nil {
