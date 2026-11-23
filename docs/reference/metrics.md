@@ -52,6 +52,7 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 | `sutra_queue_running_tasks` | gauge | `ns`, `queue`, `kind` | Tasks leased by workers right now. |
 | `sutra_runs_open` | gauge | `ns`, `status` | Open runs, by status (`RUNNING`, `QUEUED`). |
 | `sutra_runs_blocked` | gauge | `ns` | Runs BLOCKED because their code no longer matches their journal. |
+| `sutra_archive_lag_seconds` | gauge | none | Seconds the oldest pending archive exceeds its namespace retention. |
 | `sutra_timer_lag_seconds` | gauge | none | How late the most overdue unfired timer is. |
 | `sutra_schedule_lag_seconds` | gauge | none | How late the most overdue schedule fire is. |
 
@@ -82,6 +83,7 @@ All rules are in `deploy/prometheus/sutra-alerts.yml`. Route them to Slack with 
 | `SutraScheduleLag` | critical | A schedule fire is over 120 s late, for 2 min | Schedules are not firing on time. |
 | `SutraServerErrors` | warning | Over 5% of API calls return 5xx, for 5 min | Often a database problem. |
 | `SutraManyLeaseExpiries` | warning | Over 50 leases expire in 10 min, for 10 min | Workers are crashing, or the heartbeat timeout is too short. |
+| `SutraArchiveOverdue` | warning | Oldest archive exceeds retention by over 1 hour, for 15 min | Check the archiver logs for the run ID and verify its GCS payloads. |
 | `SutraArchiverStuck` | warning | No successful archiver pass for over 1 hour, for 15 min | Retention is not running, so Postgres keeps growing. |
 | `SutraDown` | critical | No Sutra server is up (`up{job="sutra"}`), for 2 min | Every replica is down or not scraped. |
 

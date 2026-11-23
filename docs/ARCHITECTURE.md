@@ -396,7 +396,7 @@ GKE cluster (a single region)
 └─ Workload Identity → GCS bucket + Cloud SQL
 
 Cloud SQL Postgres 17 — dedicated instance "sutra", regional HA + PITR, 2 vCPU / 8 GB to start
-GCS bucket "sutra-<env>" — payloads/ (lifecycle: delete with run) · archive/ (lifecycle: keep 1 year)
+GCS bucket "sutra-<env>" — payloads/ (retain for replay and database restore) · archive/ (lifecycle: keep 1 year)
 ```
 
 - **Dedicated Cloud SQL instance**, not the shared metadata instance, so Sutra's writes never slow down other apps (and theirs never slow down Sutra).

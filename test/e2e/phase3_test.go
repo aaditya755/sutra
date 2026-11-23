@@ -296,6 +296,14 @@ func TestR1_RetentionArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	nsClient.TerminateWorkflow(bg, id, "done") //nolint:errcheck
+	// An older run with an unreadable object must survive and must not block this run.
+	var brokenID string
+	if err := db.QueryRow(bg, `INSERT INTO runs (run_id,ns,workflow_id,workflow_type,queue,status,input,closed_at)
+        VALUES(gen_random_uuid(),$1,'broken','ThreeStep','nobody','COMPLETED',$2,now()-interval '3 days') RETURNING run_id`,
+		ns, []byte("\x00sutra-ref:missing/"+id)).Scan(&brokenID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(bg, "DELETE FROM runs WHERE run_id=$1", brokenID) })
 	if _, err := db.Exec(bg, `UPDATE runs SET closed_at = now() - interval '2 days' WHERE run_id = $1`, run.RunID); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +318,10 @@ func TestR1_RetentionArchive(t *testing.T) {
 			t.Fatal("run was not archived")
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+	var retained bool
+	if err := db.QueryRow(bg, "SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=$1)", brokenID).Scan(&retained); err != nil || !retained {
+		t.Fatalf("unreadable run retained=%v, err=%v", retained, err)
 	}
 	code, b := call(t, "GET", "/api/v1/namespaces/"+ns+"/workflows/"+id+"/archived", adminKey, nil)
 	var out struct{ Runs []api.ArchivedRun }
@@ -329,7 +341,12 @@ func TestR1_RetentionArchive(t *testing.T) {
 
 // M1: Prometheus metrics are exported. U1: the console is served at /ui/.
 func TestM1_MetricsAndUI(t *testing.T) {
-	time.Sleep(time.Second)
+	queue := uniq(t)
+	startWorker(t, queue, "metrics-worker")
+	var out []string
+	if err := result(t, start(t, queue, uniq(t), "ThreeStep", map[string]bool{"no_ledger": true}), &out, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	// /metrics is per pod and nginx round-robins. A pod restarted by an earlier test
 	// may not have claimed a task yet, so its claim counter does not exist yet. Ask
 	// several times (reaching both replicas) and require each metric from at least one.
@@ -343,7 +360,7 @@ func TestM1_MetricsAndUI(t *testing.T) {
 		resp.Body.Close()
 		all.Write(body)
 	}
-	for _, m := range []string{"sutra_tasks_claimed_total", "sutra_http_requests_total", "sutra_timer_lag_seconds", "sutra_runs_closed_total"} {
+	for _, m := range []string{"sutra_tasks_claimed_total", "sutra_http_requests_total", "sutra_timer_lag_seconds", "sutra_archive_lag_seconds", "sutra_runs_closed_total"} {
 		if !strings.Contains(all.String(), m) {
 			t.Errorf("metric %s missing on every replica", m)
 		}

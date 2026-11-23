@@ -63,7 +63,7 @@ Use cancel first. Use terminate only when cancel is not enough.
 
 ## Continue-as-new
 
-Continue-as-new closes the current run and starts a fresh run with the same workflow ID. Use it for long loops, so the journal does not grow without limit.
+Continue-as-new closes the current run and starts a fresh run with the same workflow ID. Use it for long loops, so the journal does not grow without limit. Each workflow task reloads the journal and signals, including GCS-backed results. For recurring workflows, carry the minimum state into a new run at a completed batch boundary. Choose the batch size by measuring task pickup to completion with representative payloads on your deployment.
 
 ```go
 type CounterIn struct {

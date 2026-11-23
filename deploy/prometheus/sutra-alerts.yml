@@ -47,6 +47,12 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Many {{ $labels.kind }} leases expire (workers crashing or heartbeat timeouts too short)"
+      - alert: SutraArchiveOverdue
+        expr: max(sutra_archive_lag_seconds) > 3600
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "A closed run is over an hour past its archival deadline"
       - alert: SutraArchiverStuck
         expr: time() - max(sutra_archiver_last_success_timestamp_seconds) > 3600
         for: 15m

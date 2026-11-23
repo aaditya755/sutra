@@ -328,10 +328,10 @@ func (db *DB) ChildRuns(ctx context.Context, parent uuid.UUID) ([]RunRow, error)
 // ---- retention ----
 
 // ExpiredRuns returns closed runs past their namespace's retention.
-func (db *DB) ExpiredRuns(ctx context.Context, limit int) ([]RunRow, error) {
+func (db *DB) ExpiredRuns(ctx context.Context, limit int, after time.Time, afterID uuid.UUID) ([]RunRow, error) {
 	return scanRuns(db.Pool.Query(ctx, `SELECT `+runCols+` FROM runs r WHERE r.closed_at IS NOT NULL
 		AND r.closed_at < now() - make_interval(days => coalesce((SELECT retention_days FROM namespaces n WHERE n.name = r.ns), 30))
-		ORDER BY r.closed_at LIMIT $1`, limit))
+		AND (r.closed_at, r.run_id) > ($2, $3) ORDER BY r.closed_at, r.run_id LIMIT $1`, limit, after, afterID))
 }
 
 // DeleteArchivedRun records where a run was archived and deletes it (steps and signals go with it).
@@ -380,6 +380,7 @@ type GaugeSnapshot struct {
 	Blocked     map[string]int
 	TimerLag    float64
 	ScheduleLag float64
+	ArchiveLag  float64
 }
 
 // Gauges reads the numbers the metrics endpoint exports.
@@ -425,5 +426,13 @@ func (db *DB) Gauges(ctx context.Context) (*GaugeSnapshot, error) {
 	}
 	err = db.Pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM now() - min(next_fire_at)), 0) FROM schedules
 		WHERE NOT paused AND next_fire_at <= now()`).Scan(&g.ScheduleLag)
+	if err != nil {
+		return nil, err
+	}
+	// The (ns, closed_at) index supplies one oldest closed run per namespace.
+	err = db.Pool.QueryRow(ctx, `SELECT greatest(0, extract(epoch FROM now() - min(oldest.closed_at + make_interval(days => n.retention_days))))
+        FROM namespaces n CROSS JOIN LATERAL (
+            SELECT closed_at FROM runs WHERE ns=n.name AND closed_at IS NOT NULL ORDER BY closed_at LIMIT 1
+        ) oldest`).Scan(&g.ArchiveLag)
 	return g, err
 }

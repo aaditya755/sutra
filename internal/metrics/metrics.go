@@ -52,6 +52,8 @@ var (
 		Name: "sutra_runs_blocked", Help: "Runs whose code no longer matches their journal (BLOCKED)."}, []string{"ns"})
 	TimerLag = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sutra_timer_lag_seconds", Help: "How late the most overdue unfired timer is."})
+	ArchiveLag = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_archive_lag_seconds", Help: "Seconds past retention for the oldest overdue archive."})
 	ScheduleLag = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sutra_schedule_lag_seconds", Help: "How late the most overdue schedule fire is."})
 )

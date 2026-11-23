@@ -19,6 +19,9 @@ const (
 )
 
 func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slog.Logger) {
+	if !e.Payloads.HasBucket() {
+		return
+	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -45,16 +48,9 @@ func pass(ctx context.Context, e *engine.Engine, log *slog.Logger) error {
 	}
 	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, lockID) //nolint:errcheck
 
-	total := 0
-	for ctx.Err() == nil {
-		n, err := e.ArchiveExpired(ctx, batchSize)
-		total += n
-		if err != nil {
-			return err
-		}
-		if n < batchSize {
-			break
-		}
+	total, err := e.ArchiveExpired(ctx, batchSize)
+	if err != nil {
+		return err
 	}
 	metrics.ArchiverLastSuccess.SetToCurrentTime()
 	if total > 0 {

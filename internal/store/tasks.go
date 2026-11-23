@@ -56,10 +56,17 @@ func (t *Tx) TaskRunID(ctx context.Context, ns string, taskID int64) (uuid.UUID,
 	return id, notFound(err)
 }
 
+// Lock before testing wall time: waiting for a row lock can cross the lease deadline.
+// Activity claims already cap lease_expires_at at the attempt deadline.
+const liveLease = `WITH locked AS MATERIALIZED (
+    SELECT * FROM tasks WHERE id = $1 AND ns = $2 AND lease_token = $3 FOR UPDATE
+), live AS (
+    SELECT * FROM locked WHERE lease_expires_at > clock_timestamp()
+)`
+
 // LockLeasedTask locks a task only if the caller still holds its lease (fencing).
 func (t *Tx) LockLeasedTask(ctx context.Context, ns string, taskID int64, token uuid.UUID) (*TaskRow, error) {
-	return scanTask(t.tx.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks
-		WHERE id = $1 AND ns = $2 AND lease_token = $3 FOR UPDATE`, taskID, ns, token))
+	return scanTask(t.tx.QueryRow(ctx, liveLease+` SELECT `+taskCols+` FROM live`, taskID, ns, token))
 }
 
 // EnqueueWorkflowTask makes sure the run has a workflow task. If one is already
@@ -269,8 +276,8 @@ func (db *DB) PutQueue(ctx context.Context, ns string, q api.QueueSettings) erro
 
 // HeartbeatWorkflowTask extends a workflow task's lease while slow workflow code runs.
 func (db *DB) HeartbeatWorkflowTask(ctx context.Context, ns string, taskID int64, token uuid.UUID, lease time.Duration) error {
-	tag, err := db.Pool.Exec(ctx, `UPDATE tasks SET lease_expires_at = now() + ($4::bigint * interval '1 millisecond')
-		WHERE id = $1 AND ns = $2 AND lease_token = $3 AND kind = 'workflow'`, taskID, ns, token, lease.Milliseconds())
+	tag, err := db.Pool.Exec(ctx, liveLease+` UPDATE tasks SET lease_expires_at = clock_timestamp() + ($4::bigint * interval '1 millisecond')
+		WHERE id IN (SELECT id FROM live) AND kind = 'workflow'`, taskID, ns, token, lease.Milliseconds())
 	if err == nil && tag.RowsAffected() == 0 {
 		err = ErrNotFound
 	}
@@ -293,10 +300,10 @@ func (db *DB) Heartbeat(ctx context.Context, ns string, taskID int64, token uuid
 	err := db.InTx(ctx, func(t *Tx) error {
 		var runID uuid.UUID
 		var seq int
-		err := t.tx.QueryRow(ctx, `UPDATE tasks SET lease_expires_at =
+		err := t.tx.QueryRow(ctx, liveLease+` UPDATE tasks SET lease_expires_at =
 				LEAST(COALESCE(attempt_deadline, 'infinity'),
-				      COALESCE(now() + (heartbeat_ms * interval '1 millisecond'), attempt_deadline))
-			WHERE id = $1 AND ns = $2 AND lease_token = $3 AND kind = 'activity' RETURNING run_id, seq`,
+				      COALESCE(clock_timestamp() + (heartbeat_ms * interval '1 millisecond'), attempt_deadline))
+			WHERE id IN (SELECT id FROM live) AND kind = 'activity' RETURNING run_id, seq`,
 			taskID, ns, token).Scan(&runID, &seq)
 		if err != nil {
 			return notFound(err)
@@ -310,9 +317,9 @@ func (db *DB) Heartbeat(ctx context.Context, ns string, taskID int64, token uuid
 // ReleaseTask gives a leased task back without counting a failed attempt (worker shutting down).
 func (db *DB) ReleaseTask(ctx context.Context, ns string, taskID int64, token uuid.UUID) error {
 	return db.InTx(ctx, func(t *Tx) error {
-		task, err := scanTask(t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL,
+		task, err := scanTask(t.tx.QueryRow(ctx, liveLease+` UPDATE tasks SET lease_token = NULL, lease_owner = NULL,
 				lease_expires_at = NULL, attempt_deadline = NULL, ready_at = now()
-			WHERE id = $1 AND ns = $2 AND lease_token = $3 RETURNING `+taskCols, taskID, ns, token))
+			WHERE id IN (SELECT id FROM live) RETURNING `+taskCols, taskID, ns, token))
 		if err != nil {
 			return err
 		}

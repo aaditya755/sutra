@@ -90,17 +90,17 @@ For each run, Sutra:
 1. Writes the GCS file.
 2. Saves the row in `archived_runs`, and deletes the run from `runs` in one transaction. Steps and signals go with it.
 
-If the GCS write fails, the run stays in Postgres. Sutra counts the error and tries again on the next pass.
+If the GCS write fails, the run stays in Postgres. Sutra logs the run ID, continues with later runs, and retries the failed run on the next pass.
 
 ### Dev without a bucket
 
-If `SUTRA_GCS_BUCKET` is empty (dev only), there is nowhere to write. Runs are deleted with no copy. Their `archived_runs` row has an empty `object`. Do not do this in production.
+If `SUTRA_GCS_BUCKET` is empty (dev only), there is nowhere to write. Closed runs stay in Postgres until a bucket is configured.
 
-### Payloads expire, archives do not
+### Bucket retention
 
-Big payloads go to GCS under `payloads/` (see [Payloads and GCS](payloads-and-gcs.md)). Set a GCS lifecycle rule to delete `payloads/` after about 45 days. Archives hold resolved copies of every payload, so they do not depend on those files.
+Big payloads go to GCS under `payloads/` (see [Payloads and GCS](payloads-and-gcs.md)). Keep these objects while any live database or restorable backup may reference them. Sutra does not currently collect orphaned objects. Archives hold resolved copies of every payload, so they do not depend on those files.
 
-Set a second rule to delete `archive/` after about 365 days, or keep it longer if your rules need it.
+Set a separate rule to delete `archive/` after about 365 days, or keep it longer if your rules need it.
 
 ## Limits
 

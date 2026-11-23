@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/store"
@@ -20,36 +23,52 @@ type ArchivedDoc struct {
 	Signals []api.Signal `json:"signals"`
 }
 
-// ArchiveExpired moves up to limit closed runs past retention out of Postgres:
-// it writes each to GCS (if a bucket is set), records where it went, and deletes it.
-// Returns how many runs were archived.
-func (e *Engine) ArchiveExpired(ctx context.Context, limit int) (int, error) {
-	runs, err := e.DB.ExpiredRuns(ctx, limit)
-	if err != nil {
-		return 0, err
+// ArchiveExpired scans eligible runs in bounded pages. Failed runs remain in
+// Postgres and are retried from the beginning on the next pass.
+func (e *Engine) ArchiveExpired(ctx context.Context, batchSize int) (int, error) {
+	if batchSize <= 0 {
+		return 0, fmt.Errorf("archive batch size must be positive")
 	}
+	if !e.Payloads.HasBucket() {
+		return 0, fmt.Errorf("archive requires a GCS bucket")
+	}
+	var after time.Time
+	var afterID uuid.UUID
+	var firstFailure error
 	done := 0
-	for i := range runs {
-		r := &runs[i]
-		object, err := e.archiveOne(ctx, r)
+	for {
+		runs, err := e.DB.ExpiredRuns(ctx, batchSize, after, afterID)
 		if err != nil {
-			metrics.Archived.WithLabelValues("error").Inc()
-			return done, fmt.Errorf("archive run %s: %w", r.RunID, err)
-		}
-		if err := e.DB.InTx(ctx, func(tx *store.Tx) error { return tx.DeleteArchivedRun(ctx, r, object) }); err != nil {
-			metrics.Archived.WithLabelValues("error").Inc()
 			return done, err
 		}
-		metrics.Archived.WithLabelValues("ok").Inc()
-		done++
+		for i := range runs {
+			r := &runs[i]
+			if err := ctx.Err(); err != nil {
+				return done, err
+			}
+			object, err := e.archiveOne(ctx, r)
+			if err == nil {
+				err = e.DB.InTx(ctx, func(tx *store.Tx) error { return tx.DeleteArchivedRun(ctx, r, object) })
+			}
+			if err != nil {
+				metrics.Archived.WithLabelValues("error").Inc()
+				e.Log.Warn("archive run failed", "run_id", r.RunID, "error", err)
+				if firstFailure == nil {
+					firstFailure = fmt.Errorf("archive run %s: %w", r.RunID, err)
+				}
+			} else {
+				metrics.Archived.WithLabelValues("ok").Inc()
+				done++
+			}
+			after, afterID = *r.ClosedAt, r.RunID
+		}
+		if len(runs) < batchSize {
+			return done, firstFailure
+		}
 	}
-	return done, nil
 }
 
 func (e *Engine) archiveOne(ctx context.Context, r *store.RunRow) (string, error) {
-	if !e.Payloads.HasBucket() {
-		return "", nil // no bucket (dev): delete without an archive copy
-	}
 	doc := ArchivedDoc{Run: r.API(), Steps: []api.Step{}}
 	if err := e.ResolveRun(ctx, &doc.Run); err != nil {
 		return "", err

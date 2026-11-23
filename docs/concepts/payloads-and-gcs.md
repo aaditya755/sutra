@@ -41,7 +41,7 @@ Local testing: the Docker setup runs `fake-gcs-server`. Tests set `STORAGE_EMULA
 | What happens | Result |
 |---|---|
 | Upload to GCS fails | The request fails with an error. Nothing is saved, so the call can be retried. |
-| Transaction fails after the upload | The file is left in the bucket. It is an orphan. A bucket lifecycle rule deletes it later (set up in Phase 3). |
+| Transaction fails after the upload | The file is left in the bucket. It is an orphan. Keep it until a reference-aware cleanup can account for live data and restorable backups. |
 | Payload is over `SUTRA_PAYLOAD_MAX` | `413 PAYLOAD_TOO_LARGE`. Nothing is saved. |
 | A reference is found but no bucket is set | Reading fails with an error. Set `SUTRA_GCS_BUCKET` to the same bucket. |
 | The file is deleted by hand | Reading that payload fails. Do not delete files the database still points to. |

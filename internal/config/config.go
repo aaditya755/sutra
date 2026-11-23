@@ -51,6 +51,13 @@ func Load() (Config, error) {
 		return c, err
 	}
 	c.GCSBucket = env("SUTRA_GCS_BUCKET", "")
+	requireBucket, err := strconv.ParseBool(env("SUTRA_REQUIRE_GCS_BUCKET", "false"))
+	if err != nil {
+		return c, fmt.Errorf("SUTRA_REQUIRE_GCS_BUCKET: %w", err)
+	}
+	if requireBucket && c.GCSBucket == "" {
+		return c, fmt.Errorf("SUTRA_GCS_BUCKET is required for this deployment")
+	}
 	switch a := env("SUTRA_AUTH", "on"); a {
 	case "on":
 	case "off":

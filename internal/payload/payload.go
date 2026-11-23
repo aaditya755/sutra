@@ -4,7 +4,7 @@
 // starts with a 0x00 byte, so a reference can never be confused with real data.
 //
 // Upload happens before the database transaction. If the transaction then fails,
-// the object is left behind; the bucket's lifecycle rule deletes it later.
+// the object is left behind; cleanup must account for live references and restorable backups.
 package payload
 
 import (

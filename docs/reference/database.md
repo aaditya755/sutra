@@ -243,7 +243,7 @@ An index of runs moved to GCS. One row per archived run. The archive file itself
 | `workflow_type` | text | Workflow type |
 | `status` | text | Final status |
 | `created_at`, `closed_at` | timestamptz | When it started and closed |
-| `object` | text, optional | GCS object name. Empty means the run was deleted with no copy (dev without a bucket). |
+| `object` | text, optional | GCS object name. An empty value on a legacy row means an earlier version deleted the run without an archive copy. |
 | `archived_at` | timestamptz | When it was archived |
 
 Index: `archived_runs_wid (ns, workflow_id, closed_at DESC)`. Used by `GET .../workflows/{wid}/archived`.
