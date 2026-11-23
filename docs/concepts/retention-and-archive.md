@@ -8,9 +8,9 @@ Each namespace has its own **retention**: how many days a closed run stays in Po
 
 When a run is older than that, the **archiver** does three things:
 
-1. Writes the run to Google Cloud Storage (GCS) as one compressed JSON file. The file has the run, its steps and its signals. Big payloads are included in full.
+1. Writes the run to Google Cloud Storage (GCS) as a gzip JSON file. It contains the run, its steps and its signals. Big payloads are included in full.
 2. Records where the file went in a table called `archived_runs`.
-3. Deletes the run from Postgres.
+3. Deletes the run from Postgres in the same transaction as the index insert. After that commit, Sutra publishes a queryable Parquet copy from the JSON archive.
 
 So Postgres stays small, and nothing is lost. The old runs are still in GCS.
 
@@ -67,6 +67,52 @@ The JSON has three keys:
 - `steps`: every step, with payloads already resolved (no GCS links).
 - `signals`: every signal, with its payload.
 
+### Query closed workflows using SQL
+
+New archives include a Snappy-compressed Parquet file per run under
+`analytics/v1/closed_date=YYYY-MM-DD/<run-id>.parquet`. The date is UTC.
+The archive API returns its path in `parquet_object`. Older JSON-only archives
+remain readable and have no Parquet path.
+
+For example, download one day's files and run this query with DuckDB:
+
+```sh
+mkdir -p archived-day
+gcloud storage cp 'gs://YOUR_BUCKET/analytics/v1/closed_date=2026-11-23/*.parquet' archived-day/
+duckdb -c "SELECT workflow_type, run_status, count(*) AS runs
+  FROM read_parquet('archived-day/*.parquet')
+  WHERE record_type = 'run'
+  GROUP BY workflow_type, run_status ORDER BY runs DESC"
+```
+
+Each file has one `run` row, one `step` row per journal step, and one
+`signal` row per signal. Filter on `namespace`, `workflow_id`, `run_id`,
+or `record_type`. Use `step_seq` to order steps and `signal_id` to order
+signals. The `record_json` column contains the full corresponding API record,
+including resolved payloads. To query directly in GCS, create a BigQuery external table in a dataset
+compatible with the bucket location. Substitute your project, dataset, and bucket:
+
+```sql
+CREATE EXTERNAL TABLE `PROJECT.DATASET.sutra_history`
+WITH PARTITION COLUMNS (closed_date DATE)
+OPTIONS (
+  format = 'PARQUET',
+  uris = ['gs://YOUR_BUCKET/analytics/v1/*'],
+  hive_partition_uri_prefix = 'gs://YOUR_BUCKET/analytics/v1/',
+  require_hive_partition_filter = TRUE
+);
+
+SELECT workflow_id, run_id, run_closed_at
+FROM `PROJECT.DATASET.sutra_history`
+WHERE closed_date = DATE '2026-11-23'
+  AND namespace = 'billing' AND record_type = 'run' AND run_status = 'FAILED';
+```
+
+The Parquet files contain full workflow payloads. Give direct access only to readers authorized for all data in the selected files. A SQL filter on `namespace` is not an access control. For reporting users, use a separate restricted dataset with only the allowed columns and rows.
+
+At high run volumes, compact
+files into a separate analytics dataset for frequent cross-day queries.
+
 ### Object names
 
 ```
@@ -87,10 +133,11 @@ The date is when the run closed, so you can find a day's runs by folder.
 
 For each run, Sutra:
 
-1. Writes the GCS file.
-2. Saves the row in `archived_runs`, and deletes the run from `runs` in one transaction. Steps and signals go with it.
+1. Uploads the gzip JSON file.
+2. Records the JSON path and pending Parquet publication in `archived_runs`, then deletes the live run in the same transaction. Steps and signals go with it.
+3. Reads the committed JSON file, uploads Parquet to the SQL query prefix, and records its path. If publishing fails, later passes retry from the JSON file using the same Parquet path.
 
-If the GCS write fails, the run stays in Postgres. Sutra logs the run ID, continues with later runs, and retries the failed run on the next pass.
+If the JSON upload fails, the run stays in Postgres. Sutra logs the run ID, continues with later runs, and retries the failed run on the next pass.
 
 ### Dev without a bucket
 
@@ -100,7 +147,7 @@ If `SUTRA_GCS_BUCKET` is empty (dev only), there is nowhere to write. Closed run
 
 Big payloads go to GCS under `payloads/` (see [Payloads and GCS](payloads-and-gcs.md)). Keep these objects while any live database or restorable backup may reference them. Sutra does not currently collect orphaned objects. Archives hold resolved copies of every payload, so they do not depend on those files.
 
-Set a separate rule to delete `archive/` after about 365 days, or keep it longer if your rules need it.
+Apply the same archive retention to `analytics/v1/` and `archive/`. For example, delete both after about 365 days, or keep it longer if your rules need it.
 
 ## Limits
 

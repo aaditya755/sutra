@@ -6,6 +6,7 @@ package archiver
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -49,7 +50,7 @@ func pass(ctx context.Context, e *engine.Engine, log *slog.Logger) error {
 	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, lockID) //nolint:errcheck
 
 	total, err := e.ArchiveExpired(ctx, batchSize)
-	if err != nil {
+	if err := errors.Join(err, e.PublishArchives(ctx, batchSize)); err != nil {
 		return err
 	}
 	metrics.ArchiverLastSuccess.SetToCurrentTime()

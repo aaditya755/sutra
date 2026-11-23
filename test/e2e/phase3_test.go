@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parquet-go/parquet-go"
+
+	"github.com/debrajrout/sutra/internal/engine"
+	"github.com/debrajrout/sutra/internal/payload"
+	"github.com/debrajrout/sutra/internal/store"
 	sutra "github.com/debrajrout/sutra/sdk"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -309,13 +316,16 @@ func TestR1_RetentionArchive(t *testing.T) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		var left int
-		db.QueryRow(bg, `SELECT count(*) FROM runs WHERE run_id = $1`, run.RunID).Scan(&left) //nolint:errcheck
-		if left == 0 {
+		var published bool
+		if err := db.QueryRow(bg, `SELECT EXISTS (SELECT 1 FROM archived_runs WHERE run_id = $1 AND parquet_object IS NOT NULL)
+		    AND NOT EXISTS (SELECT 1 FROM runs WHERE run_id = $1)`, run.RunID).Scan(&published); err != nil {
+			t.Fatal(err)
+		}
+		if published {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("run was not archived")
+			t.Fatal("run was not archived and published")
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -337,6 +347,78 @@ func TestR1_RetentionArchive(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("archive object missing in GCS: %d", resp.StatusCode)
 	}
+	object := out.Runs[0].ParquetObject
+	if !strings.HasPrefix(object, "analytics/v1/closed_date=") || !strings.HasSuffix(object, "/"+run.RunID+".parquet") {
+		t.Fatalf("unexpected Parquet object: %q", object)
+	}
+	pq, err := http.Get("http://localhost:4443/storage/v1/b/sutra-e2e/o/" + url.PathEscape(object) + "?alt=media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pq.Body.Close()
+	data, err := io.ReadAll(pq.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type record struct {
+		Kind string `parquet:"record_type"`
+		JSON string `parquet:"record_json"`
+	}
+	records, err := parquet.Read[record](bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Kind != "run" {
+		t.Fatalf("unexpected archive rows: %d", len(records))
+	}
+	var archived api.Run
+	if err := json.Unmarshal([]byte(records[0].JSON), &archived); err != nil || archived.RunID != run.RunID || string(archived.Input) != fmt.Sprintf("%q", strings.Repeat("z", 5000)) {
+		t.Fatal("Parquet run or resolved payload mismatch", err)
+	}
+
+	// Pause the background pass and simulate a pending publication whose
+	// authoritative JSON could not be read. A later pass must pick it up.
+	guard, err := db.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Rollback(bg)
+	if _, err := guard.Exec(bg, "SELECT pg_advisory_xact_lock(72330002)"); err != nil {
+		t.Fatal(err)
+	}
+	setPending := func(source string) {
+		t.Helper()
+		if _, err := db.Exec(bg, "UPDATE archived_runs SET object=$2, parquet_object=NULL, parquet_pending=true WHERE run_id=$1", run.RunID, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("STORAGE_EMULATOR_HOST", "localhost:4443")
+	bucket, err := payload.New(bg, "sutra-e2e", 1024, 10<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bucket.Close()
+	eng := &engine.Engine{DB: &store.DB{Pool: db}, Payloads: bucket, Log: slog.Default()}
+	defer func() {
+		_, _ = db.Exec(bg, "UPDATE archived_runs SET object=$2 WHERE run_id=$1", run.RunID, out.Runs[0].Object)
+	}()
+	setPending("missing/" + run.RunID)
+	if err := eng.PublishArchives(bg, 1); err == nil {
+		t.Fatal("expected publish failure with missing source")
+	}
+	var pending bool
+	if err := db.QueryRow(bg, "SELECT parquet_pending AND parquet_object IS NULL FROM archived_runs WHERE run_id=$1", run.RunID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("failed publication lost its pending state: pending=%v err=%v", pending, err)
+	}
+	setPending(out.Runs[0].Object)
+	if err := eng.PublishArchives(bg, 1); err != nil {
+		t.Fatal(err)
+	}
+	var retriedPath string
+	if err := db.QueryRow(bg, "SELECT parquet_object FROM archived_runs WHERE run_id=$1 AND NOT parquet_pending", run.RunID).Scan(&retriedPath); err != nil || retriedPath != object {
+		t.Fatalf("retry path=%q err=%v, want %q", retriedPath, err, object)
+	}
+
 }
 
 // M1: Prometheus metrics are exported. U1: the console is served at /ui/.

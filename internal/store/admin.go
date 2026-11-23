@@ -337,8 +337,8 @@ func (db *DB) ExpiredRuns(ctx context.Context, limit int, after time.Time, after
 // DeleteArchivedRun records where a run was archived and deletes it (steps and signals go with it).
 // Children still open keep running; their parent link just points to a deleted run.
 func (t *Tx) DeleteArchivedRun(ctx context.Context, r *RunRow, object string) error {
-	if _, err := t.tx.Exec(ctx, `INSERT INTO archived_runs (ns, workflow_id, run_id, workflow_type, status, created_at, closed_at, object)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (run_id) DO NOTHING`,
+	if _, err := t.tx.Exec(ctx, `INSERT INTO archived_runs (ns, workflow_id, run_id, workflow_type, status, created_at, closed_at, object, parquet_pending)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true) ON CONFLICT (run_id) DO NOTHING`,
 		r.NS, r.WorkflowID, r.RunID, r.WorkflowType, r.Status, r.CreatedAt, r.ClosedAt, object); err != nil {
 		return err
 	}
@@ -346,8 +346,29 @@ func (t *Tx) DeleteArchivedRun(ctx context.Context, r *RunRow, object string) er
 	return err
 }
 
+type PendingArchive struct {
+	RunID     uuid.UUID
+	Namespace string
+	Object    string
+}
+
+func (db *DB) PendingArchives(ctx context.Context, after uuid.UUID, limit int) ([]PendingArchive, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT run_id, ns, object FROM archived_runs
+		WHERE parquet_pending AND run_id > $1 ORDER BY run_id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PendingArchive])
+}
+
+func (db *DB) MarkArchivePublished(ctx context.Context, id uuid.UUID, name string) error {
+	_, err := db.Pool.Exec(ctx, `UPDATE archived_runs SET parquet_object = $2, parquet_pending = false
+		WHERE run_id = $1 AND parquet_pending`, id, name)
+	return err
+}
+
 func (db *DB) ArchivedRuns(ctx context.Context, ns, workflowID string) ([]api.ArchivedRun, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT workflow_id, run_id, workflow_type, status, created_at, closed_at, coalesce(object, '')
+	rows, err := db.Pool.Query(ctx, `SELECT workflow_id, run_id, workflow_type, status, created_at, closed_at, coalesce(object, ''), coalesce(parquet_object, '')
 		FROM archived_runs WHERE ns = $1 AND workflow_id = $2 ORDER BY closed_at DESC LIMIT 100`, ns, workflowID)
 	if err != nil {
 		return nil, err
@@ -357,7 +378,7 @@ func (db *DB) ArchivedRuns(ctx context.Context, ns, workflowID string) ([]api.Ar
 	for rows.Next() {
 		var a api.ArchivedRun
 		var id uuid.UUID
-		if err := rows.Scan(&a.WorkflowID, &id, &a.WorkflowType, &a.Status, &a.CreatedAt, &a.ClosedAt, &a.Object); err != nil {
+		if err := rows.Scan(&a.WorkflowID, &id, &a.WorkflowType, &a.Status, &a.CreatedAt, &a.ClosedAt, &a.Object, &a.ParquetObject); err != nil {
 			return nil, err
 		}
 		a.RunID = id.String()

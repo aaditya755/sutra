@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -102,4 +103,63 @@ func (e *Engine) archiveOne(ctx context.Context, r *store.RunRow) (string, error
 	}
 	name := fmt.Sprintf("archive/%s/%s/%s/%s.json.gz", r.NS, r.ClosedAt.UTC().Format("2006-01-02"), r.WorkflowID, r.RunID)
 	return name, e.Payloads.PutObject(ctx, name, "application/gzip", buf.Bytes())
+}
+
+// PublishArchives uses the committed archive index as a durable publishing queue.
+func (e *Engine) PublishArchives(ctx context.Context, batchSize int) error {
+	var after uuid.UUID
+	var firstFailure error
+	for {
+		rows, err := e.DB.PendingArchives(ctx, after, batchSize)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			after = row.RunID
+			if err := e.publishArchive(ctx, row); err != nil {
+				e.Log.Warn("publish archive failed", "run_id", row.RunID, "error", err)
+				if firstFailure == nil {
+					firstFailure = fmt.Errorf("publish archive %s: %w", row.RunID, err)
+				}
+			}
+		}
+		if len(rows) < batchSize {
+			return firstFailure
+		}
+	}
+}
+
+func (e *Engine) publishArchive(ctx context.Context, row store.PendingArchive) error {
+	source, err := e.Payloads.OpenObject(ctx, row.Object)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	reader, err := gzip.NewReader(source)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	var doc ArchivedDoc
+	if err := json.NewDecoder(reader).Decode(&doc); err != nil {
+		return err
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		return err
+	}
+	if doc.Run.RunID != row.RunID.String() || doc.Run.ClosedAt == nil {
+		return fmt.Errorf("archive source does not match run")
+	}
+	var buf bytes.Buffer
+	if err := writeArchiveParquet(&buf, row.Namespace, &doc); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("analytics/v1/closed_date=%s/%s.parquet", doc.Run.ClosedAt.UTC().Format("2006-01-02"), row.RunID)
+	if err := e.Payloads.PutObject(ctx, name, "application/vnd.apache.parquet", buf.Bytes()); err != nil {
+		return err
+	}
+	return e.DB.MarkArchivePublished(ctx, row.RunID, name)
 }

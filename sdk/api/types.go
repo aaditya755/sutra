@@ -477,11 +477,12 @@ type Stats struct {
 }
 
 type ArchivedRun struct {
-	WorkflowID   string    `json:"workflow_id"`
-	RunID        string    `json:"run_id"`
-	WorkflowType string    `json:"workflow_type"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
-	ClosedAt     time.Time `json:"closed_at"`
-	Object       string    `json:"object,omitempty"`
+	WorkflowID    string    `json:"workflow_id"`
+	RunID         string    `json:"run_id"`
+	WorkflowType  string    `json:"workflow_type"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	ClosedAt      time.Time `json:"closed_at"`
+	Object        string    `json:"object,omitempty"`
+	ParquetObject string    `json:"parquet_object,omitempty"`
 }

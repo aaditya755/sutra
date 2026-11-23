@@ -37,7 +37,7 @@ func New(ctx context.Context, bucket string, inlineMax, maxSize int) (*Store, er
 	if bucket == "" {
 		return s, nil
 	}
-	c, err := storage.NewClient(ctx) // uses Workload Identity / ADC; STORAGE_EMULATOR_HOST for tests
+	c, err := storage.NewClient(ctx, storage.WithJSONReads()) // uses Workload Identity / ADC; STORAGE_EMULATOR_HOST for tests
 	if err != nil {
 		return nil, fmt.Errorf("gcs client: %w", err)
 	}
@@ -92,6 +92,14 @@ func (s *Store) Get(ctx context.Context, stored []byte) ([]byte, error) {
 
 // HasBucket reports whether a GCS bucket is configured.
 func (s *Store) HasBucket() bool { return s != nil && s.client != nil }
+
+// OpenObject opens an archive object by its full bucket path.
+func (s *Store) OpenObject(ctx context.Context, name string) (io.ReadCloser, error) {
+	if !s.HasBucket() {
+		return nil, errors.New("no bucket configured")
+	}
+	return s.client.Bucket(s.Bucket).Object(name).NewReader(ctx)
+}
 
 // PutObject writes an object as is (used by the archiver).
 func (s *Store) PutObject(ctx context.Context, name, contentType string, data []byte) error {
