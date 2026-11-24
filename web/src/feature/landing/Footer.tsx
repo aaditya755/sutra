@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { Logo } from "@/components/brand/Logo";
-import { DOCS_URL } from "./links";
 
 export function Footer() {
   return (
@@ -17,9 +16,9 @@ export function Footer() {
           <Link to="/console" className="hover:text-white">
             Console
           </Link>
-          <a href={DOCS_URL} target="_blank" rel="noreferrer" className="hover:text-white">
+          <Link to="/guide" className="hover:text-white">
             Docs
-          </a>
+          </Link>
           <a href="#how" className="hover:text-white">
             How it works
           </a>

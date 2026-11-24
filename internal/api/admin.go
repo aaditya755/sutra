@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,6 +37,33 @@ func (h *Handler) listNamespaces(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.reply(w, map[string]any{"namespaces": out}, nil)
+}
+
+var namespaceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+
+func (h *Handler) createNamespace(w http.ResponseWriter, r *http.Request) {
+	id := auth.From(r.Context())
+	if !id.SuperAdmin() {
+		h.writeErr(w, &engine.Error{Code: "PERMISSION_DENIED", Msg: "Creating a namespace requires a global admin key."})
+		return
+	}
+	var req api.Namespace
+	if !h.decode(w, r, &req) {
+		return
+	}
+	if !namespaceName.MatchString(req.Name) {
+		h.writeErr(w, badRequest("Use letters, numbers, hyphens or underscores, starting with a letter or number."))
+		return
+	}
+	if req.RetentionDays < 1 || req.RetentionDays > 3650 {
+		h.writeErr(w, badRequest("retention_days must be between 1 and 3650"))
+		return
+	}
+	created, err := h.Engine.DB.CreateNamespace(r.Context(), req)
+	if errors.Is(err, store.ErrNamespaceExists) {
+		err = &engine.Error{Code: engine.CodeConflict, Msg: "A namespace with that name already exists."}
+	}
+	h.reply(w, created, err)
 }
 
 func (h *Handler) putNamespace(w http.ResponseWriter, r *http.Request) {

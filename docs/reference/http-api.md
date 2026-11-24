@@ -32,6 +32,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 |---|---|
 | `GET /api/v1/whoami` | any valid key |
 | `GET /api/v1/namespaces` | any valid key (a `*` key sees all namespaces) |
+| `POST /api/v1/namespaces` | global admin (`*`) |
 | `PUT /api/v1/namespaces/{ns}` | admin |
 | `GET /api/v1/namespaces/{ns}/stats` | read |
 | `POST /api/v1/namespaces/{ns}/workflows` | client |
@@ -480,6 +481,12 @@ Response, `200` (`WhoAmI`): `{"name": "invoice-service", "namespace": "billing",
 `GET /api/v1/namespaces`
 
 Response, `200`: `{"namespaces": [{"name": "billing", "retention_days": 30, "created_at": "..."}]}`. A `*` key sees every namespace. Other keys see only their own.
+
+### Create a namespace
+
+`POST /api/v1/namespaces`
+
+Send `{"name":"billing","retention_days":30}` with a global admin key. Start the name with a letter or number and use only letters, numbers, hyphens and underscores. Retention must be between 1 and 3650 days. The response contains the created namespace. An existing name returns `409 CONFLICT` and keeps its current retention.
 
 ### 21. Set a namespace's retention
 

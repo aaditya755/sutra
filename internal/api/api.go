@@ -46,6 +46,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 
 	r("GET /api/v1/whoami", "any", h.whoami)
 	r("GET /api/v1/namespaces", "any", h.listNamespaces)
+	r("POST /api/v1/namespaces", admin, h.createNamespace)
 	r("PUT "+p, admin, h.putNamespace)
 	r("GET "+p+"/stats", read, h.stats)
 

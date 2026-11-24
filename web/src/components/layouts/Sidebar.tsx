@@ -1,4 +1,4 @@
-import { NavLink, useMatch } from "react-router-dom";
+import { Link, NavLink, useMatch } from "react-router-dom";
 import {
   Cpu,
   BookOpen,
@@ -24,6 +24,8 @@ import { toggleSidebarCollapsed, useSidebarCollapsed } from "./sidebarStore";
 import { logout, useAuth } from "../../feature/auth/authStore";
 import { allows, type Action } from "../../feature/auth/permissions";
 import { setNamespace, useCanSwitchNamespace, useNamespace, useNamespaces } from "../../feature/namespace/namespaceStore";
+
+import { CreateNamespaceDialog } from "../../feature/namespace/CreateNamespaceDialog";
 
 interface NavItem {
   label: string;
@@ -51,8 +53,6 @@ export const NAV_SECTIONS: NavSection[] = [
   { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }, {label: "Workers", to: "/console/workers", icon: Cpu}] },
   { title: "Admin", items: [{ label: "Settings", to: "/console/settings", icon: Settings, action: "settings.manage" }] },
 ];
-
-const DOCS_URL = `${import.meta.env.BASE_URL}guide`;
 
 /** Kept for the login page and older imports. */
 export function BrandMark() {
@@ -103,6 +103,7 @@ function NavLinkRow({ label, to, icon: Icon, end, onNavigate, rail }: NavItem & 
 }
 
 function NamespaceSwitcher({ rail }: { rail?: boolean }) {
+  const { who } = useAuth();
   const ns = useNamespace();
   const multi = useCanSwitchNamespace();
   const list = useNamespaces(multi);
@@ -135,6 +136,7 @@ function NamespaceSwitcher({ rail }: { rail?: boolean }) {
           {ns}
         </div>
       )}
+      {multi && who?.role === "admin" && <div className="mt-1"><CreateNamespaceDialog /></div>}
     </div>
   );
 }
@@ -162,7 +164,7 @@ function NavItems({ onNavigate, rail }: { onNavigate?: () => void; rail?: boolea
   );
 }
 
-function FooterButton({ icon: Icon, label, onClick, rail, href }: { icon: LucideIcon; label: string; onClick?: () => void; rail?: boolean; href?: string }) {
+function FooterButton({ icon: Icon, label, onClick, rail, to }: { icon: LucideIcon; label: string; onClick?: () => void; rail?: boolean; to?: string }) {
   const cls = cn(
     "flex h-9 items-center gap-2.5 rounded-lg text-[13px] font-medium text-sidebar-muted transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
     rail ? "w-9 justify-center" : "w-full px-3",
@@ -175,10 +177,10 @@ function FooterButton({ icon: Icon, label, onClick, rail, href }: { icon: Lucide
   );
   return (
     <RailTip show={rail} label={label}>
-      {href ? (
-        <a href={href} target="_blank" rel="noreferrer" className={cls} aria-label={label}>
+      {to ? (
+        <Link to={to} className={cls} aria-label={label}>
           {inner}
-        </a>
+        </Link>
       ) : (
         <button type="button" onClick={onClick} className={cls} aria-label={label}>
           {inner}
@@ -194,7 +196,7 @@ function SidebarFooter({ rail }: { rail?: boolean }) {
   const isDark = theme === "dark";
   return (
     <div className={cn("space-y-1 border-t border-sidebar-border py-3", rail ? "flex flex-col items-center px-2" : "px-3")}>
-      <FooterButton icon={BookOpen} label="Docs" href={DOCS_URL} rail={rail} />
+      <FooterButton icon={BookOpen} label="Docs" to="/guide" rail={rail} />
       <FooterButton icon={isDark ? Sun : Moon} label={isDark ? "Light theme" : "Dark theme"} onClick={toggleTheme} rail={rail} />
       {!who?.auth_off && <FooterButton icon={LogOut} label="Sign out" onClick={logout} rail={rail} />}
       {!rail && who && (

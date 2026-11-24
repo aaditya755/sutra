@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +35,17 @@ func (db *DB) ListNamespaces(ctx context.Context) ([]api.Namespace, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+var ErrNamespaceExists = errors.New("namespace already exists")
+
+func (db *DB) CreateNamespace(ctx context.Context, n api.Namespace) (api.Namespace, error) {
+	err := db.Pool.QueryRow(ctx, `INSERT INTO namespaces (name, retention_days) VALUES ($1, $2)
+		ON CONFLICT (name) DO NOTHING RETURNING created_at`, n.Name, n.RetentionDays).Scan(&n.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return api.Namespace{}, ErrNamespaceExists
+	}
+	return n, err
 }
 
 func (db *DB) PutNamespace(ctx context.Context, n api.Namespace) error {

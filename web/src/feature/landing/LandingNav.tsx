@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
 import { cn } from "@/lib/utils";
-import { DOCS_URL } from "./links";
 
 const LINKS = [
   ["How it works", "#how"],
@@ -33,9 +32,9 @@ export function LandingNav() {
               {label}
             </a>
           ))}
-          <a href={DOCS_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-white">
+          <Link to="/guide" className="transition-colors hover:text-white">
             Docs
-          </a>
+          </Link>
         </nav>
         <Link
           to="/console"
