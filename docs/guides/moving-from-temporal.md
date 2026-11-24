@@ -55,7 +55,7 @@ This page is for teams that know the Temporal Go SDK. It maps each call to its S
 |---|---|---|
 | `StartToCloseTimeout` | `StartToClose` | Same meaning, per attempt. |
 | `HeartbeatTimeout` | `HeartbeatTimeout` | Same. Heartbeats extend the lease. |
-| `ScheduleToCloseTimeout` | `ScheduleToClose` | Checked before each retry. |
+| `ScheduleToCloseTimeout` | `ScheduleToClose` | One absolute deadline includes queue waits, retries and active attempts. |
 | `TaskQueue` | `Queue` | Default: the workflow's queue. |
 | `RetryPolicy{InitialInterval, BackoffCoefficient, MaximumInterval, MaximumAttempts, NonRetryableErrorTypes}` | `sutra.RetryPolicy{InitialInterval, BackoffCoefficient, MaxInterval, MaxAttempts, NonRetryableTypes}` | Same defaults: 1s start, x2, unlimited attempts. |
 | `activity.RecordHeartbeat(ctx, d)` | `sutra.RecordHeartbeat(ctx, d)` | Does not block. |

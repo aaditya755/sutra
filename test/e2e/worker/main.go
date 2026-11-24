@@ -141,15 +141,17 @@ func ThreeStep(ctx sutra.Context, in ThreeIn) ([]string, error) {
 }
 
 type LongWFIn struct {
-	Seconds   int  `json:"seconds"`
-	HBTimeout int  `json:"hb_timeout_ms"`
-	NoBeat    bool `json:"no_beat"`
-	MaxTries  int  `json:"max_tries"`
+	TotalMS       int    `json:"total_ms"`
+	ActivityQueue string `json:"activity_queue"`
+	Seconds       int    `json:"seconds"`
+	HBTimeout     int    `json:"hb_timeout_ms"`
+	NoBeat        bool   `json:"no_beat"`
+	MaxTries      int    `json:"max_tries"`
 }
 
 func LongWF(ctx sutra.Context, in LongWFIn) (string, error) {
 	return sutra.ExecuteActivity[string](ctx, "Long", LongIn{Seconds: in.Seconds, NoBeat: in.NoBeat}, sutra.ActivityOptions{
-		StartToClose: 2 * time.Minute, HeartbeatTimeout: time.Duration(in.HBTimeout) * time.Millisecond,
+		Queue: in.ActivityQueue, ScheduleToClose: time.Duration(in.TotalMS) * time.Millisecond, StartToClose: 2 * time.Minute, HeartbeatTimeout: time.Duration(in.HBTimeout) * time.Millisecond,
 		RetryPolicy: &sutra.RetryPolicy{InitialInterval: 100 * time.Millisecond, MaxAttempts: in.MaxTries},
 	}).Get(ctx)
 }

@@ -214,7 +214,7 @@ func (w *Worker) pollLoop(kind string, slots chan struct{}, poll func() bool) {
 		}
 		select { // poll failed: back off a little
 		case <-w.pollCtx.Done():
-		case <-time.After(backoff):
+		case <-time.After(jitterBackoff(backoff)):
 		}
 		backoff = min(backoff*2, 5*time.Second)
 	}
@@ -395,6 +395,12 @@ func (w *Worker) runActivityTask(t *api.ActivityTask) {
 		defer c2()
 	}
 
+	// A leased task can spend its remaining budget downloading input or in
+	// transit. Let the server record the timeout without invoking user code.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+
 	// Background heartbeats: send the latest details, never block the activity.
 	hbDone := make(chan struct{})
 	if hb := t.Options.HeartbeatTimeout.D(); hb > 0 {
@@ -447,7 +453,7 @@ var (
 
 func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFunc, t *api.ActivityTask, s *activityState, timeout time.Duration, done chan struct{}) {
 	defer close(done)
-	interval := min(max(timeout/3, 200*time.Millisecond), 30*time.Second)
+	interval := min(max(timeout/3, time.Millisecond), 30*time.Second)
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
@@ -456,18 +462,21 @@ func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFu
 			return
 		case <-tick.C:
 		}
-		details, ok := s.takeHeartbeat()
-		if !ok {
-			continue // the activity has not called RecordHeartbeat since the last send
+		details, recordedAt, ok := s.takeHeartbeat()
+		if !ok || time.Since(recordedAt) >= timeout {
+			continue // no fresh progress to report
 		}
 		hctx, hcancel := context.WithTimeout(ctx, interval)
 		var resp api.HeartbeatResponse
-		_, err := w.c.t.do(hctx, http.MethodPost, w.c.path("/activity-tasks/%d/heartbeat", t.TaskID),
+		status, err := w.c.t.do(hctx, http.MethodPost, w.c.path("/activity-tasks/%d/heartbeat", t.TaskID),
 			api.HeartbeatRequest{LeaseToken: t.LeaseToken, Details: details}, &resp)
 		hcancel()
 		if IsLeaseLost(err) {
 			cancel(errLeaseLost)
 			return
+		}
+		if err != nil && ctx.Err() == nil && (temporary(status, err) || errors.Is(err, context.DeadlineExceeded)) {
+			s.retryHeartbeat(details, recordedAt, timeout)
 		}
 		if err == nil && resp.CancelRequested {
 			cancel(errCancelRequested)

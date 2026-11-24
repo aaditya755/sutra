@@ -156,16 +156,33 @@ func TestSignalPassedOnWhenLeaving(t *testing.T) {
 	}
 }
 
-// Losing the listener wakes everyone, so all fall back to claiming.
-func TestWakeAllOnListenerLoss(t *testing.T) {
+// Idle polls share one fallback claim per queue, even without a notification.
+func TestRecheckPerQueue(t *testing.T) {
 	m := New(nil, nil)
-	ws := []*waiter{m.register("a"), m.register("a"), m.register("b")}
-	m.wakeAll()
-	for i, w := range ws {
+	a, b := &fakeQueue{}, &fakeQueue{}
+	got := startPollers(m, a, 50, "a")
+	startPollers(m, b, 5, "b")
+	m.recheckQueues()
+	deadline := time.Now().Add(time.Second)
+	for a.claims.Load() < 51 || b.claims.Load() < 6 {
+		if time.Now().After(deadline) {
+			t.Fatal("missing queue recheck")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if a.claims.Load() != 51 || b.claims.Load() != 6 {
+		t.Fatal("redundant idle claims")
+	}
+	a.tasks.Store(3)
+	m.recheckQueues()
+	for range 3 {
 		select {
-		case <-w.woken:
-		default:
-			t.Fatalf("waiter %d not woken", i)
+		case v := <-got:
+			if v == nil {
+				t.Fatal("empty result")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missed backlog")
 		}
 	}
 }

@@ -298,7 +298,7 @@ One Go binary: `sutra server`. Every replica runs every loop below. Loops use `S
 | Part | Job |
 |---|---|
 | **API** | Plain HTTP/JSON (`/api/v1/...`) on Go's `net/http`. Used by the Go SDK, curl, or any language. See decision 0002. |
-| **Matcher** | Long poll, up to 60s. Tries to claim; if the queue is empty it waits **in memory** for a `NOTIFY` (one `LISTEN` connection per replica) or a 1–2s recheck. **No DB connection is held while waiting.** |
+| **Matcher** | Long poll, up to 60s. Tries to claim; if the queue is empty it waits **in memory** for a `NOTIFY` (one `LISTEN` connection per replica) or a shared one-second recheck per active namespace, queue and task kind. **No DB connection is held while waiting.** |
 | **Timer loop** | Every ~1s, claims due timers (`ready_at <= now()`), marks the step done, queues a workflow task. |
 | **Lease reaper** | Finds expired leases (dead workers). Activities → retry or fail per policy. Workflow tasks → queued again. |
 | **Scheduler** | Fires due schedules (section 6). |

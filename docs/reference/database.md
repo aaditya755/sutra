@@ -104,7 +104,8 @@ The work queue. A row exists only while there is work to hand out, or work in pr
 | `lease_token` | uuid, optional | The fencing token. Null when the task is not leased. |
 | `lease_owner` | text, optional | Worker identity that holds the lease (for debugging) |
 | `lease_expires_at` | timestamptz, optional | When the lease runs out. The reaper looks at this. |
-| `attempt_deadline` | timestamptz, optional | Activities: end of this attempt (`StartToClose`) |
+| `schedule_deadline` | timestamptz, optional | Absolute activity deadline anchored to the original step scheduling time. Survives retries and lease releases. |
+| `attempt_deadline` | timestamptz, optional | Activities: end of this attempt, capped by the overall deadline |
 | `heartbeat_ms` | bigint, optional | Activities: heartbeat timeout in milliseconds. Null if none. |
 | `created_at` | timestamptz | When the row was made |
 
@@ -114,8 +115,10 @@ Indexes:
 |---|---|---|---|
 | `tasks_one_workflow_task` | `(run_id)` | **Unique**, only where `kind = 'workflow'` | At most one workflow task per run |
 | `tasks_one_per_step` | `(run_id, seq)` | **Unique**, only where `kind <> 'workflow'` | At most one activity or timer task per step |
+| `tasks_due_timers` | `(ready_at) INCLUDE (run_id)` | Only timer rows | Find the next batch of due timers |
 | `tasks_ready` | `(ns, queue, kind, ready_at)` | Only where `lease_token IS NULL` | Finding the next ready task to claim |
-| `tasks_leased` | `(lease_expires_at)` | Only where `lease_token IS NOT NULL` | The reaper finding expired leases |
+| `tasks_next_expiry` | `LEAST(lease_expires_at, schedule_deadline)` | Only non-null effective deadlines | Reaping queued and running tasks in deadline order |
+| `tasks_leased` | `(lease_expires_at)` | Only where `lease_token IS NOT NULL` | Lease expiry lookups |
 | `tasks_leased_by_queue` | `(ns, queue, kind)` | Only where `lease_token IS NOT NULL` | Counting running activities for queue limits |
 
 Claiming uses `FOR UPDATE SKIP LOCKED`. So many workers can claim at once, and no two get the same task.

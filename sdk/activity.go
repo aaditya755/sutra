@@ -25,9 +25,10 @@ type activityState struct {
 	info ActivityInfo
 	prev json.RawMessage // heartbeat details from the last attempt
 
-	mu      sync.Mutex
-	details json.RawMessage
-	dirty   bool
+	mu         sync.Mutex
+	details    json.RawMessage
+	dirty      bool
+	recordedAt time.Time
 }
 
 type activityKey struct{}
@@ -61,7 +62,7 @@ func RecordHeartbeat(ctx context.Context, details any) {
 		b, _ = json.Marshal(details)
 	}
 	s.mu.Lock()
-	s.details, s.dirty = b, true
+	s.details, s.dirty, s.recordedAt = b, true, time.Now()
 	s.mu.Unlock()
 }
 
@@ -76,12 +77,22 @@ func HeartbeatDetails(ctx context.Context, out any) bool {
 	return json.Unmarshal(s.prev, out) == nil
 }
 
-func (s *activityState) takeHeartbeat() (json.RawMessage, bool) {
+func (s *activityState) takeHeartbeat() (json.RawMessage, time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.dirty {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	s.dirty = false
-	return s.details, true
+	return s.details, s.recordedAt, true
+}
+
+// Retry a failed checkpoint only while the original progress report is fresh.
+// A concurrent RecordHeartbeat supersedes it, including a heartbeat with no details.
+func (s *activityState) retryHeartbeat(details json.RawMessage, recordedAt time.Time, timeout time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.dirty && time.Since(recordedAt) < timeout {
+		s.details, s.recordedAt, s.dirty = details, recordedAt, true
+	}
 }

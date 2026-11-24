@@ -17,7 +17,11 @@ func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slo
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if _, err := e.ReapExpiredLeases(ctx, batchSize); err != nil && ctx.Err() == nil {
+		n, err := e.ReapExpiredLeases(ctx, batchSize)
+		if err == nil && n == batchSize && ctx.Err() == nil {
+			continue
+		}
+		if err != nil && ctx.Err() == nil {
 			log.Warn("reap expired leases failed", "error", err)
 		}
 		select {

@@ -60,34 +60,35 @@ func (e *Engine) ReapExpiredLeases(ctx context.Context, batch int) (int, error) 
 	}
 	n := 0
 	for _, x := range expired {
+		var processed *store.TaskRow
 		err := e.DB.InTx(ctx, func(tx *store.Tx) error {
+			processed = nil // InTx can retry a deadlock. Count only a committed result.
 			locked, err := tx.TryLockRuns(ctx, []uuid.UUID{x.RunID})
 			if err != nil || len(locked) == 0 {
 				return err // someone else is working on this run; try next round
 			}
 			run := locked[x.RunID]
-			task, deadlinePassed, err := tx.LockExpiredTask(ctx, x.ID)
+			task, err := tx.LockExpiredTask(ctx, x.ID)
 			if errors.Is(err, store.ErrNotFound) {
 				return nil // finished or heartbeated meanwhile
 			} else if err != nil {
 				return err
 			}
-			n++
-			metrics.LeasesExpired.WithLabelValues(task.Kind).Inc()
+			processed = task
 			if task.Kind == "workflow" {
 				e.Log.Info("workflow task lease expired", "workflow_id", run.WorkflowID, "run_id", run.RunID, "attempt", task.Attempt)
 				return tx.RequeueTask(ctx, task, 0, true)
 			}
-			failure := &api.Error{Type: "HeartbeatTimeout", Message: "activity did not heartbeat in time (worker died or stalled)"}
-			if deadlinePassed {
-				failure = &api.Error{Type: "StartToCloseTimeout", Message: "activity attempt ran past its start-to-close timeout"}
-			}
-			e.Log.Info("activity lease expired", "workflow_id", run.WorkflowID, "run_id", run.RunID,
-				"seq", task.Seq, "attempt", task.Attempt, "reason", failure.Type)
-			return e.failActivityAttempt(ctx, tx, run, task, failure)
+			return e.failActivityAttempt(ctx, tx, run, task, nil)
 		})
 		if err != nil {
 			return n, err
+		}
+		if processed != nil {
+			n++
+			if processed.LeaseToken != nil {
+				metrics.LeasesExpired.WithLabelValues(processed.Kind).Inc()
+			}
 		}
 	}
 	return n, nil

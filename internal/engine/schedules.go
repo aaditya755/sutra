@@ -90,9 +90,13 @@ func (c *compiledSpec) jitterFor(id string, nominal time.Time) time.Duration {
 	if c.jitter <= 0 {
 		return 0
 	}
+	limit := c.jitter
+	if next, ok := c.next(nominal); ok {
+		limit = min(limit, next.Sub(nominal))
+	}
 	h := fnv.New64a()
 	fmt.Fprintf(h, "%s|%d", id, nominal.UnixNano())
-	return time.Duration(h.Sum64() % uint64(c.jitter))
+	return time.Duration(h.Sum64() % uint64(limit))
 }
 
 // setNext fills NextNominalAt/NextFireAt with the first fire after t.
@@ -322,7 +326,10 @@ func (e *Engine) fireSchedule(ctx context.Context, tx *store.Tx, s *store.Schedu
 			return 0, err
 		}
 		s.Buffered, started = 0, started+1
-		open, _ = tx.OpenScheduleRuns(ctx, s.NS, s.ID)
+		open, err = tx.OpenScheduleRuns(ctx, s.NS, s.ID)
+		if err != nil {
+			return 0, err
+		}
 	}
 	catchup := time.Duration(s.CatchupMS) * time.Millisecond
 	for guard := 0; s.NextFireAt != nil && !s.NextFireAt.After(now) && guard < 100; guard++ {

@@ -50,7 +50,7 @@ if err != nil {
 | `Queue` | The queue whose workers run the activity | The workflow's own queue |
 | `StartToClose` | Max time for **one attempt** | 10 minutes, but only if `HeartbeatTimeout` is also not set |
 | `HeartbeatTimeout` | Max silence between heartbeats before the attempt counts as dead | No heartbeat check |
-| `ScheduleToClose` | Max time for **all attempts together** | No limit |
+| `ScheduleToClose` | Time from scheduling through queue waits, attempts and retry backoff | No limit |
 | `RetryPolicy` | How retries work (see below) | Retry forever (see below) |
 
 If you set `HeartbeatTimeout` and not `StartToClose`, there is no time limit on one attempt. The heartbeat rule is the only limit.
@@ -97,10 +97,11 @@ Sutra has two timeouts that apply to each attempt:
 |---|---|---|
 | `StartToClose` | `StartToCloseTimeout` | One attempt ran longer than this |
 | `HeartbeatTimeout` | `HeartbeatTimeout` | The activity did not send a heartbeat within this time |
+| `ScheduleToClose` | `ScheduleToCloseTimeout` | The overall deadline elapsed while queued or running |
 
-Both are retried per the policy, unless the type is in `NonRetryableTypes`.
+The per-attempt timeouts follow the retry policy unless the type is in `NonRetryableTypes`.
 
-`ScheduleToClose` is checked **before each retry**. If the next attempt would start after the limit, Sutra stops and fails the activity with the last error. It does not stop an attempt that is already running. `StartToClose` does that.
+Sutra stores one absolute `ScheduleToClose` deadline when the activity is scheduled. Queue waits and retry backoff consume the same budget. The worker receives the earlier of the overall and per-attempt deadlines. PostgreSQL fences late claims, heartbeats and results even before the reaper runs. The reaper records `ScheduleToCloseTimeout` and wakes the workflow, including when no worker polls the activity queue. If another failure already rules out a retry within the remaining budget, the activity can fail earlier with its last error. Activities should observe their context deadline and use the idempotency key for external writes.
 
 ## Heartbeats
 
@@ -123,7 +124,7 @@ func ProcessFile(ctx context.Context, in FileIn) (int, error) {
 
 How heartbeats work:
 - `RecordHeartbeat(ctx, details)` never blocks. It saves the latest details in memory.
-- The SDK sends the latest details to the server in the background. It sends every `HeartbeatTimeout / 3`, but never more often than every 200ms or less often than every 30s. It sends only if you called `RecordHeartbeat` since the last send.
+- The SDK sends the latest details to the server in the background. It checks for fresh progress every `HeartbeatTimeout / 3` (1 ms minimum, 30 s maximum). After a temporary send failure, it can retry a recent checkpoint. A newer report replaces it. Choose a timeout that leaves room for network and database delays.
 - Each heartbeat extends the lease by `HeartbeatTimeout`.
 - If no heartbeat arrives for `HeartbeatTimeout`, the server fails the attempt with type `HeartbeatTimeout`, and the retry policy decides what happens next.
 - If you have a heartbeat timeout but never call `RecordHeartbeat`, the attempt will time out. Call it even when you have no details: `sutra.RecordHeartbeat(ctx, nil)`.

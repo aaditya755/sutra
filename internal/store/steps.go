@@ -55,8 +55,10 @@ func (s *StepRow) API() api.Step {
 	return out
 }
 
-const stepCols = `run_id, seq, kind, name, status, input, output, error, options, attempt,
-	heartbeat, last_heartbeat_at, fire_at, signal_id, seen_task, cancel_requested, child_run_id,
+const stepStart = `run_id, seq, kind, name, status, `
+const stepCols = stepStart + `input, output, error, options, attempt, heartbeat, ` + stepEnd
+const replayCols = stepStart + `NULL::bytea, output, error, NULL::jsonb, attempt, NULL::bytea, ` + stepEnd
+const stepEnd = `last_heartbeat_at, fire_at, signal_id, seen_task, cancel_requested, child_run_id,
 	scheduled_at, started_at, closed_at`
 
 func scanStep(row pgx.Row) (*StepRow, error) {
@@ -79,7 +81,16 @@ func scanStep(row pgx.Row) (*StepRow, error) {
 
 // Steps returns a run's journal in order.
 func (db *DB) Steps(ctx context.Context, runID uuid.UUID) ([]StepRow, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT `+stepCols+` FROM steps WHERE run_id = $1 ORDER BY seq`, runID)
+	return db.steps(ctx, runID, stepCols)
+}
+
+// ReplaySteps omits inputs, options and heartbeat details from the database transfer.
+func (db *DB) ReplaySteps(ctx context.Context, runID uuid.UUID) ([]StepRow, error) {
+	return db.steps(ctx, runID, replayCols)
+}
+
+func (db *DB) steps(ctx context.Context, runID uuid.UUID, columns string) ([]StepRow, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT `+columns+` FROM steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, err
 	}

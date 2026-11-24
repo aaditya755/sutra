@@ -54,3 +54,17 @@ func TestJitterStable(t *testing.T) {
 		t.Fatalf("jitter %v %v", a, b)
 	}
 }
+
+func TestJitterKeepsFiresInOrder(t *testing.T) {
+	anchor := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c, err := compileSpec(api.ScheduleSpec{Interval: api.Duration(time.Second), Jitter: api.Duration(time.Hour)}, anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		nominal := anchor.Add(time.Duration(i) * time.Second)
+		if delay := c.jitterFor("billing", nominal); delay >= time.Second {
+			t.Fatalf("fire crosses next occurrence: %v", delay)
+		}
+	}
+}

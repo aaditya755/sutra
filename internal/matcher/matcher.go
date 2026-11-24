@@ -8,7 +8,7 @@
 // one NOTIFY), so a burst is picked up by a chain that stops at the first empty
 // claim. Waking every waiter instead made each new task cost one claim query per
 // idle poller, which saturated Postgres under load (capacity test, 2026-11-18).
-// A short periodic recheck also catches delayed tasks (retries with backoff) and
+// A shared periodic recheck per queue also catches delayed tasks (retries with backoff) and
 // any missed notification, so a lost wake-up costs latency, never a task.
 package matcher
 
@@ -75,25 +75,18 @@ func Poll[T any](ctx context.Context, m *Matcher, key string, timeout time.Durat
 			}
 			return t, err
 		}
-		recheck := time.NewTimer(m.recheck)
 		select {
 		case <-ctx.Done():
-			recheck.Stop()
 			m.leave(w)
 			return nil, nil
 		case <-deadline.C:
-			recheck.Stop()
 			m.leave(w)
 			return nil, nil
 		case <-stop:
-			recheck.Stop()
 			m.leave(w)
 			return nil, nil
 		case <-w.woken: // wake already removed us from the queue
-		case <-recheck.C:
-			m.leave(w)
 		}
-		recheck.Stop()
 	}
 }
 
@@ -133,6 +126,10 @@ func (m *Matcher) leave(w *waiter) {
 func (m *Matcher) wake(key string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.wakeLocked(key)
+}
+
+func (m *Matcher) wakeLocked(key string) {
 	q := m.waiters[key]
 	if len(q) == 0 {
 		return
@@ -146,25 +143,37 @@ func (m *Matcher) wake(key string) {
 	w.woken <- struct{}{} // room for one; a waiter is woken at most once
 }
 
-// wakeAll wakes every waiter (used when the listener is lost: everyone claims).
-func (m *Matcher) wakeAll() {
+// recheckQueues wakes one poll per active queue. Successful claims wake the
+// next waiter, including when several delayed tasks become ready together.
+func (m *Matcher) recheckQueues() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k, q := range m.waiters {
-		for _, w := range q {
-			w.woken <- struct{}{}
+	for key := range m.waiters {
+		m.wakeLocked(key)
+	}
+}
+
+func (m *Matcher) runRechecks(ctx context.Context) {
+	tick := time.NewTicker(m.recheck)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			m.recheckQueues()
 		}
-		delete(m.waiters, k)
 	}
 }
 
 // Listen keeps a LISTEN connection open and wakes waiters on each NOTIFY.
 // It reconnects on errors until ctx ends.
 func (m *Matcher) Listen(ctx context.Context) {
+	go m.runRechecks(ctx)
 	for ctx.Err() == nil {
 		if err := m.listenOnce(ctx); err != nil && ctx.Err() == nil {
 			m.log.Warn("task listener lost; reconnecting", "error", err)
-			m.wakeAll() // waiters fall back to claiming now
+			m.recheckQueues()
 			select {
 			case <-ctx.Done():
 			case <-time.After(time.Second):

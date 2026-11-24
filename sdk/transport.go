@@ -63,7 +63,7 @@ func (t *transport) do(ctx context.Context, method, path string, in, out any) (i
 			return status, err
 		}
 		wait := min(time.Duration(100<<min(attempt, 7))*time.Millisecond, 5*time.Second) // 100ms .. 5s
-		wait = wait/2 + time.Duration(rand.Int64N(int64(wait/2)+1))
+		wait = jitterBackoff(wait)
 		select {
 		case <-ctx.Done():
 			return status, ctx.Err()
@@ -123,4 +123,8 @@ func temporary(status int, err error) bool {
 		return status >= 500 || status == http.StatusTooManyRequests || status == 499
 	}
 	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+func jitterBackoff(wait time.Duration) time.Duration {
+	return wait/2 + time.Duration(rand.Int64N(int64(wait/2)+1))
 }

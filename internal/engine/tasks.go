@@ -29,7 +29,7 @@ func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue, worker str
 	if err != nil {
 		return nil, err
 	}
-	steps, err := e.DB.Steps(ctx, t.RunID)
+	steps, err := e.DB.ReplaySteps(ctx, t.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,6 @@ func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue, worker str
 	}
 	for i := range steps {
 		st := steps[i].API()
-		st.Input, st.Heartbeat = nil, nil // replay only needs results
 		if st.Output, err = e.get(ctx, st.Output); err != nil {
 			return nil, err
 		}
@@ -371,7 +370,8 @@ func (e *Engine) FailActivity(ctx context.Context, ns string, taskID int64, req 
 }
 
 // failActivityAttempt either schedules the next attempt or fails the step and wakes
-// the workflow. An activity the workflow asked to cancel ends as CANCELED, never retried.
+// the workflow. A nil failure means the reaper observed an expired task.
+// An activity the workflow asked to cancel ends as CANCELED, never retried.
 func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *store.RunRow, task *store.TaskRow, failure *api.Error) error {
 	step, err := tx.GetStep(ctx, run.RunID, task.Seq)
 	if err != nil {
@@ -388,6 +388,17 @@ func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *sto
 	now, err := tx.Now(ctx)
 	if err != nil {
 		return err
+	}
+	if failure == nil {
+		switch {
+		case task.ScheduleDeadline != nil && !task.ScheduleDeadline.After(now):
+			failure = &api.Error{Type: "ScheduleToCloseTimeout", Message: "activity exceeded its total time from scheduling", NonRetryable: true}
+		case task.AttemptDeadline != nil && !task.AttemptDeadline.After(now):
+			failure = &api.Error{Type: "StartToCloseTimeout", Message: "activity attempt ran past its start-to-close timeout"}
+		default:
+			failure = &api.Error{Type: "HeartbeatTimeout", Message: "activity did not heartbeat in time"}
+		}
+		e.Log.Info("activity timed out", "workflow_id", run.WorkflowID, "run_id", run.RunID, "seq", task.Seq, "attempt", task.Attempt, "reason", failure.Type)
 	}
 	opts := api.ActivityOptions{}
 	if step.Options != nil {

@@ -24,26 +24,27 @@ func (t *Tx) notify(ctx context.Context, ns, queue, kind string) error {
 
 // TaskRow is one row of the tasks table.
 type TaskRow struct {
-	ID              int64
-	NS              string
-	Queue           string
-	Kind            string
-	RunID           uuid.UUID
-	Seq             int
-	Attempt         int
-	Rerun           bool
-	LeaseToken      *uuid.UUID
-	LeaseExpiresAt  *time.Time
-	AttemptDeadline *time.Time
-	HeartbeatMS     *int64
+	ID               int64
+	NS               string
+	Queue            string
+	Kind             string
+	RunID            uuid.UUID
+	Seq              int
+	Attempt          int
+	Rerun            bool
+	LeaseToken       *uuid.UUID
+	LeaseExpiresAt   *time.Time
+	AttemptDeadline  *time.Time
+	HeartbeatMS      *int64
+	ScheduleDeadline *time.Time
 }
 
-const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms`
+const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline`
 
 func scanTask(row pgx.Row) (*TaskRow, error) {
 	var t TaskRow
 	if err := row.Scan(&t.ID, &t.NS, &t.Queue, &t.Kind, &t.RunID, &t.Seq, &t.Attempt, &t.Rerun,
-		&t.LeaseToken, &t.LeaseExpiresAt, &t.AttemptDeadline, &t.HeartbeatMS); err != nil {
+		&t.LeaseToken, &t.LeaseExpiresAt, &t.AttemptDeadline, &t.HeartbeatMS, &t.ScheduleDeadline); err != nil {
 		return nil, notFound(err)
 	}
 	return &t, nil
@@ -61,7 +62,7 @@ func (t *Tx) TaskRunID(ctx context.Context, ns string, taskID int64) (uuid.UUID,
 const liveLease = `WITH locked AS MATERIALIZED (
     SELECT * FROM tasks WHERE id = $1 AND ns = $2 AND lease_token = $3 FOR UPDATE
 ), live AS (
-    SELECT * FROM locked WHERE lease_expires_at > clock_timestamp()
+    SELECT * FROM locked WHERE lease_expires_at > clock_timestamp() AND (schedule_deadline IS NULL OR schedule_deadline > clock_timestamp())
 )`
 
 // LockLeasedTask locks a task only if the caller still holds its lease (fencing).
@@ -158,7 +159,7 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 		var runID uuid.UUID
 		var seq int
 		err = t.tx.QueryRow(ctx, `SELECT id, run_id, seq FROM tasks WHERE ns = $1 AND queue = $2 AND kind = 'activity'
-			AND lease_token IS NULL AND ready_at <= now() ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
+			AND lease_token IS NULL AND ready_at <= now() AND (schedule_deadline IS NULL OR schedule_deadline > now()) ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
 			ns, queue).Scan(&id, &runID, &seq)
 		if err != nil {
 			return notFound(err)
@@ -190,10 +191,10 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 			hbMS = &v
 		}
 		task, err := scanTask(t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $2,
-				attempt_deadline = now() + ($3::bigint * interval '1 millisecond'),
+				attempt_deadline = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond')),
 				heartbeat_ms = $4::bigint,
-				lease_expires_at = LEAST(now() + ($3::bigint * interval '1 millisecond'), now() + ($4::bigint * interval '1 millisecond'))
-			WHERE id = $1 RETURNING `+taskCols, id, worker, stcMS, hbMS))
+				lease_expires_at = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond'), now() + ($4::bigint * interval '1 millisecond'))
+			WHERE id = $1 AND (schedule_deadline IS NULL OR schedule_deadline > clock_timestamp()) RETURNING `+taskCols, id, worker, stcMS, hbMS))
 		if err != nil {
 			return err
 		}
@@ -301,7 +302,7 @@ func (db *DB) Heartbeat(ctx context.Context, ns string, taskID int64, token uuid
 		var runID uuid.UUID
 		var seq int
 		err := t.tx.QueryRow(ctx, liveLease+` UPDATE tasks SET lease_expires_at =
-				LEAST(COALESCE(attempt_deadline, 'infinity'),
+				LEAST(schedule_deadline, COALESCE(attempt_deadline, 'infinity'),
 				      COALESCE(clock_timestamp() + (heartbeat_ms * interval '1 millisecond'), attempt_deadline))
 			WHERE id IN (SELECT id FROM live) AND kind = 'activity' RETURNING run_id, seq`,
 			taskID, ns, token).Scan(&runID, &seq)
@@ -350,15 +351,15 @@ func (t *Tx) FireDueTimers(ctx context.Context, runIDs []uuid.UUID) ([]uuid.UUID
 	return collectUUIDs(rows, err)
 }
 
-// ExpiredTask is a task whose lease ran out (the worker died or stalled).
+// ExpiredTask identifies a lease expiry or an overall activity deadline.
 type ExpiredTask struct {
 	ID    int64
 	RunID uuid.UUID
 }
 
 func (db *DB) ExpiredLeases(ctx context.Context, limit int) ([]ExpiredTask, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT id, run_id FROM tasks WHERE lease_token IS NOT NULL
-		AND lease_expires_at < now() ORDER BY lease_expires_at LIMIT $1`, limit)
+	rows, err := db.Pool.Query(ctx, `SELECT id, run_id FROM tasks WHERE LEAST(lease_expires_at, schedule_deadline) <= now()
+		ORDER BY LEAST(lease_expires_at, schedule_deadline) LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -374,18 +375,10 @@ func (db *DB) ExpiredLeases(ctx context.Context, limit int) ([]ExpiredTask, erro
 	return out, rows.Err()
 }
 
-// LockExpiredTask locks a task only if its lease is still expired.
-func (t *Tx) LockExpiredTask(ctx context.Context, taskID int64) (*TaskRow, bool, error) {
-	var deadlinePassed bool
-	task, err := scanTask(t.tx.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks
-		WHERE id = $1 AND lease_token IS NOT NULL AND lease_expires_at < now() FOR UPDATE`, taskID))
-	if err != nil {
-		return nil, false, err
-	}
-	if task.AttemptDeadline != nil {
-		err = t.tx.QueryRow(ctx, `SELECT $1::timestamptz <= now()`, *task.AttemptDeadline).Scan(&deadlinePassed)
-	}
-	return task, deadlinePassed, err
+// LockExpiredTask rechecks the effective deadline while holding the task lock.
+func (t *Tx) LockExpiredTask(ctx context.Context, taskID int64) (*TaskRow, error) {
+	return scanTask(t.tx.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks
+		WHERE id = $1 AND LEAST(lease_expires_at, schedule_deadline) <= now() FOR UPDATE`, taskID))
 }
 
 func collectUUIDs(rows pgx.Rows, err error) ([]uuid.UUID, error) {

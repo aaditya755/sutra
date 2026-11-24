@@ -14,7 +14,7 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 | `SUTRA_PAYLOAD_MAX` | `10485760` (10 MB) | Max size of one payload (request body, minus 64 KB of slack). Larger bodies get `413 PAYLOAD_TOO_LARGE`. |
 | `SUTRA_POLL_TIMEOUT` | `60s` | How long a worker's poll waits for a task before it gets `204`. Also the cap for `?wait=` on `GET workflow`. |
 | `SUTRA_WORKFLOW_TASK_LEASE` | `30s` | How long a worker may hold a workflow task without finishing it. After this, the reaper hands the task to another worker. |
-| `SUTRA_TIMER_INTERVAL` | `500ms` | How often the timer loop checks for due timers. Timers fire within about this time after they are due. |
+| `SUTRA_TIMER_INTERVAL` | `500ms` | How often the timer loop checks for due timers. Large bursts or outages can delay firing beyond one interval. |
 | `SUTRA_REAPER_INTERVAL` | `1s` | How often the reaper checks for expired leases |
 | `SUTRA_SHUTDOWN_GRACE` | `30s` | On SIGINT or SIGTERM, how long the server waits for in-flight HTTP requests before it stops |
 | `SUTRA_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn` or `error` |

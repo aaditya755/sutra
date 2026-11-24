@@ -183,7 +183,9 @@ func (t *Tx) LockSchedule(ctx context.Context, ns, id string) (*ScheduleRow, err
 // DueSchedules locks schedules that should fire now, or have a buffered fire waiting.
 func (t *Tx) DueSchedules(ctx context.Context, limit int) ([]ScheduleRow, error) {
 	return scanSchedules(t.tx.Query(ctx, `SELECT `+scheduleCols+` FROM schedules
-		WHERE NOT paused AND ((next_fire_at IS NOT NULL AND next_fire_at <= now()) OR buffered > 0)
+		WHERE NOT paused AND ((next_fire_at IS NOT NULL AND next_fire_at <= now()) OR (buffered > 0 AND NOT EXISTS (
+			SELECT 1 FROM runs r WHERE r.ns = schedules.ns AND r.schedule_id = schedules.id
+			AND r.status IN ('RUNNING', 'QUEUED'))))
 		ORDER BY next_fire_at NULLS LAST LIMIT $1 FOR UPDATE SKIP LOCKED`, limit))
 }
 

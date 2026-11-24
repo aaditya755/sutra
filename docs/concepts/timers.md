@@ -84,7 +84,7 @@ func SyncWorkflow(ctx sutra.Context, in SyncIn) (string, error) {
 3. When a timer is due, the loop marks it done and puts a workflow task on the queue.
 4. A worker picks up the task, replays the workflow, and the `Sleep` call returns.
 
-The timer fires within about half a second after its time. It can be later if the servers were down, or if the workflow's queue has no free workers.
+Each pass looks up the earliest 500 due timer rows using a deadline index, locks available runs, and fires their due timers. Outages, contention and backlog can delay the fire. The workflow then waits for an available worker.
 
 Each timer fires once. Replicas do not fire the same timer twice, because the loop locks the run row while it works.
 

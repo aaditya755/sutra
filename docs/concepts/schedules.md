@@ -77,7 +77,7 @@ Other routes: `GET .../schedules` (list), `GET .../schedules/{id}` (details, nex
 | `cron` | Five fields: minute, hour, day of month, month, day of week. Also `@hourly`, `@daily`, `@every 10s`. |
 | `interval` | A gap of at least `1s`. Use either `cron` or `interval`, not both. |
 | `timezone` | IANA name such as `Asia/Kolkata`. Only cron uses it. Default is UTC. |
-| `jitter` | A random delay up to this long, per fire. It is stable: the same fire gets the same delay on every replica. Use it to spread out many schedules that fire at the same moment. |
+| `jitter` | A random delay up to this long, per fire. It is stable: the same fire gets the same delay on every replica. Sutra caps it at the gap to the next occurrence so fires stay in order. Use it to spread out schedules that fire at the same moment. |
 | `start_at` | No fires before this time. For an interval, the gap is counted from here. |
 | `end_at` | No fires after this time. |
 
