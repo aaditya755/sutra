@@ -103,21 +103,13 @@ export function isZeroDuration(value?: string | null): boolean {
   return !value || parseGoDuration(value) === 0;
 }
 
-/** Pretty JSON for display. Strings that hold JSON are shown parsed. */
+/** API payloads have already been decoded once. Preserve their JSON types. */
 export function prettyJson(value: unknown): string {
-  if (value === undefined) return "";
-  if (typeof value === "string") {
-    try {
-      return JSON.stringify(JSON.parse(value), null, 2);
-    } catch {
-      return JSON.stringify(value);
-    }
-  }
-  return JSON.stringify(value, null, 2);
+  return JSON.stringify(value, null, 2) ?? "";
 }
 
 export function hasValue(value: unknown): boolean {
-  return value !== undefined && value !== null && !(typeof value === "string" && value === "");
+  return value !== undefined;
 }
 
 export function formatNumber(n: number | null | undefined): string {

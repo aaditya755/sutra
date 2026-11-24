@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { CheckCircle2, ChevronRight } from "lucide-react";
+import { ErrorCard } from "@/components/ErrorCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RelativeTime } from "@/components/RelativeTime";
 import { useWorkflows } from "../../workflows/hooks";
@@ -19,6 +20,7 @@ export function RecentFailures() {
       </div>
     );
   }
+  if (q.isError) return <ErrorCard title="Recent failures couldn’t be loaded" error={q.error} onRetry={() => q.refetch()} />;
   const runs = q.data ?? [];
   if (runs.length === 0) {
     return (
@@ -26,7 +28,7 @@ export function RecentFailures() {
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-success/12 text-success">
           <CheckCircle2 className="h-4 w-4" />
         </span>
-        No failed runs. Nice.
+        No failed runs found.
       </div>
     );
   }

@@ -171,6 +171,7 @@ function SelectField<T extends string | number>({
   disabled,
   className,
   id,
+  label,
 }: {
   value: T | undefined;
   onChange: (value: T) => void;
@@ -180,6 +181,7 @@ function SelectField<T extends string | number>({
   disabled?: boolean;
   className?: string;
   id?: string;
+  label?: string;
 }) {
   return (
     <Select
@@ -190,7 +192,7 @@ function SelectField<T extends string | number>({
       }}
       disabled={disabled}
     >
-      <SelectTrigger id={id} className={className} onBlur={onBlur}>
+      <SelectTrigger aria-label={label} id={id} className={className} onBlur={onBlur}>
         <SelectValue placeholder={placeholder ?? "Select…"} />
       </SelectTrigger>
       <SelectContent>

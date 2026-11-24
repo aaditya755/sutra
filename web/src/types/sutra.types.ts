@@ -114,6 +114,13 @@ export interface ListRunsResponse {
 }
 
 export interface Step {
+  activity_options?: {
+    queue: string;
+    start_to_close?: Duration;
+    schedule_to_close?: Duration;
+    heartbeat_timeout?: Duration;
+    retry_policy?: Record<string, unknown>;
+  };
   seq: number;
   kind: StepKind;
   name: string;
@@ -134,7 +141,16 @@ export interface Step {
   closed_at?: Timestamp;
 }
 
+export interface PendingActivity {
+  ready_at: Timestamp;
+  worker?: string;
+  lease_expires_at?: Timestamp;
+  attempt_deadline?: Timestamp;
+  schedule_deadline?: Timestamp;
+}
+
 export interface HistoryResponse {
+  pending_activities?: Record<number, PendingActivity>;
   run: Run;
   steps: Step[];
 }
@@ -159,6 +175,7 @@ export interface ArchivedRun {
   created_at: Timestamp;
   closed_at: Timestamp;
   object?: string;
+  parquet_object?: string;
 }
 
 export interface ListArchivedResponse {
@@ -181,6 +198,13 @@ export interface QueueSettings {
   max_rate?: number | null;
   burst?: number;
   paused: boolean;
+}
+
+export interface WorkerLoad {
+  worker: string;
+  queue: string;
+  workflow_tasks: number;
+  activity_tasks: number;
 }
 
 export interface QueueInfo extends QueueSettings {

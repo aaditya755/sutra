@@ -36,7 +36,7 @@ export function RunsTable({
       {runs.map((run) => (
         <li key={run.run_id}>
           <Link
-            to={workflowLink(run.workflow_id, showRunId ? run.run_id : undefined)}
+            to={workflowLink(run.workflow_id, run.run_id)}
             className={cn("block px-4 py-3 transition-colors hover:bg-accent/60", highlightRunId === run.run_id && "bg-primary/5")}
           >
             <span className="flex items-center gap-2">
@@ -71,24 +71,18 @@ export function RunsTable({
       </TableHeader>
       <TableBody className={cn("transition-opacity", dimmed && "opacity-70")}>
         {runs.map((run) => {
-          const to = workflowLink(run.workflow_id, showRunId ? run.run_id : undefined);
+          const to = workflowLink(run.workflow_id, run.run_id);
           const current = highlightRunId === run.run_id;
           return (
             <TableRow
               key={run.run_id}
-              tabIndex={0}
-              role="link"
-              aria-label={`Open workflow ${run.workflow_id}`}
-              onClick={() => navigate(to)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") navigate(to);
-              }}
+              onClick={e => { if (!(e.target as Element).closest("a")) navigate(to); }}
               className={cn("cursor-pointer focus-visible:bg-muted/60 focus-visible:outline-none", current && "bg-primary/5")}
             >
               <TableCell className="max-w-[18rem] pl-4">
-                <span className="block truncate font-mono text-xs font-medium" title={run.workflow_id}>
+                <Link to={to} className="block truncate font-mono text-xs font-medium hover:underline" title={run.workflow_id}>
                   {run.workflow_id}
-                </span>
+                </Link>
               </TableCell>
               {showRunId && (
                 <TableCell className="max-w-[12rem]">

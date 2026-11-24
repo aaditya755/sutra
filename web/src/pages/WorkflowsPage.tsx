@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Play, RefreshCw, Search, Workflow, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -14,7 +14,7 @@ import { ErrorCard } from "../components/ErrorCard";
 import { RunsTable } from "../feature/workflows/components/RunsTable";
 import { StartWorkflowDialog } from "../feature/workflows/components/StartWorkflowDialog";
 import { useWorkflows } from "../feature/workflows/hooks";
-import { STATUS_LABEL } from "../feature/workflows/status";
+import { STATUS_LABEL, workflowLink } from "../feature/workflows/status";
 import { useClientPagination } from "../hooks/useClientPagination";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -35,29 +35,16 @@ function WorkflowsPage() {
   const [params, setParams] = useSearchParams();
   const [starting, setStarting] = useState(false);
 
-  const status = params.get("status") || ALL;
-  const limit = Number(params.get("limit")) || 100;
-  const [type, setType] = useState(params.get("type") ?? "");
-  const [idPrefix, setIdPrefix] = useState(params.get("id_prefix") ?? "");
-  const [tag, setTag] = useState(params.get("tag") ?? "");
+  const requestedStatus = params.get("status");
+  const status = STATUS_OPTIONS.find(o => o.value === requestedStatus)?.value ?? ALL;
+  const requestedLimit = Number(params.get("limit"));
+  const limit = LIMIT_OPTIONS.some(o => o.value === requestedLimit) ? requestedLimit : 100;
+  const type = params.get("type") ?? "";
+  const idPrefix = params.get("id_prefix") ?? "";
+  const tag = params.get("tag") ?? "";
   const dType = useDebouncedValue(type, 350);
   const dPrefix = useDebouncedValue(idPrefix, 350);
   const dTag = useDebouncedValue(tag, 350);
-
-  // Keep the text filters in the URL so a filtered view can be shared.
-  useEffect(() => {
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        for (const [k, v] of [["type", dType], ["id_prefix", dPrefix], ["tag", dTag]] as const) {
-          if (v.trim()) next.set(k, v.trim());
-          else next.delete(k);
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  }, [dType, dPrefix, dTag, setParams]);
 
   const setParam = (key: string, value: string | null) =>
     setParams(
@@ -80,27 +67,20 @@ function WorkflowsPage() {
     limit,
   };
   const query = useWorkflows(filters);
-  const runs = useMemo(() => {
-    const all = query.data ?? [];
-    return all;
-  }, [query.data, status]);
+  const runs = query.data ?? [];
   const { page, pageSize, pageItems, totalCount, setPage, setPageSize, resetPage } = useClientPagination(runs, 25);
   useEffect(resetPage, [status, dType, dPrefix, dTag, limit]);
 
   const filtered = status !== ALL || !!dType.trim() || !!dPrefix.trim() || !!dTag.trim();
   const clear = () => {
-    setType("");
-    setIdPrefix("");
-    setTag("");
-    setParam("status", null);
+    setParams(prev => { const next = new URLSearchParams(prev); for (const key of ["status", "type", "id_prefix", "tag"]) next.delete(key); return next; }, { replace: true });
   };
 
   return (
     <PageContainer width="xl">
       <PageHeader
-        eyebrow="Runs"
         title="Workflows"
-        description="Every workflow run in this namespace, newest first. Click a row to see its timeline."
+        description="Find a run by ID, type, status or tag."
         actions={
           <Button permission="workflows.start" onClick={() => setStarting(true)}>
             <Play /> Start workflow
@@ -112,31 +92,32 @@ function WorkflowsPage() {
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
           <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={idPrefix} onChange={(e) => setIdPrefix(e.target.value)} placeholder="Workflow ID starts with…" aria-label="Workflow ID prefix" className="h-9 pl-8 font-mono" />
+            <Input value={idPrefix} onChange={(e) => setParam("id_prefix", e.target.value)} placeholder="Workflow ID starts with…" aria-label="Workflow ID prefix" className="h-9 pl-8 font-mono" />
           </div>
-          <SelectField value={status} onChange={(v) => setParam("status", v === ALL ? null : v)} options={STATUS_OPTIONS} className="h-9 w-[11rem]" />
-          <Input value={type} onChange={(e) => setType(e.target.value)} placeholder="Workflow type" aria-label="Workflow type" className="h-9 w-[11rem]" />
+          <SelectField label="Run status" value={status} onChange={(v) => setParam("status", v === ALL ? null : v)} options={STATUS_OPTIONS} className="h-9 w-[11rem]" />
+          <Input value={type} onChange={(e) => setParam("type", e.target.value)} placeholder="Workflow type" aria-label="Workflow type" className="h-9 w-[11rem]" />
           <Input
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => setParam("tag", e.target.value)}
             placeholder="Tag key=value"
             aria-label="Tag filter as key=value"
             aria-invalid={tagInvalid}
             className={cn("h-9 w-[11rem] font-mono text-xs", tagInvalid && "border-destructive")}
             title={tagInvalid ? "Write the tag as key=value" : undefined}
           />
-          <SelectField value={limit} onChange={(v) => setParam("limit", v === 100 ? null : String(v))} options={LIMIT_OPTIONS} className="h-9 w-[8.5rem]" />
+          <SelectField label="Maximum results" value={limit} onChange={(v) => setParam("limit", v === 100 ? null : String(v))} options={LIMIT_OPTIONS} className="h-9 w-[8.5rem]" />
           {filtered && (
             <Button variant="ghost" size="sm" onClick={clear}>
               <X /> Clear
             </Button>
           )}
+          {idPrefix.trim() && <Button variant="outline" size="sm" asChild><Link to={workflowLink(idPrefix.trim()) + "?view=archived"}>Look up archive by exact ID</Link></Button>}
           <Button variant="ghost" size="sm" className="ml-auto" onClick={() => query.refetch()} disabled={query.isFetching} aria-label="Refresh">
             <RefreshCw className={cn(query.isFetching && "animate-spin")} />
           </Button>
         </div>
 
-        {query.isLoading ? (
+        {tagInvalid ? <p role="status" className="px-4 py-6 text-sm">Enter a tag as key=value to search.</p> : query.isLoading ? (
           <div className="p-4">
             <TableSkeleton rows={6} />
           </div>
@@ -171,7 +152,7 @@ function WorkflowsPage() {
           </div>
         ) : (
           <>
-            <RunsTable runs={pageItems} dimmed={query.isFetching && query.isPlaceholderData} />
+            <RunsTable runs={pageItems} dimmed={query.isFetching} />
             <div className="border-t px-4 py-2">
               <DataPagination page={page} pageSize={pageSize} rowsOnPage={pageItems.length} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={setPageSize} />
             </div>

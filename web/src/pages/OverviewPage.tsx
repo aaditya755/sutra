@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Ban, CalendarClock, CheckCircle2, Hourglass, PlayCircle, RefreshCw, XCircle } from "lucide-react";
+import { ArrowRight, CalendarClock, Hourglass, PlayCircle, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -7,6 +7,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { StatCard } from "../components/ui/StatCard";
 import { ErrorCard } from "../components/ErrorCard";
 import { SectionCard } from "../components/SectionCard";
+import { STATUS_LABEL, STATUS_TEXT } from "../feature/workflows/status";
 import { useStats, useStatsHistory } from "../feature/overview/hooks";
 import { GroupCapacity } from "../feature/overview/components/GroupCapacity";
 import { QueueHealth } from "../feature/overview/components/QueueHealth";
@@ -14,52 +15,29 @@ import { RecentFailures } from "../feature/overview/components/RecentFailures";
 import { useNamespace } from "../feature/namespace/namespaceStore";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useNow } from "../hooks/useNow";
-import { formatNumber, formatRelative, plural } from "../lib/format";
+import { formatNumber, formatRelative, formatSeconds } from "../lib/format";
 import { cn } from "../lib/utils";
 import type { Stats } from "../types/sutra.types";
 
 function Summary({ s }: { s: Stats }) {
-  const running = s.open.RUNNING ?? 0;
-  const queued = s.open.QUEUED ?? 0;
-  const done = s.closed_24h.COMPLETED ?? 0;
   const failed = s.closed_24h.FAILED ?? 0;
-  const can = s.closed_24h.CONTINUED_AS_NEW ?? 0;
-  const healthy = s.blocked === 0 && failed === 0;
-  return (
-    <div className="relative overflow-hidden rounded-2xl bg-sidebar p-6 text-sidebar-foreground shadow-lift sm:p-7">
-      <svg className="pointer-events-none absolute -right-10 top-0 hidden h-full w-[42%] opacity-45 lg:block" viewBox="0 0 400 200" preserveAspectRatio="none" aria-hidden>
-        <path d="M0 140 C 60 40, 110 40, 160 110 S 260 180, 310 90 S 380 20, 420 60" fill="none" stroke="var(--thread)" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
-        {[160, 310].map((x, i) => (
-          <circle key={x} cx={x} cy={i ? 90 : 110} r="7" fill={i ? "none" : "var(--thread)"} stroke="var(--thread)" strokeWidth="2" />
-        ))}
-      </svg>
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(70%_120%_at_100%_0%,oklch(0.55_0.2_280/30%),transparent_60%)]" aria-hidden />
-      <div className="relative">
-        <p className="eyebrow text-thread">Right now</p>
-        <p className="mt-2 font-display text-2xl font-semibold leading-tight tracking-tight text-white sm:text-[2rem]">
-          {formatNumber(running)} running <span className="text-white/35">·</span> {formatNumber(queued)} queued{" "}
-          <span className="text-white/35">·</span>{" "}
-          <span className={cn(s.blocked > 0 && "text-thread")}>{formatNumber(s.blocked)} blocked</span>
-        </p>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-sidebar-muted">
-          In the last 24 hours: {plural(done, "run")} completed, {failed} failed{can ? `, ${can} continued as new` : ""}.{" "}
-          {healthy ? "Nothing needs a look." : s.blocked > 0 ? "Blocked runs need a code fix, then Retry now." : "Check the recent failures below."}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="thread" size="sm" asChild>
-            <Link to="/console/workflows">
-              Browse workflows <ArrowRight />
-            </Link>
-          </Button>
-          {s.blocked > 0 && (
-            <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white" asChild>
-              <Link to="/console/workflows?status=BLOCKED">See blocked runs</Link>
-            </Button>
-          )}
-        </div>
-      </div>
+  const waiting = s.queues.filter(q => q.workflow_ready + q.activity_ready > 0);
+  const oldest = waiting.reduce((max, q) => Math.max(max, q.oldest_ready_seconds), 0);
+  const signals = [
+    { title: "Blocked workflows", value: s.blocked, note: "Waiting for a code fix", to: "/console/workflows?status=BLOCKED" },
+    { title: "Failed runs", value: failed, note: "Closed in the last 24 hours", to: "/console/workflows?status=FAILED" },
+    { title: "Queues with waiting tasks", value: waiting.length, note: oldest > 0 ? `Oldest task waiting ${formatSeconds(oldest)}` : "Workflow and activity queues", to: "/console/queues" },
+  ];
+  return <section className="overflow-hidden rounded-xl border bg-card" aria-labelledby="attention-heading">
+    <div className="border-l-4 border-thread px-5 py-3"><h2 id="attention-heading" className="font-display text-lg font-semibold">Operational signals</h2></div>
+    <div className="grid divide-y border-t sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      {signals.map(item => <Link key={item.title} to={item.to} className="group flex items-center gap-4 px-5 py-4 hover:bg-accent focus-visible:bg-accent">
+        <span className={cn("font-display text-3xl font-semibold tabular-nums", item.value ? "text-foreground" : "text-muted-foreground")}>{formatNumber(item.value)}</span>
+        <span className="min-w-0"><strong className="block text-sm">{item.title}</strong><span className="text-xs text-muted-foreground">{item.note}</span></span>
+        <ArrowRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+      </Link>)}
     </div>
-  );
+  </section>;
 }
 
 function OverviewPage() {
@@ -70,7 +48,7 @@ function OverviewPage() {
   const s = stats.data;
   const samples = useStatsHistory(ns, s, stats.dataUpdatedAt);
   const spark = (k: "running" | "queued" | "blocked" | "failed24h" | "completed24h") => samples.map((x) => x[k]);
-  const failed24h = s?.closed_24h.FAILED ?? 0;
+  const outcomes = ["COMPLETED", "FAILED", "CANCELED", "TERMINATED", "CONTINUED_AS_NEW"] as const;
 
   return (
     <PageContainer width="xl">
@@ -91,31 +69,32 @@ function OverviewPage() {
         <ErrorCard title="Stats couldn't be loaded" error={stats.error} onRetry={() => stats.refetch()} />
       ) : (
         <>
-          {s ? <Summary s={s} /> : <Skeleton className="h-44 w-full rounded-2xl" />}
+          {stats.isError && <ErrorCard title="Refresh failed. Showing the last available counts." error={stats.error} onRetry={() => stats.refetch()} />}
+          {s ? <Summary s={s} /> : <Skeleton className="h-32 w-full rounded-2xl" />}
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
             {!s ? (
-              Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)
+              Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)
             ) : (
               <>
                 <StatCard label="Running" value={formatNumber(s.open.RUNNING ?? 0)} icon={PlayCircle} tone="info" to="/console/workflows?status=RUNNING" spark={spark("running")} />
                 <StatCard label="Queued" value={formatNumber(s.open.QUEUED ?? 0)} icon={Hourglass} tone="neutral" to="/console/workflows?status=QUEUED" hint="Waiting for a slot" spark={spark("queued")} />
-                <StatCard
-                  label="Blocked"
-                  value={formatNumber(s.blocked)}
-                  icon={Ban}
-                  tone={s.blocked > 0 ? "warning" : "neutral"}
-                  emphasis={s.blocked > 0}
-                  to="/console/workflows?status=BLOCKED"
-                  hint={s.blocked > 0 ? "Code changed - needs a fix" : "None"}
-                  spark={s.blocked > 0 ? spark("blocked") : undefined}
-                />
-                <StatCard label="Failed · 24h" value={formatNumber(failed24h)} icon={XCircle} tone={failed24h > 0 ? "destructive" : "neutral"} to="/console/workflows?status=FAILED" spark={spark("failed24h")} />
-                <StatCard label="Completed · 24h" value={formatNumber(s.closed_24h.COMPLETED ?? 0)} icon={CheckCircle2} tone="success" to="/console/workflows?status=COMPLETED" spark={spark("completed24h")} />
-                <StatCard label="Schedules" value={formatNumber(s.schedules)} icon={CalendarClock} tone="thread" to="/console/schedules" hint="Active schedules" />
+                <StatCard label="Schedules" value={formatNumber(s.schedules)} icon={CalendarClock} tone="thread" to="/console/schedules" hint="Includes paused schedules" />
               </>
             )}
           </div>
+
+          {s && <SectionCard title="Run outcomes · last 24 hours" padded={false}>
+            <dl className="grid grid-cols-2 gap-4 border-t px-5 py-4 sm:grid-cols-5">
+              {outcomes.map(status => <div key={status}>
+                <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-current", STATUS_TEXT[status])} />
+                  {STATUS_LABEL[status]}
+                </dt>
+                <dd className="mt-1 font-display text-xl font-semibold tabular-nums">{formatNumber(s.closed_24h[status] ?? 0)}</dd>
+              </div>)}
+            </dl>
+          </SectionCard>}
 
           <div className="grid gap-6 lg:grid-cols-2">
             <SectionCard

@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router-dom";
+import { FilterToolbar } from "../components/ui/FilterToolbar";
 import { useState } from "react";
 import { Clock, Plus } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -20,6 +22,9 @@ function QueuesPage() {
   useDocumentTitle("Queues & limits");
   const canEdit = useAccess("queues.manage");
   const queues = useQueues();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("queue") ?? "";
+  const visible = (queues.data ?? []).filter(q => q.name.toLowerCase().includes(search.trim().toLowerCase()));
   const groups = useGroups();
   const patch = usePatchQueue();
   const [editing, setEditing] = useState<QueueInfo | null>(null);
@@ -38,6 +43,7 @@ function QueuesPage() {
         }
       />
 
+      <FilterToolbar search={search} searchLabel="Search queues" searchPlaceholder="Search queue name…" onSearchChange={value => setParams(value ? {queue: value} : {}, {replace: true})} />
       <SectionCard title="Queues" padded={false}>
         {queues.isLoading ? (
           <div className="p-4">
@@ -49,11 +55,11 @@ function QueuesPage() {
           </div>
         ) : (queues.data ?? []).length === 0 ? (
           <div className="p-4">
-            <EmptyState icon={<Clock />} title="No queues yet" description="A queue appears once a workflow is started on it or a worker polls it." />
+            <EmptyState icon={<Clock />} title="No queues yet" description="Queues appear when they have tasks or configured limits." />
           </div>
         ) : (
-          <QueuesTable
-            queues={queues.data ?? []}
+          visible.length === 0 ? <EmptyState title="No matching queues" description="Try another queue name." /> : <QueuesTable
+            queues={visible}
             onEdit={canEdit ? setEditing : undefined}
             onTogglePause={canEdit ? (q) => patch.mutate({ queue: q.name, patch: { paused: !q.paused } }) : undefined}
             pendingQueue={pendingQueue}

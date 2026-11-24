@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Ban, Inbox, Mail, OctagonX, RefreshCw, RotateCcw, Waypoints, XCircle } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -30,36 +30,46 @@ import { SignalDialog } from "./SignalDialog";
 import { SignalsTable } from "./SignalsTable";
 import { StepThread } from "./StepThread";
 
-type Tab = "timeline" | "input" | "result" | "state" | "signals" | "runs" | "archived";
+const tabs = ["timeline", "input", "result", "state", "signals", "runs", "archived"];
 
 export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; runId?: string }) {
-  const runQuery = useRun(workflowId, runId);
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("view") ?? "timeline";
+  const tab = tabs.includes(requested) ? requested : "timeline";
+  const runQuery = useRun(workflowId, runId, ["input", "result", "state"].includes(tab) ? tab : "summary");
   const run = runQuery.data;
   const live = isOpen(run?.status);
-  const [tab, setTab] = useState<Tab>("timeline");
+  const setTab = (view: string) => setParams(prev => {
+    const next = new URLSearchParams(prev);
+    next.set("view", view);
+    if (run) next.set("run_id", run.run_id);
+    return next;
+  });
 
-  const history = useHistory(workflowId, runId, live);
-  const children = useChildren(workflowId, runId, tab === "timeline" || tab === "runs");
-  const signals = useSignals(workflowId, runId, live, tab === "signals");
+  const history = useHistory(workflowId, run?.run_id, tab === "timeline");
+  const children = useChildren(workflowId, run?.run_id, !!run && (tab === "timeline" || tab === "runs"));
+  const signals = useSignals(workflowId, run?.run_id, live, !!run && tab === "signals");
   const runs = useRunsOfWorkflow(workflowId, tab === "runs");
-  const archived = useArchivedRuns(workflowId, tab === "archived");
+  const missing = runQuery.error instanceof ApiError && runQuery.error.status === 404;
+  const archived = useArchivedRuns(workflowId, missing || tab === "archived");
 
   if (runQuery.isLoading) return <DetailPageSkeleton cards={2} />;
   if (runQuery.isError || !run) {
-    const notFound = runQuery.error instanceof ApiError && runQuery.error.status === 404;
-    return notFound ? (
+    return missing ? (
       <Card>
         <CardContent className="pt-6">
           <EmptyState
             icon={<Inbox />}
-            title="Workflow not found"
-            description={`No run with ID "${workflowId}" in this namespace. It may be in another namespace, or it was removed after the retention period (see Archived runs).`}
+            title="Live run not found"
+            description={`The selected run of "${workflowId}" has no live record in this namespace.`}
             action={
               <Button variant="outline" size="sm" asChild>
                 <Link to="/console/workflows">Back to workflows</Link>
               </Button>
             }
           />
+          {archived.isLoading ? <TableSkeleton rows={2} /> : archived.isError ? <ErrorCard title="Archive lookup failed" error={archived.error} onRetry={() => archived.refetch()} /> :
+            archived.data?.length ? <TabSection title="Archived runs"><ArchivedRunsTable runs={archived.data} /></TabSection> : <p className="text-center text-sm text-muted-foreground">No archived runs found for this workflow ID.</p>}
         </CardContent>
       </Card>
     ) : (
@@ -71,9 +81,12 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
 
   return (
     <div className="space-y-6">
-      <RunHeader run={run} refreshing={runQuery.isFetching} onRefresh={() => {
+      <RunHeader key={run.run_id} run={run} refreshing={runQuery.isFetching} onRefresh={() => {
         void runQuery.refetch();
-        void history.refetch();
+        if (tab === "timeline") void history.refetch();
+        if (tab === "signals") void signals.refetch();
+        if (tab === "archived") void archived.refetch();
+        if (tab === "runs") { void runs.refetch(); void children.refetch(); }
       }} />
 
       {run.blocked && <BlockedBanner run={run} />}
@@ -92,7 +105,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
       {run.error && <ErrorBlock error={run.error} title="Workflow error" />}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-0 xl:order-1">
+      <Tabs activationMode="manual" value={tab} onValueChange={setTab} className="min-w-0 xl:order-1">
         <div className="overflow-x-auto pb-1">
           <TabsList className="w-full justify-start">
             <TabsTrigger value="timeline">
@@ -116,7 +129,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
           ) : steps.length === 0 ? (
             <EmptyState icon={<Waypoints />} title="No steps yet" description="Steps appear here as the workflow schedules activities, timers, signals and child workflows." />
           ) : (
-            <StepThread steps={steps} run={run} childRuns={children.data} />
+            <StepThread pendingActivities={history.data?.pending_activities} steps={steps} run={run} childRuns={children.data} />
           )}
         </TabsContent>
 
@@ -217,7 +230,7 @@ function TabSection({ title, hint, children }: { title: string; hint?: string; c
 }
 
 function RunHeader({ run, refreshing, onRefresh }: { run: Run; refreshing: boolean; onRefresh: () => void }) {
-  const actions = useWorkflowActions(run.workflow_id);
+  const actions = useWorkflowActions(run.workflow_id, run.run_id);
   const [dialog, setDialog] = useState<"signal" | "cancel" | "terminate" | null>(null);
   const open = isOpen(run.status);
 
@@ -262,7 +275,7 @@ function RunHeader({ run, refreshing, onRefresh }: { run: Run; refreshing: boole
           </>
         }
       />
-      <SignalDialog workflowId={run.workflow_id} open={dialog === "signal"} onOpenChange={(o) => setDialog(o ? "signal" : null)} />
+      <SignalDialog workflowId={run.workflow_id} runId={run.run_id} open={dialog === "signal"} onOpenChange={(o) => setDialog(o ? "signal" : null)} />
       <ReasonDialog
         open={dialog === "cancel"}
         title="Cancel this workflow?"
@@ -318,7 +331,7 @@ function RunInfo({ run }: { run: Run }) {
         <Stat label="Workflow ID" value={run.workflow_id} mono copy={run.workflow_id} title={run.workflow_id} />
         <Stat label="Run ID" value={run.run_id} mono copy={run.run_id} title={run.run_id} />
         <Stat label="Type" value={run.workflow_type} />
-        <Stat label="Queue" value={run.queue} mono />
+        <Stat label="Queue" value={<Link className="text-primary hover:underline" to={`/console/queues?queue=${encodeURIComponent(run.queue)}`}>{run.queue}</Link>} mono />
         <Stat label="Created" value={<RelativeTime value={run.created_at} />} title={formatDateTime(run.created_at)} />
         <Stat label="Closed" value={<RelativeTime value={run.closed_at} empty="Still open" />} title={formatDateTime(run.closed_at)} />
         <Stat label="Duration" value={formatDuration(durationBetween(run.created_at, run.closed_at, now))} />

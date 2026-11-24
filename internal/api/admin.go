@@ -159,6 +159,11 @@ func (h *Handler) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 
 // ---- queues ----
 
+func (h *Handler) listWorkers(w http.ResponseWriter, r *http.Request) {
+	workers, err := h.Engine.DB.ActiveWorkers(r.Context(), r.PathValue("ns"))
+	h.reply(w, map[string]any{"workers": workers}, err)
+}
+
 func (h *Handler) listQueues(w http.ResponseWriter, r *http.Request) {
 	qs, err := h.Engine.DB.QueueInfos(r.Context(), r.PathValue("ns"))
 	h.reply(w, map[string]any{"queues": qs}, err)

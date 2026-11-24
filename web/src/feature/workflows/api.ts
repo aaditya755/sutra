@@ -6,6 +6,7 @@ import type {
   ListSignalsResponse,
   Run,
   SignalRequest,
+  Step,
   StartWorkflowRequest,
   StartWorkflowResponse,
 } from "../../types/sutra.types";
@@ -40,14 +41,16 @@ export function listQuery(f: WorkflowFilters): string {
 export const workflowsApi = {
   list: (ns: string, f: WorkflowFilters) => api.get<ListRunsResponse>(nsPath(ns, `/workflows${listQuery(f)}`)),
   start: (ns: string, body: StartWorkflowRequest) => api.post<StartWorkflowResponse>(nsPath(ns, "/workflows"), body),
-  get: (ns: string, wid: string, runId?: string) => api.get<Run>(wf(ns, wid, toQuery({ run_id: runId }))),
-  history: (ns: string, wid: string, runId?: string) => api.get<HistoryResponse>(wf(ns, wid, `/history${toQuery({ run_id: runId })}`)),
+  get: (ns: string, wid: string, runId: string | undefined, view: string) => api.get<Run>(wf(ns, wid, toQuery({ run_id: runId, view }))),
+  history: (ns: string, wid: string, runId?: string) => api.get<HistoryResponse>(wf(ns, wid, `/history${toQuery({ run_id: runId, view: "summary" })}`)),
+  step: (ns: string, wid: string, runId: string, seq: number) =>
+    api.get<Step>(wf(ns, wid, `/steps/${seq}${toQuery({ run_id: runId })}`)),
   runs: (ns: string, wid: string) => api.get<ListRunsResponse>(wf(ns, wid, "/runs")),
   children: (ns: string, wid: string, runId?: string) => api.get<ListRunsResponse>(wf(ns, wid, `/children${toQuery({ run_id: runId })}`)),
   signals: (ns: string, wid: string, runId?: string) => api.get<ListSignalsResponse>(wf(ns, wid, `/signals${toQuery({ run_id: runId })}`)),
   archived: (ns: string, wid: string) => api.get<ListArchivedResponse>(wf(ns, wid, "/archived")),
-  signal: (ns: string, wid: string, body: SignalRequest) => api.post<unknown>(wf(ns, wid, "/signals"), body),
-  cancel: (ns: string, wid: string, reason: string) => api.post<unknown>(wf(ns, wid, "/cancel"), { reason }),
-  terminate: (ns: string, wid: string, reason: string) => api.post<unknown>(wf(ns, wid, "/terminate"), { reason }),
-  retryTask: (ns: string, wid: string) => api.post<unknown>(wf(ns, wid, "/retry-task"), {}),
+  signal: (ns: string, wid: string, runId: string, body: SignalRequest) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/signals`), body),
+  cancel: (ns: string, wid: string, runId: string, reason: string) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/cancel`), { reason }),
+  terminate: (ns: string, wid: string, runId: string, reason: string) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/terminate`), { reason }),
+  retryTask: (ns: string, wid: string, runId: string) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/retry-task`), {}),
 };

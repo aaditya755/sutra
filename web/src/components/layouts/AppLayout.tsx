@@ -1,5 +1,6 @@
 import { Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import { useNamespace } from "../../feature/namespace/namespaceStore";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { Toaster } from "../ui/sonner";
@@ -21,6 +22,7 @@ function RouteFallback() {
 
 function AppLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const namespace = useNamespace();
   const location = useLocation();
 
   return (
@@ -37,11 +39,7 @@ function AppLayout() {
               <Topbar onMenuClick={() => setMobileNavOpen(true)} />
               <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
                 <Suspense key={location.pathname} fallback={<RouteFallback />}>
-                  {/* A short fade/rise on every route change (CSS, so the console needs no
-                      animation library; off with reduced motion via global.css). */}
-                  <div key={location.pathname} className="animate-in fade-in slide-in-from-bottom-1 duration-200 ease-out">
-                    <Outlet />
-                  </div>
+                  <Outlet key={namespace} />
                 </Suspense>
               </main>
             </div>

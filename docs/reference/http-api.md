@@ -189,13 +189,19 @@ Errors: `404 NOT_FOUND` when there is no such run. `400` for a bad `wait` or `ru
 
 `wait` example: `GET ...?wait=30s` returns at once if the run is already closed. Otherwise it waits up to 30 seconds and returns the current status. It does not return a result until the run closes. Poll again if the status is still `RUNNING`.
 
+The single-run GET accepts optional `view=summary`, `input`, `result` or `state`. The summary returns run metadata. The other views include only the named payload with the metadata. The default returns the complete run.
+
+For run-specific actions use `POST .../workflows/{wid}/runs/{rid}/{action}`, where the action is `signals`, `cancel`, `terminate` or `retry-task`. These routes use the same request bodies and permissions as the workflow-level actions. The server verifies the run ID while holding the open run lock and returns `409 CONFLICT` if another execution now owns that workflow ID. Older replicas return a missing-route error during a rolling upgrade. The workflow-level routes continue to target the current open run.
+
 ### 4. Get the history (journal)
 
 `GET /api/v1/namespaces/{ns}/workflows/{wid}/history`
 
 Query: `run_id` (optional, as above).
 
-Response, `200` (`HistoryResponse`): the `run`, and `steps` in seq order.
+The default response contains the run and its steps in sequence order, including resolved payloads. Add `view=summary` for the console timeline. This omits run input, result and state, and step inputs, outputs, heartbeat payloads and activity options. For open runs it also returns `pending_activities`, keyed by step number, with the eligible time, assigned worker and applicable lease, attempt and overall deadlines.
+
+Use `GET .../workflows/{wid}/steps/{seq}?run_id={run_id}` to fetch one full step, including its payloads and activity settings. Both reads require namespace read access.
 
 ```json
 {
@@ -610,6 +616,10 @@ Why the `404`: during a rolling deploy, new pods replace old ones one at a time.
 ```bash
 curl -s http://localhost:7233/sutra-con/api/v1/whoami -H "Authorization: Bearer $SUTRA_API_KEY"
 ```
+
+### Active worker assignments
+
+`GET /api/v1/namespaces/{ns}/workers` requires namespace read access. It returns a `workers` array grouped by worker identity and queue, with `workflow_tasks` and `activity_tasks` counts. Each count represents currently valid task leases across server replicas. Idle pollers have no lease. Processes configured with the same identity on the same queue appear together.
 
 ## Not built yet
 

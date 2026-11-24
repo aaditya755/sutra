@@ -4,6 +4,8 @@ import { CalendarClock, Plus } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { EmptyState } from "../components/ui/EmptyState";
+import { DataPagination } from "../components/ui/DataPagination";
+import { useClientPagination } from "../hooks/useClientPagination";
 import { FilterToolbar } from "../components/ui/FilterToolbar";
 import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -23,6 +25,7 @@ function SchedulesPage() {
     return q ? all.filter((s) => [s.id, s.action.workflow_type, s.action.queue, s.note ?? ""].some((v) => v.toLowerCase().includes(q))) : all;
   }, [query.data, search]);
 
+  const paging = useClientPagination(items);
   return (
     <PageContainer width="xl">
       <PageHeader
@@ -56,12 +59,13 @@ function SchedulesPage() {
         />
       ) : (
         <>
-          <FilterToolbar search={search} onSearchChange={setSearch} searchPlaceholder="Search by ID, workflow type, queue or note…" searchLabel="Search schedules" />
+          <FilterToolbar search={search} onSearchChange={value => { setSearch(value); paging.resetPage(); }} searchPlaceholder="Search by ID, workflow type, queue or note…" searchLabel="Search schedules" />
           {items.length === 0 ? (
             <EmptyState title="No schedules match" description="Try another search." />
           ) : (
             <Card className="overflow-hidden">
-              <SchedulesTable schedules={items} />
+              <SchedulesTable schedules={paging.pageItems} />
+              {items.length > 25 && <div className="border-t px-4 py-2"><DataPagination {...paging} rowsOnPage={paging.pageItems.length} onPageChange={paging.setPage} onPageSizeChange={paging.setPageSize} /></div>}
             </Card>
           )}
         </>

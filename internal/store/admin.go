@@ -260,6 +260,9 @@ func (db *DB) Stats(ctx context.Context, ns string) (*api.Stats, error) {
 		st.Open[s] = n
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	rows, err = db.Pool.Query(ctx, `SELECT status, count(*) FROM runs WHERE ns = $1 AND closed_at > now() - interval '24 hours' GROUP BY status`, ns)
 	if err != nil {
 		return nil, err
@@ -274,6 +277,9 @@ func (db *DB) Stats(ctx context.Context, ns string) (*api.Stats, error) {
 		st.Closed24h[s] = n
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE ns = $1 AND status IN ('RUNNING', 'QUEUED')
 		AND task_error->>'type' = 'NonDeterminism'`, ns).Scan(&st.Blocked); err != nil {
 		return nil, err
@@ -286,6 +292,18 @@ func (db *DB) Stats(ctx context.Context, ns string) (*api.Stats, error) {
 	}
 	st.Groups, err = db.ListGroups(ctx, ns)
 	return st, err
+}
+
+func (db *DB) ActiveWorkers(ctx context.Context, ns string) ([]api.WorkerLoad, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT COALESCE(lease_owner,''), queue,
+ count(*) FILTER (WHERE kind='workflow'), count(*) FILTER (WHERE kind='activity')
+ FROM tasks WHERE ns=$1 AND lease_token IS NOT NULL AND lease_expires_at > now()
+ AND (schedule_deadline IS NULL OR schedule_deadline > now())
+ GROUP BY lease_owner, queue ORDER BY queue, lease_owner`, ns)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[api.WorkerLoad])
 }
 
 // QueueInfos returns every queue that has work or settings, with its backlog.

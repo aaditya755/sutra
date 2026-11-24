@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { REFRESH_MS } from "../../constants/api";
 import { useNamespace } from "../namespace/namespaceStore";
@@ -25,29 +25,38 @@ export function useWorkflows(filters: WorkflowFilters) {
     queryFn: () => workflowsApi.list(ns, filters),
     select: (d) => d.runs ?? [],
     enabled: !!ns,
-    placeholderData: keepPreviousData,
     refetchInterval: REFRESH_MS.list,
   });
 }
 
 /** The run itself, refreshed every few seconds while it is still open. */
-export function useRun(wid: string, runId?: string) {
+export function useRun(wid: string, runId: string | undefined, view: string) {
   const ns = useNamespace();
   return useQuery({
-    queryKey: workflowKeys.run(ns, wid, runId),
-    queryFn: () => workflowsApi.get(ns, wid, runId),
+    queryKey: [...workflowKeys.run(ns, wid, runId), view],
+    queryFn: () => workflowsApi.get(ns, wid, runId, view),
     enabled: !!ns && !!wid,
     refetchInterval: (q) => (q.state.data && isOpen(q.state.data.status) ? REFRESH_MS.openRun : false),
   });
 }
 
-export function useHistory(wid: string, runId: string | undefined, live: boolean) {
+export function useHistory(wid: string, runId: string | undefined, enabled: boolean) {
   const ns = useNamespace();
   return useQuery({
     queryKey: workflowKeys.history(ns, wid, runId),
     queryFn: () => workflowsApi.history(ns, wid, runId),
-    enabled: !!ns && !!wid,
-    refetchInterval: live ? REFRESH_MS.openRun : false,
+    enabled: enabled && !!ns && !!runId,
+    refetchInterval: (q) => isOpen(q.state.data?.run.status) ? REFRESH_MS.openRun : false,
+  });
+}
+
+export function useStep(wid: string, runId: string, seq: number, live: boolean) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: [...workflowKeys.one(ns, wid), "step", runId, seq],
+    queryFn: () => workflowsApi.step(ns, wid, runId, seq),
+    enabled: !!ns,
+    refetchInterval: q => live && !q.state.data?.closed_at ? REFRESH_MS.openRun : false,
   });
 }
 
@@ -105,7 +114,7 @@ export function useStartWorkflow() {
 }
 
 /** Signal, cancel, terminate and retry: each refreshes this workflow afterwards. */
-export function useWorkflowActions(wid: string) {
+export function useWorkflowActions(wid: string, runId: string) {
   const ns = useNamespace();
   const qc = useQueryClient();
   const refresh = () => {
@@ -115,28 +124,28 @@ export function useWorkflowActions(wid: string) {
   };
   return {
     signal: useMutation({
-      mutationFn: (body: SignalRequest) => workflowsApi.signal(ns, wid, body),
+      mutationFn: (body: SignalRequest) => workflowsApi.signal(ns, wid, runId, body),
       onSuccess: (_d, body) => {
         toast.success(`Signal "${body.name}" sent`);
         refresh();
       },
     }),
     cancel: useMutation({
-      mutationFn: (reason: string) => workflowsApi.cancel(ns, wid, reason),
+      mutationFn: (reason: string) => workflowsApi.cancel(ns, wid, runId, reason),
       onSuccess: () => {
         toast.success("Cancel requested. The workflow will close as soon as its code handles it.");
         refresh();
       },
     }),
     terminate: useMutation({
-      mutationFn: (reason: string) => workflowsApi.terminate(ns, wid, reason),
+      mutationFn: (reason: string) => workflowsApi.terminate(ns, wid, runId, reason),
       onSuccess: () => {
         toast.success("Workflow terminated");
         refresh();
       },
     }),
     retryTask: useMutation({
-      mutationFn: () => workflowsApi.retryTask(ns, wid),
+      mutationFn: () => workflowsApi.retryTask(ns, wid, runId),
       onSuccess: () => {
         toast.success("Retry requested. A worker will run the workflow task again.");
         refresh();

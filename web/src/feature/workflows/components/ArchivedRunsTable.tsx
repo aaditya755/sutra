@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CopyableText } from "@/components/ui/CopyableText";
 import { RelativeTime } from "@/components/RelativeTime";
 import { durationBetween, formatDuration } from "@/lib/format";
 import type { ArchivedRun } from "@/types/sutra.types";
@@ -16,7 +17,7 @@ export function ArchivedRunsTable({ runs }: { runs: ArchivedRun[] }) {
           <TableHead>Started</TableHead>
           <TableHead>Closed</TableHead>
           <TableHead>Duration</TableHead>
-          <TableHead className="pr-4">Archive object</TableHead>
+          <TableHead className="pr-4">Archive objects</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -35,9 +36,9 @@ export function ArchivedRunsTable({ runs }: { runs: ArchivedRun[] }) {
             </TableCell>
             <TableCell className="text-xs tabular-nums">{formatDuration(durationBetween(r.created_at, r.closed_at))}</TableCell>
             <TableCell className="max-w-[20rem] pr-4">
-              <span className="block truncate font-mono text-xs text-muted-foreground" title={r.object}>
-                {r.object || "—"}
-              </span>
+              {([["History", r.object], ["Parquet", r.parquet_object]] as const).map(([label, path]) => path &&
+                <div key={label} className="grid gap-0.5 py-1"><span className="text-xs text-muted-foreground">{label}</span><CopyableText text={path} className="font-mono text-xs" /></div>)}
+              {!r.object && !r.parquet_object && "—"}
             </TableCell>
           </TableRow>
         ))}

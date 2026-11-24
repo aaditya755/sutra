@@ -23,11 +23,11 @@ lucide-react + sonner + react-hook-form + zod, with the same `src/` layout.
    npm run dev
    ```
 
-3. Open http://localhost:5174/ui/ for the public landing page. Choose **Open console**
+3. Open http://localhost:5174/sutra-con/ for the public landing page. Choose **Open console**
    and paste an API key (the bootstrap key works). With auth off, console login is skipped.
-   The public guide is at `/ui/guide`; it needs no API connection.
+   The public guide is at `/sutra-con/guide`; it needs no API connection.
 
-Vite forwards every `/api/...` request to `http://localhost:7233` unchanged. To point at
+Vite forwards every `/sutra-con/api/...` request to `http://localhost:7233` unchanged. To point at
 another server, set `SUTRA_API_ORIGIN`, for example `SUTRA_API_ORIGIN=http://10.0.0.5:7233 npm run dev`.
 
 ## Build and how it is served
@@ -36,22 +36,22 @@ another server, set `SUTRA_API_ORIGIN`, for example `SUTRA_API_ORIGIN=http://10.
 make web            # from the repo root, or: cd web && npm ci && npm run build
 ```
 
-The output goes to `web/dist`. The `sutra` binary serves it at `/ui/` on the same origin as
-the API (`/api/v1`), so no CORS or proxy is needed in production. The app is built with
-`base: "/ui/"`, so the server must:
+The output goes to `web/dist`. The `sutra` binary serves it at `/sutra-con/` on the same origin as
+the API (`/sutra-con/api/v1`), so no CORS or proxy is needed in production. The app is built with
+`base: "/sutra-con/"`, so the server must:
 
-- serve files from `dist` under `/ui/` (for example `/ui/assets/index-*.js`), and
-- return `dist/index.html` for any other `/ui/...` path (the app does its own routing,
-  e.g. `/ui/console/workflows/order-42`).
+- serve files from `dist` under `/sutra-con/` (for example `/sutra-con/assets/index-*.js`), and
+- return `dist/index.html` for any other `/sutra-con/...` path (the app does its own routing,
+  e.g. `/sutra-con/console/workflows/order-42`).
 
 ## How it talks to the API
 
 - Login asks for an API key and keeps it in `sessionStorage` (gone when the tab closes).
   Every request sends `Authorization: Bearer <key>`. Any 401 goes back to the login page.
-- After login it calls `GET /api/v1/whoami`. `auth_off: true` skips login.
+- After login it calls `GET /sutra-con/api/v1/whoami`. `auth_off: true` skips login.
 - Namespace: a key bound to one namespace is fixed to it. A key with namespace `*` gets a
-  picker in the sidebar (filled from `GET /api/v1/namespaces`); the choice is kept in
-  `localStorage`. All other calls go to `/api/v1/namespaces/{ns}/...`.
+  picker in the sidebar (filled from `GET /sutra-con/api/v1/namespaces`); the choice is kept in
+  `localStorage`. All other calls go to `/sutra-con/api/v1/namespaces/{ns}/...`.
 - Roles decide which buttons show (the server still checks every call). The map lives in
   `src/feature/auth/permissions.ts`:
   - `admin`: everything, including cancel/terminate/retry, queue and group limits, Settings.
@@ -63,14 +63,15 @@ the API (`/api/v1`), so no CORS or proxy is needed in production. The app is bui
 
 | Page | Path |
 | --- | --- |
-| Public landing page (animated thread, crash simulation, name, features, Go sample) | `/ui/` |
-| Public console guide | `/ui/guide` |
-| Overview (stats, queue health, concurrency groups, recent failures; refreshes every 10s) | `/ui/console` |
-| Workflows (filters, start dialog) | `/ui/console/workflows` |
-| Workflow detail (timeline, input/result/state, signals, runs, archived) | `/ui/console/workflows/:id?run_id=` |
-| Schedules list / new / detail / edit | `/ui/console/schedules`, `/ui/console/schedules/new`, `/ui/console/schedules/:id`, `/ui/console/schedules/:id/edit` |
-| Queues & limits | `/ui/console/queues` |
-| Settings (retention, API keys; admin only) | `/ui/console/settings` |
+| Public landing page (animated thread, crash simulation, name, features, Go sample) | `/sutra-con/` |
+| Public console guide | `/sutra-con/guide` |
+| Overview (stats, queue health, concurrency groups, recent failures; refreshes every 10s) | `/sutra-con/console` |
+| Workflows (filters, start dialog) | `/sutra-con/console/workflows` |
+| Workflow detail (timeline, input/result/state, signals, runs, archived) | `/sutra-con/console/workflows/:id?run_id=` |
+| Schedules list / new / detail / edit | `/sutra-con/console/schedules`, `/sutra-con/console/schedules/new`, `/sutra-con/console/schedules/:id`, `/sutra-con/console/schedules/:id/edit` |
+| Workers with current task assignments | `/sutra-con/console/workers` |
+| Queues & limits | `/sutra-con/console/queues` |
+| Settings (retention, API keys; admin only) | `/sutra-con/console/settings` |
 
 ## Checks
 
@@ -115,13 +116,13 @@ from `docs/ARCHITECTURE.md` section 10, `docs/concepts/` and `docs/testing/resul
 "Tested" numbers are labelled as measured on a laptop in Docker. Update this file
 when those results change.
 
-Old `/ui/workflows/...`, `/ui/schedules/...`, `/ui/queues` and `/ui/settings` links
-redirect under `/ui/console`, preserving queries and fragments. Console pages require
+Old `/sutra-con/workflows/...`, `/sutra-con/schedules/...`, `/sutra-con/queues` and `/sutra-con/settings` links
+redirect under `/sutra-con/console`, preserving queries and fragments. Console pages require
 a reachable API; failed reads show retry controls and 401 responses return to login.
 The landing page and guide remain readable without a server connection.
 
 The saved theme is applied before first paint by `public/theme.js` (no inline script).
-`index.html` loads it as `/theme.js`; Vite adds the `/ui/` base in both dev and build.
+`index.html` loads it as `/theme.js`; Vite adds the `/sutra-con/` base in both dev and build.
 
 Screenshots: `screenshots/landing-hero.png`, `landing-phone.png`,
 `landing-guarantees.png`, `landing-demo.png`, `logo.png` and others in that folder.

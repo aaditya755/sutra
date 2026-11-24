@@ -54,14 +54,19 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("GET "+p+"/workflows", read, h.listWorkflows)
 	r("GET "+p+"/workflows/{wid}", read, h.getWorkflow)
 	r("GET "+p+"/workflows/{wid}/history", read, h.getHistory)
+	r("GET "+p+"/workflows/{wid}/steps/{seq}", read, h.getStep)
 	r("GET "+p+"/workflows/{wid}/runs", read, h.listRunsOfWorkflow)
 	r("GET "+p+"/workflows/{wid}/children", read, h.listChildren)
 	r("GET "+p+"/workflows/{wid}/signals", read, h.listSignals)
 	r("GET "+p+"/workflows/{wid}/archived", read, h.listArchived)
 	r("POST "+p+"/workflows/{wid}/signals", client, h.signal)
+	r("POST "+p+"/workflows/{wid}/runs/{rid}/signals", client, h.signal)
 	r("POST "+p+"/workflows/{wid}/terminate", client, h.terminate)
+	r("POST "+p+"/workflows/{wid}/runs/{rid}/terminate", client, h.terminate)
 	r("POST "+p+"/workflows/{wid}/cancel", client, h.cancel)
+	r("POST "+p+"/workflows/{wid}/runs/{rid}/cancel", client, h.cancel)
 	r("POST "+p+"/workflows/{wid}/retry-task", admin, h.retryTask)
+	r("POST "+p+"/workflows/{wid}/runs/{rid}/retry-task", admin, h.retryTask)
 
 	// schedules
 	r("GET "+p+"/schedules", read, h.listSchedules)
@@ -75,6 +80,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// admin API
 	r("GET "+p+"/concurrency-groups", read, h.listGroups)
 	r("PUT "+p+"/concurrency-groups/{key}", admin, h.putGroup)
+	r("GET "+p+"/workers", read, h.listWorkers)
 	r("GET "+p+"/queues", read, h.listQueues)
 	r("GET "+p+"/queues/{queue}", read, h.getQueue)
 	r("PUT "+p+"/queues/{queue}", admin, h.putQueue)
@@ -196,6 +202,16 @@ func (h *Handler) getWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		if !run.Open() || time.Now().After(deadline) || r.Context().Err() != nil || closed(h.Draining) {
 			out := run.API()
+			switch r.URL.Query().Get("view") {
+			case "summary":
+				out.Input, out.Result, out.State = nil, nil, nil
+			case "input":
+				out.Result, out.State = nil, nil
+			case "result":
+				out.Input, out.State = nil, nil
+			case "state":
+				out.Input, out.Result = nil, nil
+			}
 			err := h.Engine.ResolveRun(r.Context(), &out)
 			h.reply(w, out, err)
 			return
@@ -215,18 +231,33 @@ func (h *Handler) getHistory(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	steps, err := h.Engine.DB.Steps(r.Context(), run.RunID)
+	summary := r.URL.Query().Get("view") == "summary"
+	readSteps := h.Engine.DB.Steps
+	if summary {
+		readSteps = h.Engine.DB.TimelineSteps
+	}
+	steps, err := readSteps(r.Context(), run.RunID)
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
 	out := api.HistoryResponse{Run: run.API(), Steps: make([]api.Step, 0, len(steps))}
-	if err := h.Engine.ResolveRun(r.Context(), &out.Run); err != nil {
+	if summary && run.Open() {
+		out.PendingActivities, err = h.Engine.DB.PendingActivities(r.Context(), run.RunID)
+		if err != nil {
+			h.writeErr(w, err)
+			return
+		}
+	}
+	if summary {
+		out.Run.Input, out.Run.Result, out.Run.State = nil, nil, nil
+	} else if err := h.Engine.ResolveRun(r.Context(), &out.Run); err != nil {
 		h.writeErr(w, err)
 		return
 	}
 	for i := range steps {
 		st := steps[i].API()
+		st.ActivityOptions = steps[i].Options
 		if err := h.Engine.ResolveStep(r.Context(), &st); err != nil {
 			h.writeErr(w, err)
 			return
@@ -236,12 +267,38 @@ func (h *Handler) getHistory(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, out, nil)
 }
 
+func (h *Handler) getStep(w http.ResponseWriter, r *http.Request) {
+	seq, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil || seq < 1 {
+		h.reply(w, nil, &engine.Error{Code: engine.CodeBadRequest, Msg: "invalid step number"})
+		return
+	}
+	run, err := h.Engine.GetRun(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.URL.Query().Get("run_id"))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	row, err := h.Engine.DB.ReadStep(r.Context(), run.RunID, seq)
+	if errors.Is(err, store.ErrNotFound) {
+		h.writeErr(w, &engine.Error{Code: engine.CodeNotFound, Msg: "step not found"})
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	step := row.API()
+	step.ActivityOptions = row.Options
+	err = h.Engine.ResolveStep(r.Context(), &step)
+	h.reply(w, step, err)
+}
+
 func (h *Handler) signal(w http.ResponseWriter, r *http.Request) {
 	var req api.SignalRequest
 	if !h.decode(w, r, &req) {
 		return
 	}
-	err := h.Engine.Signal(r.Context(), r.PathValue("ns"), r.PathValue("wid"), req)
+	err := h.Engine.Signal(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.PathValue("rid"), req)
 	h.reply(w, struct{}{}, err)
 }
 
@@ -250,7 +307,7 @@ func (h *Handler) terminate(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	err := h.Engine.Terminate(r.Context(), r.PathValue("ns"), r.PathValue("wid"), req.Reason)
+	err := h.Engine.Terminate(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.PathValue("rid"), req.Reason)
 	h.reply(w, struct{}{}, err)
 }
 
@@ -259,11 +316,11 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	h.reply(w, struct{}{}, h.Engine.Cancel(r.Context(), r.PathValue("ns"), r.PathValue("wid"), req.Reason))
+	h.reply(w, struct{}{}, h.Engine.Cancel(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.PathValue("rid"), req.Reason))
 }
 
 func (h *Handler) retryTask(w http.ResponseWriter, r *http.Request) {
-	h.reply(w, struct{}{}, h.Engine.RetryTask(r.Context(), r.PathValue("ns"), r.PathValue("wid")))
+	h.reply(w, struct{}{}, h.Engine.RetryTask(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.PathValue("rid")))
 }
 
 // ---- admin API ----

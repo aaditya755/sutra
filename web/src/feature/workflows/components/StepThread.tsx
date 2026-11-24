@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, Cpu, GitBranch, Mail, Timer, X, Zap, type LucideIcon } from "lucide-react";
+import { useStep } from "../hooks";
+import { ErrorCard } from "@/components/ErrorCard";
+import { Input } from "@/components/ui/input";
+import { DataPagination } from "@/components/ui/DataPagination";
+import { Segmented } from "@/components/ui/segmented";
+import { useClientPagination } from "@/hooks/useClientPagination";
 import { Stat } from "@/components/ui/Stat";
 import { RelativeTime } from "@/components/RelativeTime";
 import { ErrorBlock, JsonView } from "@/components/JsonView";
 import { useNow } from "@/hooks/useNow";
 import { durationBetween, formatDateTime, formatDuration, hasValue } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Run, Step, StepKind, StepStatus } from "@/types/sutra.types";
+import type { PendingActivity, Run, Step, StepKind, StepStatus } from "@/types/sutra.types";
 import { STATUS_LABEL, isOpen, workflowLink } from "../status";
 import { StepStatusBadge } from "./RunStatusBadge";
 
@@ -35,9 +41,21 @@ const closed = (s: Step) => s.status === "COMPLETED" || s.status === "FAILED" ||
  * thread joins finished steps; it turns dashed where the run is still waiting.
  * Click a step to see its input, output, heartbeat and error.
  */
-export function StepThread({ steps, run, childRuns }: { steps: Step[]; run: Run; childRuns?: Run[] }) {
+export function StepThread({ steps, run, childRuns, pendingActivities }: { pendingActivities?: Record<number, PendingActivity>; steps: Step[]; run: Run; childRuns?: Run[] }) {
   const now = useNow(5_000);
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [filter, setFilter] = useState<"all" | "pending" | "errors">("all");
+  const [search, setSearch] = useState("");
+  const pending = (s: Step) => isOpen(run.status) && !closed(s);
+  const pendingCount = steps.filter(pending).length;
+  const errorCount = steps.filter(s => s.error || s.status === "FAILED").length;
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return steps.filter(s => (filter !== "pending" || (isOpen(run.status) && !closed(s))) &&
+      (filter !== "errors" || s.error || s.status === "FAILED") &&
+      (!term || [s.name, s.kind, s.error?.type, s.error?.message, "#" + s.seq].some(v => v?.toLowerCase().includes(term))));
+  }, [steps, filter, search, run.status]);
+  const paging = useClientPagination(filtered);
   const toggle = (seq: number) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -49,11 +67,26 @@ export function StepThread({ steps, run, childRuns }: { steps: Step[]; run: Run;
   const runOpen = isOpen(run.status);
 
   return (
-    <ol className="relative">
-      {steps.map((step) => {
+    <section className="space-y-4" aria-label="Execution history">
+      <div className="space-y-3 border-b pb-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-1">
+          <h2 className="font-display text-xl font-semibold">Execution history</h2>
+          <span className="text-xs text-muted-foreground">{steps.length} {steps.length === 1 ? "step" : "steps"}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented label="Filter execution history" value={filter}
+            options={[{value:"all",label:"All steps"}, {value:"pending",label:`Pending (${pendingCount})`}, {value:"errors",label:`With errors (${errorCount})`}]}
+            onChange={value => { setFilter(value); paging.resetPage(); }} />
+          <Input aria-label="Search execution history" placeholder="Search name, step # or error" className="h-8 min-w-40 flex-1"
+            value={search} onChange={e => { setSearch(e.target.value); paging.resetPage(); }} />
+        </div>
+      </div>
+      {filtered.length === 0 && <p role="status" className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">No steps match this view.</p>}
+      <ol className="relative">
+      {paging.pageItems.map((step) => {
         const Kind = KIND[step.kind as StepKind] ?? KIND.activity;
         const expanded = open.has(step.seq);
-        const took = step.started_at ? durationBetween(step.started_at, step.closed_at, now) : null;
+        const took = step.started_at || step.closed_at ? durationBetween(step.started_at ?? step.scheduled_at, step.closed_at, now) : null;
         const solid = closed(step);
         return (
           <li key={step.seq} className="relative flex gap-3 pb-3 sm:gap-4">
@@ -109,7 +142,7 @@ export function StepThread({ steps, run, childRuns }: { steps: Step[]; run: Run;
               </button>
               {expanded && (
                 <div className="border-t px-3 py-4 sm:px-4 animate-in fade-in duration-150">
-                  <StepDetail step={step} childRun={step.child_run_id ? childById.get(step.child_run_id) : undefined} />
+                  <StepDetail run={run} pending={pendingActivities?.[step.seq]} step={step} childRun={step.child_run_id ? childById.get(step.child_run_id) : undefined} />
                 </div>
               )}
             </div>
@@ -117,7 +150,7 @@ export function StepThread({ steps, run, childRuns }: { steps: Step[]; run: Run;
         );
       })}
       {/* The end knot: how the run finished, or that it is still going. */}
-      <li className="relative flex items-center gap-3 sm:gap-4">
+      {filter === "all" && !search.trim() && paging.page * paging.pageSize + paging.pageItems.length >= steps.length && <li className="relative flex items-center gap-3 sm:gap-4">
         <span
           className={cn(
             "relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full sm:h-10 sm:w-10",
@@ -140,19 +173,33 @@ export function StepThread({ steps, run, childRuns }: { steps: Step[]; run: Run;
             </>
           )}
         </p>
-      </li>
+      </li>}
     </ol>
+    {filtered.length > 25 && <DataPagination {...paging} rowsOnPage={paging.pageItems.length}
+      onPageChange={paging.setPage} onPageSizeChange={paging.setPageSize} />}
+    </section>
   );
 }
 
-function StepDetail({ step, childRun }: { step: Step; childRun?: Run }) {
+function StepDetail({ step: summary, run, childRun, pending }: { pending?: PendingActivity; step: Step; run: Run; childRun?: Run }) {
+  const detail = useStep(run.workflow_id, run.run_id, summary.seq, isOpen(run.status));
+  if (detail.isError) return <ErrorCard title="Step details couldn’t be loaded" error={detail.error} onRetry={() => detail.refetch()} />;
+  if (!detail.data) return <p role="status" className="text-sm text-muted-foreground">Loading step details…</p>;
+  const step = detail.data;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat label="Scheduled" value={formatDateTime(step.scheduled_at)} />
-        <Stat label="Started" value={formatDateTime(step.started_at)} />
-        <Stat label="Closed" value={formatDateTime(step.closed_at)} />
-        {step.kind === "timer" && <Stat label="Fires at" value={formatDateTime(step.fire_at)} />}
+        {pending && <>
+          <Stat label="Assigned worker" value={pending.worker || "Awaiting pickup"} full />
+          <Stat label="Eligible from" value={formatDateTime(pending.ready_at)} full />
+          {pending.schedule_deadline && <Stat label="Overall deadline" value={formatDateTime(pending.schedule_deadline)} full />}
+          {pending.attempt_deadline && <Stat label="Attempt deadline" value={formatDateTime(pending.attempt_deadline)} full />}
+          {pending.lease_expires_at && <Stat label="Lease expires" value={formatDateTime(pending.lease_expires_at)} full />}
+        </>}
+        <Stat label="Scheduled" full value={formatDateTime(step.scheduled_at)} />
+        <Stat label="Started" full value={formatDateTime(step.started_at)} />
+        <Stat label="Closed" full value={formatDateTime(step.closed_at)} />
+        {step.kind === "timer" && <Stat label="Fires at" full value={formatDateTime(step.fire_at)} />}
         {step.last_heartbeat_at && <Stat label="Last heartbeat" value={<RelativeTime value={step.last_heartbeat_at} />} />}
         {step.signal_id ? <Stat label="Signal ID" value={String(step.signal_id)} mono /> : null}
         {step.child_run_id && (
@@ -173,6 +220,19 @@ function StepDetail({ step, childRun }: { step: Step; childRun?: Run }) {
         )}
         {step.seen_task ? <Stat label="Seen by task" value={`#${step.seen_task}`} /> : null}
       </div>
+      {step.activity_options && (
+        <section className="rounded-lg bg-muted/50 p-3">
+          <h3 className="mb-3 text-sm font-semibold">Activity settings</h3>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            <Stat label="Queue" value={step.activity_options.queue} full />
+            <Stat label="Attempt" value={String(step.attempt)} />
+            {step.activity_options.start_to_close && <Stat label="Attempt timeout" value={step.activity_options.start_to_close} />}
+            {step.activity_options.schedule_to_close && <Stat label="Total time limit" value={step.activity_options.schedule_to_close} />}
+            {step.activity_options.heartbeat_timeout && <Stat label="Heartbeat timeout" value={step.activity_options.heartbeat_timeout} />}
+          </div>
+          {step.activity_options.retry_policy && <details className="mt-3 text-xs"><summary className="cursor-pointer">Retry policy</summary><JsonView value={step.activity_options.retry_policy} /></details>}
+        </section>
+      )}
       {step.error && <ErrorBlock error={step.error} title={step.status === "FAILED" ? "Error" : "Last error"} />}
       <div className="grid gap-4 lg:grid-cols-2">
         <JsonView label="Input" value={step.input} empty="No input" />

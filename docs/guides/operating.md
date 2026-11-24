@@ -35,13 +35,17 @@ If you add pods, check this limit first. Cloud SQL is Google's hosted Postgres.
 
 ## Daily check: the console
 
-Open the console at `https://<your-sutra>/sutra-con/`. The home page (Overview) shows:
+Open the console at `https://<your-sutra>/sutra-con/console`. Overview shows:
 
 - open runs (`RUNNING`, `QUEUED`) and runs closed in the last 24 hours
 - BLOCKED runs (click through to see them)
 - each queue's ready and running tasks, and the oldest waiting task
 - concurrency groups and how full they are
 - schedules
+
+From **Workflows**, open a run and choose **Pending** to see unfinished steps or **With errors** to find failures and retrying activities. Expand an activity to see its queue, worker, last heartbeat, configured timeouts and available deadlines. The history search also accepts a step number such as `#42`. To inspect a run removed by retention, enter its exact workflow ID and select **Look up archive by exact ID**. The archive lists the recorded history and Parquet object paths.
+
+**Workers** groups currently leased tasks by worker identity and queue. An idle process will disappear once it releases its last lease. Use queue backlog and poller metrics when investigating missing workers.
 
 Settings shows the namespace's retention and its API keys.
 

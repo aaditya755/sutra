@@ -29,12 +29,12 @@ export function Stat({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <div className="mt-0.5 flex min-w-0 items-start gap-1">
         <p
           className={cn(
             "min-w-0 text-xs font-medium text-foreground",
-            full ? "break-all" : "truncate",
+            full ? "[overflow-wrap:anywhere]" : "truncate",
             mono && "font-mono",
             valueClassName,
           )}

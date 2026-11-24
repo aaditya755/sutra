@@ -141,29 +141,40 @@ type ListRunsResponse struct {
 }
 
 type Step struct {
-	Seq             int             `json:"seq"`
-	Kind            string          `json:"kind"`
-	Name            string          `json:"name"`
-	Status          string          `json:"status"`
-	Input           json.RawMessage `json:"input,omitempty"`
-	Output          json.RawMessage `json:"output,omitempty"`
-	Error           *Error          `json:"error,omitempty"`
-	Attempt         int             `json:"attempt"`
-	Heartbeat       json.RawMessage `json:"heartbeat,omitempty"`
-	LastHeartbeatAt *time.Time      `json:"last_heartbeat_at,omitempty"`
-	FireAt          *time.Time      `json:"fire_at,omitempty"`
-	SignalID        int64           `json:"signal_id,omitempty"`
-	SeenTask        int             `json:"seen_task,omitempty"` // workflow task that first saw the result (0 = not yet)
-	CancelRequested bool            `json:"cancel_requested,omitempty"`
-	ChildRunID      string          `json:"child_run_id,omitempty"`
-	ScheduledAt     time.Time       `json:"scheduled_at"`
-	StartedAt       *time.Time      `json:"started_at,omitempty"`
-	ClosedAt        *time.Time      `json:"closed_at,omitempty"`
+	ActivityOptions *ActivityOptions `json:"activity_options,omitempty"`
+	Seq             int              `json:"seq"`
+	Kind            string           `json:"kind"`
+	Name            string           `json:"name"`
+	Status          string           `json:"status"`
+	Input           json.RawMessage  `json:"input,omitempty"`
+	Output          json.RawMessage  `json:"output,omitempty"`
+	Error           *Error           `json:"error,omitempty"`
+	Attempt         int              `json:"attempt"`
+	Heartbeat       json.RawMessage  `json:"heartbeat,omitempty"`
+	LastHeartbeatAt *time.Time       `json:"last_heartbeat_at,omitempty"`
+	FireAt          *time.Time       `json:"fire_at,omitempty"`
+	SignalID        int64            `json:"signal_id,omitempty"`
+	SeenTask        int              `json:"seen_task,omitempty"` // workflow task that first saw the result (0 = not yet)
+	CancelRequested bool             `json:"cancel_requested,omitempty"`
+	ChildRunID      string           `json:"child_run_id,omitempty"`
+	ScheduledAt     time.Time        `json:"scheduled_at"`
+	StartedAt       *time.Time       `json:"started_at,omitempty"`
+	ClosedAt        *time.Time       `json:"closed_at,omitempty"`
+}
+
+// PendingActivity describes the current attempt observed when history was read.
+type PendingActivity struct {
+	ReadyAt          time.Time  `json:"ready_at"`
+	Worker           *string    `json:"worker,omitempty"`
+	LeaseExpiresAt   *time.Time `json:"lease_expires_at,omitempty"`
+	AttemptDeadline  *time.Time `json:"attempt_deadline,omitempty"`
+	ScheduleDeadline *time.Time `json:"schedule_deadline,omitempty"`
 }
 
 type HistoryResponse struct {
-	Run   Run    `json:"run"`
-	Steps []Step `json:"steps"`
+	PendingActivities map[int]PendingActivity `json:"pending_activities,omitempty"`
+	Run               Run                     `json:"run"`
+	Steps             []Step                  `json:"steps"`
 }
 
 // ---- worker API ----
@@ -458,6 +469,14 @@ type PauseScheduleRequest struct {
 }
 
 // ---- overview ----
+
+// WorkerLoad is a point-in-time count of valid task leases for one worker identity on one queue.
+type WorkerLoad struct {
+	Worker        string `json:"worker"`
+	Queue         string `json:"queue"`
+	WorkflowTasks int    `json:"workflow_tasks"`
+	ActivityTasks int    `json:"activity_tasks"`
+}
 
 type QueueInfo struct {
 	QueueSettings

@@ -1,5 +1,6 @@
 import { NavLink, useMatch } from "react-router-dom";
 import {
+  Cpu,
   BookOpen,
   CalendarClock,
   Gauge,
@@ -47,7 +48,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: "Schedules", to: "/console/schedules", icon: CalendarClock },
     ],
   },
-  { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }] },
+  { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }, {label: "Workers", to: "/console/workers", icon: Cpu}] },
   { title: "Admin", items: [{ label: "Settings", to: "/console/settings", icon: Settings, action: "settings.manage" }] },
 ];
 
@@ -122,6 +123,7 @@ function NamespaceSwitcher({ rail }: { rail?: boolean }) {
       {multi ? (
         <SelectField
           id="namespace-select"
+          label="Namespace"
           value={ns || undefined}
           onChange={(value) => setNamespace(value)}
           options={options}
@@ -147,7 +149,7 @@ function NavItems({ onNavigate, rail }: { onNavigate?: () => void; rail?: boolea
         return (
           <div key={section.title ?? i} className={cn("space-y-0.5", i > 0 && "mt-5")}>
             {section.title && !rail && (
-              <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted/80">{section.title}</p>
+              <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">{section.title}</p>
             )}
             {section.title && rail && <div className="mx-3 mb-2 border-t border-sidebar-border" />}
             {items.map((item) => (

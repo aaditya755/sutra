@@ -10,6 +10,17 @@ export const queueKeys = {
   groups: (ns: string) => ["groups", ns] as const,
 };
 
+export function useWorkers() {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: ["workers", ns],
+    queryFn: () => queuesApi.workers(ns),
+    select: d => d.workers ?? [],
+    enabled: !!ns,
+    refetchInterval: REFRESH_MS.overview,
+  });
+}
+
 export function useQueues() {
   const ns = useNamespace();
   return useQuery({

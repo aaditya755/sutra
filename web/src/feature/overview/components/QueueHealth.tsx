@@ -10,7 +10,7 @@ import { SLOW_QUEUE_SECONDS, limitText } from "../../queues/components/QueuesTab
 /** One row per queue: a backlog bar, what is running, and how long the oldest task has waited. */
 export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
   if (queues.length === 0) {
-    return <EmptyState icon={<Clock />} title="No queues yet" description="A queue appears once a workflow is started on it or a worker polls it." />;
+    return <EmptyState icon={<Clock />} title="No queues yet" description="Queues appear when they have tasks or configured limits." />;
   }
   const maxBacklog = Math.max(10, ...queues.map((q) => q.workflow_ready + q.activity_ready + q.activity_running));
   return (
@@ -22,7 +22,7 @@ export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
         return (
           <li key={q.name} className="px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Link to="/console/queues" className="font-mono text-[13px] font-medium hover:text-primary">
+              <Link to={`/console/queues?queue=${encodeURIComponent(q.name)}`} className="font-mono text-[13px] font-medium hover:text-primary">
                 {q.name}
               </Link>
               {q.paused && <Badge variant="warning">Paused</Badge>}
@@ -38,7 +38,7 @@ export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className={cn("h-2 w-2 rounded-full", slow ? "bg-warning" : "bg-thread")} aria-hidden /> {formatNumber(ready)} waiting
-                <span className="text-muted-foreground/80">
+                <span className="text-muted-foreground">
                   ({q.workflow_ready} workflow · {q.activity_ready} activity)
                 </span>
               </span>

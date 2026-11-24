@@ -217,7 +217,7 @@ func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.Star
 
 // Signal stores a signal in the open run's mailbox and wakes the workflow.
 // A QUEUED run keeps the signal until it starts.
-func (e *Engine) Signal(ctx context.Context, ns, workflowID string, req api.SignalRequest) error {
+func (e *Engine) Signal(ctx context.Context, ns, workflowID, expectedRun string, req api.SignalRequest) error {
 	if req.Name == "" || req.Name == api.CancelSignal {
 		return errf(CodeBadRequest, "a signal name is required (and %q is reserved)", api.CancelSignal)
 	}
@@ -226,7 +226,7 @@ func (e *Engine) Signal(ctx context.Context, ns, workflowID string, req api.Sign
 		return err
 	}
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID, expectedRun)
 		if err != nil {
 			return err
 		}
@@ -248,9 +248,9 @@ func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow,
 
 // Cancel asks a workflow to stop. The workflow code sees the request (its context is
 // canceled), can clean up, and closes as CANCELED. A QUEUED run is canceled at once.
-func (e *Engine) Cancel(ctx context.Context, ns, workflowID, reason string) error {
+func (e *Engine) Cancel(ctx context.Context, ns, workflowID, expectedRun, reason string) error {
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID, expectedRun)
 		if err != nil {
 			return err
 		}
@@ -267,9 +267,9 @@ func (e *Engine) requestCancel(ctx context.Context, tx *store.Tx, run *store.Run
 }
 
 // Terminate force-closes an open run. Pending activities lose their lease on the next heartbeat.
-func (e *Engine) Terminate(ctx context.Context, ns, workflowID, reason string) error {
+func (e *Engine) Terminate(ctx context.Context, ns, workflowID, expectedRun, reason string) error {
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID, expectedRun)
 		if err != nil {
 			return err
 		}
@@ -278,9 +278,9 @@ func (e *Engine) Terminate(ctx context.Context, ns, workflowID, reason string) e
 }
 
 // RetryTask makes a waiting workflow task (e.g. of a BLOCKED run) run again now, instead of after its backoff.
-func (e *Engine) RetryTask(ctx context.Context, ns, workflowID string) error {
+func (e *Engine) RetryTask(ctx context.Context, ns, workflowID, expectedRun string) error {
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, err := e.lockOpenRun(ctx, tx, ns, workflowID)
+		run, err := e.lockOpenRun(ctx, tx, ns, workflowID, expectedRun)
 		if err != nil {
 			return err
 		}
@@ -429,10 +429,13 @@ func (e *Engine) promote(ctx context.Context, tx *store.Tx, ns, key string) erro
 
 // ---- small helpers ----
 
-func (e *Engine) lockOpenRun(ctx context.Context, tx *store.Tx, ns, workflowID string) (*store.RunRow, error) {
+func (e *Engine) lockOpenRun(ctx context.Context, tx *store.Tx, ns, workflowID, expectedRun string) (*store.RunRow, error) {
 	run, err := tx.LockOpenRun(ctx, ns, workflowID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(CodeNotFound, "no running workflow %q", workflowID)
+	}
+	if err == nil && expectedRun != "" && run.RunID.String() != expectedRun {
+		return nil, errf(CodeConflict, "the selected run is no longer open; refresh to view the current run")
 	}
 	return run, err
 }

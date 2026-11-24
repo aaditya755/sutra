@@ -42,6 +42,7 @@ export function DataPagination({
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span>Rows per page</span>
         <SelectField
+          label="Rows per page"
           value={pageSize}
           onChange={(size) => onPageSizeChange(size)}
           options={sizes.map((n) => ({ value: n, label: String(n) }))}

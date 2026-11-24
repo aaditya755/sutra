@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -29,19 +29,14 @@ export function SchedulesTable({ schedules }: { schedules: Schedule[] }) {
           return (
             <TableRow
               key={s.id}
-              tabIndex={0}
-              role="link"
               className="cursor-pointer focus-visible:bg-muted/60 focus-visible:outline-none"
-              onClick={() => navigate(to)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") navigate(to);
-              }}
+              onClick={e => { if (!(e.target as Element).closest("a")) navigate(to); }}
             >
               <TableCell className="max-w-[16rem] pl-4">
                 <div className="flex items-center gap-2">
-                  <span className="truncate font-mono text-xs font-medium" title={s.id}>
+                  <Link to={to} className="truncate font-mono text-xs font-medium hover:underline" title={s.id}>
                     {s.id}
-                  </span>
+                  </Link>
                   {s.paused && <Badge variant="warning">Paused</Badge>}
                 </div>
                 {s.note && <p className="mt-0.5 truncate text-[11px] text-muted-foreground" title={s.note}>{s.note}</p>}

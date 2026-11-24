@@ -7,8 +7,8 @@ import { JsonField } from "@/components/JsonField";
 import { parseJsonInput } from "@/lib/json";
 import { useWorkflowActions } from "../hooks";
 
-export function SignalDialog({ workflowId, open, onOpenChange }: { workflowId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { signal } = useWorkflowActions(workflowId);
+export function SignalDialog({ workflowId, runId, open, onOpenChange }: { workflowId: string; runId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { signal } = useWorkflowActions(workflowId, runId);
   const [name, setName] = useState("");
   const [payload, setPayload] = useState("");
 
@@ -37,8 +37,7 @@ export function SignalDialog({ workflowId, open, onOpenChange }: { workflowId: s
           onSubmit={async (e) => {
             e.preventDefault();
             if (!valid) return;
-            await signal.mutateAsync({ name: name.trim(), payload: parsed.ok ? parsed.value : undefined });
-            onOpenChange(false);
+            signal.mutate({ name: name.trim(), payload: parsed.ok ? parsed.value : undefined }, { onSuccess: () => onOpenChange(false) });
           }}
         >
           <FormField id="signal-name" label="Signal name" required>
