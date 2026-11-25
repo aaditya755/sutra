@@ -47,9 +47,16 @@ func (e *Engine) ArchiveExpired(ctx context.Context, batchSize int) (int, error)
 			if err := ctx.Err(); err != nil {
 				return done, err
 			}
-			object, err := e.archiveOne(ctx, r)
-			if err == nil {
-				err = e.DB.InTx(ctx, func(tx *store.Tx) error { return tx.DeleteArchivedRun(ctx, r, object) })
+			after, afterID = *r.ClosedAt, r.RunID
+			skipped, err := e.withArchiveNamespace(ctx, r.NS, func() error {
+				object, err := e.archiveOne(ctx, r)
+				if err != nil {
+					return err
+				}
+				return e.DB.InTx(ctx, func(tx *store.Tx) error { return tx.DeleteArchivedRun(ctx, r, object) })
+			})
+			if skipped {
+				continue
 			}
 			if err != nil {
 				metrics.Archived.WithLabelValues("error").Inc()
@@ -61,7 +68,6 @@ func (e *Engine) ArchiveExpired(ctx context.Context, batchSize int) (int, error)
 				metrics.Archived.WithLabelValues("ok").Inc()
 				done++
 			}
-			after, afterID = *r.ClosedAt, r.RunID
 		}
 		if len(runs) < batchSize {
 			return done, firstFailure
@@ -119,7 +125,7 @@ func (e *Engine) PublishArchives(ctx context.Context, batchSize int) error {
 				return err
 			}
 			after = row.RunID
-			if err := e.publishArchive(ctx, row); err != nil {
+			if _, err := e.withArchiveNamespace(ctx, row.Namespace, func() error { return e.publishArchive(ctx, row) }); err != nil {
 				e.Log.Warn("publish archive failed", "run_id", row.RunID, "error", err)
 				if firstFailure == nil {
 					firstFailure = fmt.Errorf("publish archive %s: %w", row.RunID, err)
@@ -162,4 +168,21 @@ func (e *Engine) publishArchive(ctx context.Context, row store.PendingArchive) e
 		return err
 	}
 	return e.DB.MarkArchivePublished(ctx, row.RunID, name)
+}
+
+func (e *Engine) withArchiveNamespace(ctx context.Context, ns string, fn func() error) (bool, error) {
+	closed, err := e.DB.NamespaceClosed(ctx, ns)
+	if err != nil || closed {
+		return closed, err
+	}
+	release, err := e.DB.LockNamespace(ctx, ns, false)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	closed, err = e.DB.NamespaceClosed(ctx, ns)
+	if err != nil || closed {
+		return closed, err
+	}
+	return false, fn()
 }

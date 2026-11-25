@@ -47,6 +47,7 @@ export function useNamespaces(enabled = true) {
     select: (d) => [...(d.namespaces ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     enabled,
     staleTime: 60_000,
+    refetchInterval: (query) => query.state.data?.namespaces?.some((ns) => ns.deleting && !ns.deletion_error) ? 2_000 : false,
   });
 }
 

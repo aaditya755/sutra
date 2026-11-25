@@ -225,6 +225,8 @@ export interface QueuePatch {
 // ---- namespaces and API keys ----
 
 export interface Namespace {
+  deleting?: boolean;
+  deletion_error?: string;
   name: string;
   retention_days: number;
   created_at: Timestamp;

@@ -374,6 +374,8 @@ const (
 )
 
 type Namespace struct {
+	DeletionError string    `json:"deletion_error,omitempty"`
+	Deleting      bool      `json:"deleting,omitempty"`
 	Name          string    `json:"name"`
 	RetentionDays int       `json:"retention_days"`
 	CreatedAt     time.Time `json:"created_at"`

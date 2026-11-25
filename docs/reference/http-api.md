@@ -33,6 +33,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `GET /api/v1/whoami` | any valid key |
 | `GET /api/v1/namespaces` | any valid key (a `*` key sees all namespaces) |
 | `POST /api/v1/namespaces` | global admin (`*`) |
+| `DELETE /api/v1/namespaces/{ns}` | global admin (`*`) |
 | `PUT /api/v1/namespaces/{ns}` | admin |
 | `GET /api/v1/namespaces/{ns}/stats` | read |
 | `POST /api/v1/namespaces/{ns}/workflows` | client |
@@ -487,6 +488,14 @@ Response, `200`: `{"namespaces": [{"name": "billing", "retention_days": 30, "cre
 `POST /api/v1/namespaces`
 
 Send `{"name":"billing","retention_days":30}` with a global admin key. Start the name with a letter or number and use only letters, numbers, hyphens and underscores. Retention must be between 1 and 3650 days. The response contains the created namespace. An existing name returns `409 CONFLICT` and keeps its current retention.
+
+### Delete a namespace
+
+`DELETE /api/v1/namespaces/{ns}` with `{"confirm":"<namespace name>"}` starts or retries deletion. Use a global admin key. The `default` namespace and the global scope `*` are reserved. Open workflows and enabled schedules return `409`.
+
+A `202` means Sutra accepted the job, disabled new namespace work, and revoked namespace keys. Poll `GET /api/v1/namespaces` for `deleting: true` and any `deletion_error`. If cleanup stops with an error, resolve its cause and repeat the confirmed request. When cleanup finishes, the namespace disappears from the list. Repeating deletion after completion returns `200`. The name remains reserved for stale clients and retries.
+
+Sutra removes runs and their tasks, steps and signals, schedules, keys, queue limits, concurrency groups, payload objects, JSON archives and Parquet exports. The job resumes after a server restart. It cleans the configured bucket, including object versions. GCS retention, holds and soft-delete policies still apply, and database backups and exported copies follow their own retention. Use deletion only after all Sutra replicas are upgraded and keep the original bucket configured through cleanup.
 
 ### 21. Set a namespace's retention
 

@@ -48,6 +48,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("GET /api/v1/namespaces", "any", h.listNamespaces)
 	r("POST /api/v1/namespaces", admin, h.createNamespace)
 	r("PUT "+p, admin, h.putNamespace)
+	r("DELETE "+p, admin, h.deleteNamespace)
 	r("GET "+p+"/stats", read, h.stats)
 
 	// client API
@@ -127,6 +128,42 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 			h.writeErr(sw, &engine.Error{Code: "PERMISSION_DENIED",
 				Msg: fmt.Sprintf("key %q (%s in %s) cannot do this in namespace %q", id.Name, id.Role, id.Namespace, ns)})
 			return
+		}
+		ns := r.PathValue("ns")
+		if ns == "" && id.Namespace != "*" {
+			ns = id.Namespace
+		}
+		if ns != "" && pattern != "DELETE /api/v1/namespaces/{ns}" {
+			ctx := r.Context()
+			check := func() bool {
+				closed, err := h.Engine.DB.NamespaceClosed(ctx, ns)
+				if err != nil {
+					h.writeErr(sw, err)
+					return false
+				}
+				if closed {
+					code := engine.CodeConflict
+					if id.Namespace != "*" {
+						code = "UNAUTHENTICATED"
+					}
+					h.writeErr(sw, &engine.Error{Code: code, Msg: store.ErrNamespaceClosed.Error()})
+				}
+				return !closed
+			}
+			if !check() {
+				return
+			}
+			if r.Method != http.MethodGet && !strings.HasSuffix(pattern, "/poll") {
+				release, err := h.Engine.DB.LockNamespace(ctx, ns, false)
+				if err != nil {
+					h.writeErr(sw, err)
+					return
+				}
+				defer release()
+				if !check() {
+					return
+				}
+			}
 		}
 		fn(sw, r.WithContext(auth.With(r.Context(), id)))
 	})

@@ -2,12 +2,17 @@ import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ApiKeysCard } from "../feature/settings/components/ApiKeysCard";
 import { RetentionCard } from "../feature/settings/components/RetentionCard";
-import { useNamespace } from "../feature/namespace/namespaceStore";
+import { DeleteNamespaceCard } from "../feature/settings/components/DeleteNamespaceCard";
+import { useAuth } from "../feature/auth/authStore";
+import { useNamespace, useNamespaces } from "../feature/namespace/namespaceStore";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 function SettingsPage() {
   useDocumentTitle("Settings");
   const ns = useNamespace();
+  const { who } = useAuth();
+  const { data } = useNamespaces();
+  const current = data?.find((item) => item.name === ns);
   return (
     <PageContainer width="lg">
       <PageHeader
@@ -19,8 +24,13 @@ function SettingsPage() {
           </>
         }
       />
-      <RetentionCard />
-      <ApiKeysCard />
+      {!current?.deleting && <>
+        <RetentionCard />
+        <ApiKeysCard />
+      </>}
+      {who?.namespace === "*" && who.role === "admin" && current && ns !== "default" && ns !== "*" && (
+        <DeleteNamespaceCard key={ns} namespace={current} />
+      )}
     </PageContainer>
   );
 }

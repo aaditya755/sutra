@@ -10,7 +10,7 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 |---|---|---|
 | `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
 | `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=require` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=require`. Use `sslmode=require` or stricter outside local dev. |
-| `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the database pool, per server process |
+| `SUTRA_DB_MAX_CONNS` | `20` | Max connections per pool, per server process. Sutra uses a second, lazily opened pool for namespace deletion locks so a lock holder can still acquire a connection for workflow data. |
 | `SUTRA_PAYLOAD_MAX` | `10485760` (10 MB) | Max size of one payload (request body, minus 64 KB of slack). Larger bodies get `413 PAYLOAD_TOO_LARGE`. |
 | `SUTRA_POLL_TIMEOUT` | `60s` | How long a worker's poll waits for a task before it gets `204`. Also the cap for `?wait=` on `GET workflow`. |
 | `SUTRA_WORKFLOW_TASK_LEASE` | `30s` | How long a worker may hold a workflow task without finishing it. After this, the reaper hands the task to another worker. |

@@ -18,7 +18,8 @@ import (
 )
 
 type DB struct {
-	Pool *pgxpool.Pool
+	Pool           *pgxpool.Pool
+	namespaceLocks *pgxpool.Pool
 }
 
 func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
@@ -32,10 +33,20 @@ func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{Pool: pool}, nil
+	locks, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &DB{Pool: pool, namespaceLocks: locks}, nil
 }
 
-func (db *DB) Close() { db.Pool.Close() }
+func (db *DB) Close() {
+	if db.namespaceLocks != nil {
+		db.namespaceLocks.Close()
+	}
+	db.Pool.Close()
+}
 
 func (db *DB) Ping(ctx context.Context) error { return db.Pool.Ping(ctx) }
 

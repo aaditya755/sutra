@@ -21,7 +21,7 @@ func (db *DB) EnsureNamespace(ctx context.Context, ns string) error {
 }
 
 func (db *DB) ListNamespaces(ctx context.Context) ([]api.Namespace, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT name, retention_days, created_at FROM namespaces ORDER BY name`)
+	rows, err := db.Pool.Query(ctx, `SELECT name, retention_days, created_at, deleting_at IS NOT NULL, deletion_error FROM namespaces WHERE deleted_at IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,7 @@ func (db *DB) ListNamespaces(ctx context.Context) ([]api.Namespace, error) {
 	out := []api.Namespace{}
 	for rows.Next() {
 		var n api.Namespace
-		if err := rows.Scan(&n.Name, &n.RetentionDays, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.Name, &n.RetentionDays, &n.CreatedAt, &n.Deleting, &n.DeletionError); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

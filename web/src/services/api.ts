@@ -76,7 +76,7 @@ export const api = {
   post: <T>(path: string, value?: unknown) => request<T>(path, { method: "POST", body: body(value ?? {}) }),
   put: <T>(path: string, value?: unknown) => request<T>(path, { method: "PUT", body: body(value ?? {}) }),
   patch: <T>(path: string, value?: unknown) => request<T>(path, { method: "PATCH", body: body(value ?? {}) }),
-  delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  delete: <T>(path: string, value?: unknown) => request<T>(path, { method: "DELETE", body: body(value) }),
 };
 
 /** `/namespaces/{ns}` + path, with the namespace escaped. */

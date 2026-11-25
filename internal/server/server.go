@@ -110,6 +110,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		func(c context.Context) { reaper.Run(c, eng, cfg.ReaperInterval, log) },
 		func(c context.Context) { scheduler.Run(c, eng, cfg.SchedulerInterval, log) },
 		func(c context.Context) { archiver.Run(c, eng, cfg.ArchiveInterval, log) },
+		eng.RunNamespaceDeletions,
 		func(c context.Context) { metrics.RunCollector(c, db, cfg.MetricsInterval, log) },
 	} {
 		wg.Add(1)
