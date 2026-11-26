@@ -122,6 +122,18 @@ Keep the grace time below your pod or process shutdown limit. In Docker or Kuber
 | Server or database is down | The SDK retries the same call with backoff for up to 2 minutes (`RetryFor`). It does not keep results in memory for later. If the server is still down after 2 minutes, the call fails. |
 | Shutdown takes longer than the grace time | Running activities are cancelled and released |
 
+## Retries wake on time
+
+A retry with backoff, or a failed workflow task, waits until its ready time. Sutra wakes it like this:
+
+- When a task is put back with a delay, Sutra sends a notice that includes the ready time.
+- Every server replica keeps the waiting tasks in order of ready time. It holds up to 100,000 of them. Wake-ups for the same queue within 5ms are merged.
+- At the ready time, the replica wakes one waiting poller.
+- The 1s recheck still runs. If the list is full or a notice is lost, the task starts late, but it is never lost.
+- During a rolling deploy, old servers ignore the timed notice. Their 1s recheck still starts the task.
+
+Example: a retry due at 10:00:05.000 starts at 10:00:05.000, not at the next 1s check.
+
 ## Limits
 
 - Workflow code that runs longer than `MaxWorkflowTaskTime` loses its lease. Keep each replay quick.

@@ -107,6 +107,9 @@ The work queue. A row exists only while there is work to hand out, or work in pr
 | `schedule_deadline` | timestamptz, optional | Absolute activity deadline anchored to the original step scheduling time. Survives retries and lease releases. |
 | `attempt_deadline` | timestamptz, optional | Activities: end of this attempt, capped by the overall deadline |
 | `heartbeat_ms` | bigint, optional | Activities: heartbeat timeout in milliseconds. Null if none. |
+| `claimed_at` | timestamptz, optional | When the current or last attempt started. Shown as the start time in events and pending activities. |
+| `last_worker` | text, optional | Worker that ran the last attempt. `lease_owner` is cleared on a retry, so this keeps the name. |
+| `last_attempt_at` | timestamptz, optional | When the last failed attempt ended. The next try starts at `ready_at`. |
 | `created_at` | timestamptz | When the row was made |
 
 Indexes:
@@ -251,6 +254,57 @@ An index of runs moved to GCS. One row per archived run. The archive file itself
 | `archived_at` | timestamptz | When it was archived |
 
 Index: `archived_runs_wid (ns, workflow_id, closed_at DESC)`. Used by `GET .../workflows/{wid}/archived`.
+
+
+## `run_events`
+
+The event history: one row per event that happened to a run. Added by migration `0008_events_usage.sql`. See [Event history](../concepts/event-history.md).
+
+Each event is written in the same transaction as the change it describes.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `run_id` | uuid | The run. Deleted with the run (`ON DELETE CASCADE`). |
+| `id` | bigint | Global ID from the sequence `run_events_id_seq`. Sorting by `id` gives the order things happened. |
+| `at` | timestamptz | When the event was written (database clock) |
+| `type` | text | Event name, for example `ActivityAttemptFailed` |
+| `seq` | int, optional | The journal step the event is about. Null when it is about the run itself. |
+| `attempt` | int, optional | The attempt or task number, where it applies |
+| `worker` | text, optional | The worker that did the work |
+| `details` | jsonb, optional | Small facts only (ids, sizes, errors). Never payloads. Errors are cut to 2 KB. |
+
+Primary key: `(run_id, id)`.
+
+The run's event number (`number` in the API, 1 to N) is not stored. The API counts it when it reads the events.
+
+## `usage_daily`
+
+Daily usage counts per namespace. Added by `0008_events_usage.sql`. Each server adds its in-memory counts here in one upsert every `SUTRA_USAGE_FLUSH_INTERVAL`. See [Usage](../concepts/usage.md).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text | Namespace |
+| `day` | date | The UTC day the counts belong to |
+| `metric` | text | Metric name, for example `activity_attempts` |
+| `value` | bigint | Count for that day. Default 0. |
+
+Primary key: `(ns, day, metric)`. Rows are deleted when the namespace is deleted.
+
+## `namespace_storage`
+
+The latest storage measurement per namespace. Added by `0008_events_usage.sql`. Measured every `SUTRA_STORAGE_INTERVAL` by one server at a time. See [Usage](../concepts/usage.md#storage).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text, primary key | Namespace |
+| `measured_at` | timestamptz | When this measurement was made |
+| `open_runs` | bigint | Runs that are still open |
+| `closed_runs` | bigint | Closed runs still in Postgres (not archived yet) |
+| `active_bytes` | bigint | Space used by open runs: run, steps, signals and events |
+| `retained_bytes` | bigint | Space used by closed runs still in Postgres |
+| `events` | bigint | Number of history events |
+
+Each measurement replaces the row. Rows are deleted when the namespace is deleted.
 
 ## Changes to `runs`
 

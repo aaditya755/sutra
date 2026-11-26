@@ -141,7 +141,8 @@ export interface Step {
   closed_at?: Timestamp;
 }
 
-export interface PendingActivity {
+/** The short pending-activity record that GET /history returns per step seq. */
+export interface HistoryPendingActivity {
   ready_at: Timestamp;
   worker?: string;
   lease_expires_at?: Timestamp;
@@ -150,7 +151,7 @@ export interface PendingActivity {
 }
 
 export interface HistoryResponse {
-  pending_activities?: Record<number, PendingActivity>;
+  pending_activities?: Record<number, HistoryPendingActivity>;
   run: Run;
   steps: Step[];
 }
@@ -327,4 +328,240 @@ export interface Stats {
   queues: QueueInfo[];
   groups: ConcurrencyGroup[];
   schedules: number;
+}
+
+// ---- diagnostics (sdk/api/diagnostics.go) ----
+
+/** Event type names (sdk/api/diagnostics.go). */
+export const EVENT_TYPES = [
+  "WorkflowStarted",
+  "WorkflowDequeued",
+  "WorkflowCancelRequested",
+  "WorkflowCompleted",
+  "WorkflowFailed",
+  "WorkflowCanceled",
+  "WorkflowTerminated",
+  "WorkflowContinuedAsNew",
+  "WorkflowTaskCompleted",
+  "WorkflowTaskFailed",
+  "WorkflowTaskTimedOut",
+  "WorkflowTaskReleased",
+  "WorkflowTaskRetryRequested",
+  "ActivityScheduled",
+  "ActivityAttemptFailed",
+  "ActivityCompleted",
+  "ActivityFailed",
+  "ActivityTimedOut",
+  "ActivityCancelRequested",
+  "ActivityCanceled",
+  "ActivityReleased",
+  "TimerStarted",
+  "TimerFired",
+  "TimerCanceled",
+  "SignalReceived",
+  "SignalConsumed",
+  "LocalStepRecorded",
+  "ChildWorkflowStarted",
+  "ChildWorkflowStartFailed",
+  "ChildWorkflowCompleted",
+  "ChildWorkflowFailed",
+  "ChildWorkflowCancelRequested",
+  "VersionRecorded",
+  "TagsUpdated",
+  "StateUpdated",
+] as const;
+
+/** Known event types; the server may add more, so any string is accepted. */
+export type EventType = (typeof EVENT_TYPES)[number] | (string & {});
+
+/** One row of a run's event history. */
+export interface HistoryEvent {
+  /** Global, increasing; the page cursor. */
+  id: number;
+  /** 1, 2, 3 ... within the run. */
+  number: number;
+  at: Timestamp;
+  type: EventType;
+  seq?: number;
+  attempt?: number;
+  worker?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface EventsResponse {
+  events: HistoryEvent[];
+  /** Events in this run, before filters. */
+  total: number;
+  /** Pass as ?cursor= for the next page. */
+  next?: string;
+  /**
+   * Per-attempt events (ActivityAttemptFailed, WorkflowTaskFailed) kept per step:
+   * attempts 1..cap, then every 100th. 0 = all kept.
+   */
+  attempt_event_cap: number;
+}
+
+export type PendingActivityState = "SCHEDULED" | "STARTED" | "RETRY_WAIT" | "CANCEL_REQUESTED";
+
+/** An activity that has not finished yet: why the run is still open and what happens next. */
+export interface PendingActivity {
+  /** Filled in namespace-wide lists. */
+  workflow_id?: string;
+  run_id?: string;
+  workflow_type?: string;
+
+  seq: number;
+  name?: string;
+  queue?: string;
+  state?: PendingActivityState | (string & {});
+  /** The attempt running now, or the next one to run. */
+  attempt: number;
+  /** 0 = unlimited. */
+  max_attempts: number;
+  /** The queue is paused, so no worker will get it. */
+  queue_paused?: boolean;
+
+  scheduled_at?: Timestamp;
+  ready_at: Timestamp;
+  /** RETRY_WAIT only. */
+  next_attempt_at?: Timestamp;
+  current_retry_interval_ms?: number;
+  last_started_at?: Timestamp;
+  last_attempt_failed_at?: Timestamp;
+  last_failure?: SutraError;
+
+  /** Holds the lease now. */
+  worker?: string;
+  /** Ran the latest attempt. */
+  last_worker?: string;
+
+  lease_expires_at?: Timestamp;
+  attempt_deadline?: Timestamp;
+  /** The overall (schedule-to-close) deadline. */
+  schedule_deadline?: Timestamp;
+
+  last_heartbeat_at?: Timestamp;
+  heartbeat_timeout_ms?: number;
+  /** Only when small and inline. */
+  heartbeat_details?: unknown;
+  heartbeat_bytes?: number;
+  cancel_requested?: boolean;
+}
+
+export interface PendingActivitiesResponse {
+  pending_activities: PendingActivity[];
+}
+
+export type BlockerKind = "activity" | "timer" | "child" | "workflow_task" | "concurrency" | "idle";
+
+/** One thing an open run is waiting on right now. */
+export interface Blocker {
+  kind: BlockerKind | (string & {});
+  seq?: number;
+  name?: string;
+  state?: string;
+  since?: Timestamp;
+  /** Next retry, timer fire time, deadline. */
+  until?: Timestamp;
+  /** One plain sentence. */
+  detail: string;
+}
+
+/** Billable-style actions this run used (Temporal-comparable). */
+export interface RunActions {
+  workflow: number;
+  activity_attempts: number;
+  timers: number;
+  signals: number;
+  child_workflows: number;
+  local_steps: number;
+  total: number;
+}
+
+export interface WorkflowTaskInfo {
+  state: "READY" | "RUNNING" | "RETRY_WAIT" | (string & {});
+  attempt: number;
+  ready_at: Timestamp;
+  worker?: string;
+  last_worker?: string;
+  started_at?: Timestamp;
+  lease_expires_at?: Timestamp;
+}
+
+/** The header of a run page: what it is, how big it is, and what it waits on. */
+export interface RunSummary {
+  run: Run;
+  parent_workflow_id?: string;
+  event_count: number;
+  /** Run + steps + signals + events, as stored in Postgres. */
+  history_bytes: number;
+  /** By step status. */
+  step_counts: Partial<Record<StepStatus, number>>;
+  open_children: number;
+  actions: RunActions;
+  blockers: Blocker[];
+  pending_activities: PendingActivity[];
+  workflow_task?: WorkflowTaskInfo;
+  /** See EventsResponse.attempt_event_cap. */
+  attempt_event_cap: number;
+}
+
+/** Usage metric names, counted per namespace per UTC day. */
+export const USAGE_METRICS = [
+  "workflows_started",
+  "child_workflows_started",
+  "continue_as_new",
+  "activity_attempts",
+  "activity_heartbeats",
+  "signals",
+  "timers",
+  "local_steps",
+  "workflow_tasks",
+  "events",
+  "payload_bytes_offloaded",
+] as const;
+export type UsageMetric = (typeof USAGE_METRICS)[number];
+
+/** The metrics that count as actions (comparable to Temporal Cloud actions). */
+export const ACTION_METRICS: UsageMetric[] = [
+  "workflows_started",
+  "child_workflows_started",
+  "continue_as_new",
+  "activity_attempts",
+  "activity_heartbeats",
+  "signals",
+  "timers",
+  "local_steps",
+];
+
+export interface UsageDay {
+  /** YYYY-MM-DD (UTC). */
+  day: string;
+  metrics: Partial<Record<string, number>>;
+  actions: number;
+}
+
+export interface StorageUsage {
+  measured_at: Timestamp;
+  open_runs: number;
+  closed_runs: number;
+  active_bytes: number;
+  retained_bytes: number;
+  events: number;
+}
+
+export interface UsageResponse {
+  from: string;
+  to: string;
+  days: UsageDay[];
+  totals: Partial<Record<string, number>>;
+  actions: number;
+  previous_from: string;
+  previous_to: string;
+  previous_actions: number;
+  /** Metric totals for the previous period (same length, just before `from`). */
+  previous_totals?: Partial<Record<string, number>>;
+  storage?: StorageUsage;
+  /** Counts reach this page up to this long after they happen. */
+  flush_interval_ms: number;
 }

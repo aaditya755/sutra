@@ -68,6 +68,19 @@
 
   --shadow-card: 0 1px 2px oklch(0.2 0.05 278 / 5%), 0 1px 1px oklch(0.2 0.05 278 / 3%);
   --shadow-lift: 0 10px 30px -12px oklch(0.25 0.1 278 / 25%);
+
+  /* Chart series: categorical slots, always used in this order (never cycled).
+     Validated with the dataviz palette checker against the card surface in
+     both themes (CVD and normal-vision separation pass; light slots 2-5 sit
+     under 3:1, so every chart also has a legend, tooltip and table view). */
+  --chart-1: #257de0; /* blue */
+  --chart-2: #f47230; /* orange */
+  --chart-3: #00b894; /* aqua */
+  --chart-4: #f2a600; /* yellow */
+  --chart-5: #ee7fac; /* magenta */
+  --chart-6: #008a17; /* green */
+  --chart-grid: oklch(0.2 0.03 278 / 9%);
+  --chart-axis: oklch(0.2 0.03 278 / 22%);
 }
 
 .dark {
@@ -117,6 +130,15 @@
 
   --shadow-card: 0 1px 2px oklch(0 0 0 / 30%);
   --shadow-lift: 0 14px 34px -14px oklch(0 0 0 / 70%);
+
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --chart-grid: oklch(1 0 0 / 8%);
+  --chart-axis: oklch(1 0 0 / 22%);
 }
 
 @theme inline {
@@ -158,6 +180,12 @@
   --color-sidebar-muted: var(--sidebar-muted);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-border: var(--sidebar-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

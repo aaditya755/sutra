@@ -32,6 +32,7 @@ sutra/
 │   ├── payload/              Small payloads inline, big ones in GCS
 │   ├── auth/                 Namespaces and API keys
 │   ├── metrics/              Prometheus metrics
+│   ├── usage/                Writes usage counts to Postgres, measures storage
 │   └── ui/                   Serves the built console (web/dist) from the binary
 │
 ├── migrations/               SQL schema changes, numbered: 0001_init.sql, 0002_...
@@ -71,6 +72,8 @@ sutra/
 | A new SDK feature | `sdk/` (and a fake in `sdk/sutratest/`) |
 | A table or column | a new numbered file in `migrations/` (never edit an old one) |
 | A new background loop | its own package under `internal/` |
+| A new run event | a constant in `sdk/api/diagnostics.go`, and `tx.AddEvent` in the code that makes the change (same transaction) |
+| A new usage metric | a constant in `sdk/api/diagnostics.go`, and `tx.Count` in the code that does the work |
 | A console page | `web/src/pages/` + `web/src/feature/<name>/` |
 | A failure test | `test/e2e/` |
 | A doc | `docs/concepts`, `docs/guides` or `docs/reference`, and add it to `docs/README.md` |

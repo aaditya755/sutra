@@ -28,6 +28,12 @@ type Config struct {
 	AuthCacheTTL      time.Duration // how long key lookups are cached
 	BootstrapAdminKey string        // ensures a super-admin key with this value exists
 	LogLevel          string
+
+	// History and usage (docs/concepts/event-history.md, docs/concepts/usage.md).
+	HistoryOff              bool          // SUTRA_HISTORY=off: write no events
+	HistoryMaxAttemptEvents int           // per-attempt events kept per step before thinning to every 100th
+	UsageFlushInterval      time.Duration // how often in-memory usage counts are written
+	StorageInterval         time.Duration // how often per-namespace storage is measured (0 = never)
 }
 
 func Load() (Config, error) {
@@ -66,6 +72,19 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("SUTRA_AUTH must be on or off, got %q", a)
 	}
 	c.BootstrapAdminKey = env("SUTRA_BOOTSTRAP_ADMIN_KEY", "")
+	switch h := env("SUTRA_HISTORY", "on"); h {
+	case "on":
+	case "off":
+		c.HistoryOff = true
+	default:
+		return c, fmt.Errorf("SUTRA_HISTORY must be on or off, got %q", h)
+	}
+	if c.HistoryMaxAttemptEvents, err = envInt("SUTRA_HISTORY_MAX_ATTEMPT_EVENTS", 50); err != nil {
+		return c, err
+	}
+	if c.HistoryMaxAttemptEvents < 0 {
+		return c, fmt.Errorf("SUTRA_HISTORY_MAX_ATTEMPT_EVENTS must be >= 0")
+	}
 	for _, d := range []struct {
 		key  string
 		def  time.Duration
@@ -80,6 +99,8 @@ func Load() (Config, error) {
 		{"SUTRA_ARCHIVE_INTERVAL", 10 * time.Minute, &c.ArchiveInterval},
 		{"SUTRA_METRICS_INTERVAL", 15 * time.Second, &c.MetricsInterval},
 		{"SUTRA_AUTH_CACHE_TTL", 30 * time.Second, &c.AuthCacheTTL},
+		{"SUTRA_USAGE_FLUSH_INTERVAL", 10 * time.Second, &c.UsageFlushInterval},
+		{"SUTRA_STORAGE_INTERVAL", time.Hour, &c.StorageInterval},
 	} {
 		if *d.dest, err = envDuration(d.key, d.def); err != nil {
 			return c, err

@@ -188,6 +188,58 @@ req.Header.Set("Idempotency-Key", info.IdempotencyKey)
 | The workflow cancels the activity | Not retried. The step ends `CANCELED`. See "Cancel" below. |
 | The run is terminated while the activity runs | The next heartbeat gets `LEASE_LOST`. The worker drops the result. |
 
+## Seeing a stuck activity
+
+An activity can wait a long time. No worker may be free, a retry may be waiting, or the queue may be paused. Three views show what is going on.
+
+**Pending activities** list every activity of a run that has not finished yet:
+
+```bash
+curl -s "http://localhost:7233/api/v1/namespaces/default/workflows/order-42/pending-activities" \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
+Each row has a `state`:
+
+| State | Meaning |
+|---|---|
+| `SCHEDULED` | Ready. It waits for a worker on its queue. |
+| `STARTED` | A worker is running an attempt now. |
+| `RETRY_WAIT` | The last attempt failed. The next one starts at `next_attempt_at`. |
+| `CANCEL_REQUESTED` | Running, and the workflow asked it to stop. The worker learns this on its next heartbeat. |
+
+The useful fields are:
+- `attempt`: the attempt running now, or the next one. Shown as "3 / 5" when there is a limit, or "3 / ∞" when `max_attempts` is 0 (no limit).
+- `last_failure`: the error from the last failed attempt.
+- `worker` and `last_worker`: who holds the attempt now, and who ran the last one.
+- `queue_paused`: `true` means the queue is paused, so no worker gets this activity.
+
+**Run summary** explains the same run in plain sentences. Each item is a "blocker", the thing the run waits on:
+
+```bash
+curl -s "http://localhost:7233/api/v1/namespaces/default/workflows/order-42/summary" \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
+```json
+"blockers": [
+  {"kind": "activity", "seq": 3, "name": "Charge", "state": "RETRY_WAIT",
+   "until": "2026-11-26T10:05:00Z",
+   "detail": "Charge is waiting to retry: attempt 3 / 5 starts in 42s. Last failure: GatewayDown: payment gateway returned 503"}
+]
+```
+
+**Namespace list** finds stuck activities across all runs, most retried first:
+
+```bash
+curl -s "http://localhost:7233/api/v1/namespaces/default/pending-activities?state=RETRY_WAIT&min_attempt=100&limit=50" \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
+From Go, the SDK has `client.PendingActivities(ctx, workflowID, runID)` and `client.RunSummary(ctx, workflowID, runID)`.
+
+The run's event history shows the past: every failed attempt, with its error and wait. See [Event history](event-history.md).
+
 ## Limits
 
 - Activities run at least once. Make them idempotent.

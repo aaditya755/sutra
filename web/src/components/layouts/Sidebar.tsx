@@ -1,6 +1,7 @@
 import { Link, NavLink, useMatch } from "react-router-dom";
 import {
   Cpu,
+  BarChart3,
   BookOpen,
   CalendarClock,
   Gauge,
@@ -50,7 +51,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: "Schedules", to: "/console/schedules", icon: CalendarClock },
     ],
   },
-  { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }, {label: "Workers", to: "/console/workers", icon: Cpu}] },
+  { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }, {label: "Workers", to: "/console/workers", icon: Cpu}, { label: "Usage", to: "/console/usage", icon: BarChart3 }] },
   { title: "Admin", items: [{ label: "Settings", to: "/console/settings", icon: Settings, action: "settings.manage" }] },
 ];
 

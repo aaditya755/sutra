@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, Cpu, GitBranch, Mail, Timer, X, Zap, type LucideIcon } from "lucide-react";
 import { useStep } from "../hooks";
@@ -13,9 +13,10 @@ import { ErrorBlock, JsonView } from "@/components/JsonView";
 import { useNow } from "@/hooks/useNow";
 import { durationBetween, formatDateTime, formatDuration, hasValue } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { PendingActivity, Run, Step, StepKind, StepStatus } from "@/types/sutra.types";
+import type { HistoryPendingActivity, Run, Step, StepKind, StepStatus } from "@/types/sutra.types";
 import { STATUS_LABEL, isOpen, workflowLink } from "../status";
 import { StepStatusBadge } from "./RunStatusBadge";
+import { StepEvents } from "./EventHistory";
 
 export const KIND: Record<StepKind, { icon: LucideIcon; label: string }> = {
   activity: { icon: Zap, label: "Activity" },
@@ -41,9 +42,11 @@ const closed = (s: Step) => s.status === "COMPLETED" || s.status === "FAILED" ||
  * thread joins finished steps; it turns dashed where the run is still waiting.
  * Click a step to see its input, output, heartbeat and error.
  */
-export function StepThread({ steps, run, childRuns, pendingActivities }: { pendingActivities?: Record<number, PendingActivity>; steps: Step[]; run: Run; childRuns?: Run[] }) {
+export function StepThread({ steps, run, childRuns, pendingActivities, focusSeq }: { pendingActivities?: Record<number, HistoryPendingActivity>; steps: Step[]; run: Run; childRuns?: Run[]; /** Open this step, page to it and scroll it into view. */ focusSeq?: number }) {
   const now = useNow(5_000);
-  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState<Set<number>>(() => new Set(focusSeq !== undefined ? [focusSeq] : []));
+  const focusRef = useRef<HTMLLIElement | null>(null);
+  const focused = useRef(false);
   const [filter, setFilter] = useState<"all" | "pending" | "errors">("all");
   const [search, setSearch] = useState("");
   const pending = (s: Step) => isOpen(run.status) && !closed(s);
@@ -56,6 +59,18 @@ export function StepThread({ steps, run, childRuns, pendingActivities }: { pendi
       (!term || [s.name, s.kind, s.error?.type, s.error?.message, "#" + s.seq].some(v => v?.toLowerCase().includes(term))));
   }, [steps, filter, search, run.status]);
   const paging = useClientPagination(filtered);
+  const focusIndex = focusSeq === undefined ? -1 : filtered.findIndex((s) => s.seq === focusSeq);
+  const { pageSize, setPage } = paging;
+  // Jump once to the page holding the linked step, then scroll to it.
+  useEffect(() => {
+    if (focused.current || focusIndex < 0) return;
+    setPage(Math.floor(focusIndex / pageSize));
+    const t = setTimeout(() => {
+      focusRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      focused.current = true;
+    }, 50);
+    return () => clearTimeout(t);
+  }, [focusIndex, pageSize, setPage]);
   const toggle = (seq: number) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -89,7 +104,7 @@ export function StepThread({ steps, run, childRuns, pendingActivities }: { pendi
         const took = step.started_at || step.closed_at ? durationBetween(step.started_at ?? step.scheduled_at, step.closed_at, now) : null;
         const solid = closed(step);
         return (
-          <li key={step.seq} className="relative flex gap-3 pb-3 sm:gap-4">
+          <li key={step.seq} ref={step.seq === focusSeq ? focusRef : undefined} className="relative flex scroll-mt-24 gap-3 pb-3 sm:gap-4">
             {/* The thread to the next bead. */}
             <span
               aria-hidden
@@ -181,7 +196,7 @@ export function StepThread({ steps, run, childRuns, pendingActivities }: { pendi
   );
 }
 
-function StepDetail({ step: summary, run, childRun, pending }: { pending?: PendingActivity; step: Step; run: Run; childRun?: Run }) {
+function StepDetail({ step: summary, run, childRun, pending }: { pending?: HistoryPendingActivity; step: Step; run: Run; childRun?: Run }) {
   const detail = useStep(run.workflow_id, run.run_id, summary.seq, isOpen(run.status));
   if (detail.isError) return <ErrorCard title="Step details couldn’t be loaded" error={detail.error} onRetry={() => detail.refetch()} />;
   if (!detail.data) return <p role="status" className="text-sm text-muted-foreground">Loading step details…</p>;
@@ -239,6 +254,7 @@ function StepDetail({ step: summary, run, childRun, pending }: { pending?: Pendi
         <JsonView label="Output" value={step.output} empty={step.closed_at ? "No output" : "Not finished yet"} />
       </div>
       {hasValue(step.heartbeat) && <JsonView label="Heartbeat details" value={step.heartbeat} />}
+      <StepEvents run={run} seq={step.seq} stepLink={() => ""} limit={20} showStepLink={false} />
     </div>
   );
 }

@@ -49,6 +49,27 @@ Notes:
 - The archive needs `SUTRA_GCS_BUCKET`. Without it, closed runs stay in Postgres. The Helm deployment sets `SUTRA_REQUIRE_GCS_BUCKET=true` so startup fails if the bucket name is missing.
 - Example for tests: `SUTRA_ARCHIVE_INTERVAL=2s` and `SUTRA_AUTH_CACHE_TTL=1s` make the e2e tests run fast (see `deploy/compose/docker-compose.e2e.yml`).
 
+
+## History and usage settings
+
+These control the event history and usage counts. See [Event history](../concepts/event-history.md) and [Usage](../concepts/usage.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_HISTORY` | `on` | `on` writes the event history. `off` writes no events. Any other value stops the server. |
+| `SUTRA_HISTORY_MAX_ATTEMPT_EVENTS` | `50` | Per step, the first 50 failed attempts get an event. After that, only every 100th attempt does. `0` records every attempt (not recommended for retry-forever activities). |
+| `SUTRA_USAGE_FLUSH_INTERVAL` | `10s` | How often each server saves its usage counts to Postgres. A crash can lose at most this much of the counts. |
+| `SUTRA_STORAGE_INTERVAL` | `1h` | How often storage is measured per namespace. `0` turns measurement off. On big databases, keep this long. |
+
+Example: a busy namespace with long retries, and a database with a lot of data:
+
+```bash
+SUTRA_HISTORY=on
+SUTRA_HISTORY_MAX_ATTEMPT_EVENTS=50
+SUTRA_USAGE_FLUSH_INTERVAL=10s
+SUTRA_STORAGE_INTERVAL=6h
+```
+
 ## Worker settings (SDK, not env vars)
 
 Workers do not read `SUTRA_*` variables. Their settings are Go options, set in code. See [Task queues, workers and leases](../concepts/queues-workers-leases.md).

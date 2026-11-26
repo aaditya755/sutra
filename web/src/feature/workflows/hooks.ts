@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { REFRESH_MS } from "../../constants/api";
 import { useNamespace } from "../namespace/namespaceStore";
-import { workflowsApi, type WorkflowFilters } from "./api";
+import { workflowsApi, type EventsQuery, type NamespacePendingQuery, type WorkflowFilters } from "./api";
 import { isOpen } from "./status";
 import type { SignalRequest, StartWorkflowRequest } from "../../types/sutra.types";
 
@@ -16,6 +16,9 @@ export const workflowKeys = {
   children: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "children", runId ?? ""] as const,
   signals: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "signals", runId ?? ""] as const,
   archived: (ns: string, wid: string) => ["workflows", ns, "one", wid, "archived"] as const,
+  summary: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "summary", runId ?? ""] as const,
+  pending: (ns: string, wid: string, runId?: string) => ["workflows", ns, "one", wid, "pending", runId ?? ""] as const,
+  events: (ns: string, wid: string, runId: string | undefined, q: EventsQuery) => ["workflows", ns, "one", wid, "events", runId ?? "", q] as const,
 };
 
 export function useWorkflows(filters: WorkflowFilters) {
@@ -152,4 +155,51 @@ export function useWorkflowActions(wid: string, runId: string) {
       },
     }),
   };
+}
+
+/** The run header: size, actions, and what an open run waits on. Refreshes while open. */
+export function useRunSummary(wid: string, runId: string | undefined, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.summary(ns, wid, runId),
+    queryFn: () => workflowsApi.summary(ns, wid, runId),
+    enabled: enabled && !!ns && !!wid && !!runId,
+    refetchInterval: (q) => (isOpen(q.state.data?.run.status) ? REFRESH_MS.openRun : false),
+  });
+}
+
+/** Activities of this run that have not finished yet. */
+export function usePendingActivities(wid: string, runId: string | undefined, live: boolean, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.pending(ns, wid, runId),
+    queryFn: () => workflowsApi.pendingActivities(ns, wid, runId),
+    select: (d) => d.pending_activities ?? [],
+    enabled: enabled && !!ns && !!wid && !!runId,
+    refetchInterval: live ? REFRESH_MS.openRun : false,
+  });
+}
+
+/** One page of the run's event history (server cursor paging). */
+export function useEvents(wid: string, runId: string | undefined, q: EventsQuery, live: boolean, enabled = true) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: workflowKeys.events(ns, wid, runId, q),
+    queryFn: () => workflowsApi.events(ns, wid, runId, q),
+    enabled: enabled && !!ns && !!wid && !!runId,
+    placeholderData: (prev) => prev,
+    refetchInterval: live ? REFRESH_MS.openRun : false,
+  });
+}
+
+/** Pending activities across the namespace, e.g. everything waiting to retry. */
+export function useNamespacePendingActivities(q: NamespacePendingQuery) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: ["pending-activities", ns, q],
+    queryFn: () => workflowsApi.namespacePending(ns, q),
+    select: (d) => d.pending_activities ?? [],
+    enabled: !!ns,
+    refetchInterval: REFRESH_MS.overview,
+  });
 }

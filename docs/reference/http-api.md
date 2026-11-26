@@ -36,6 +36,8 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `DELETE /api/v1/namespaces/{ns}` | global admin (`*`) |
 | `PUT /api/v1/namespaces/{ns}` | admin |
 | `GET /api/v1/namespaces/{ns}/stats` | read |
+| `GET .../workflows/{wid}/events`, `.../workflows/{wid}/summary`, `.../workflows/{wid}/pending-activities` | read |
+| `GET .../pending-activities`, `GET .../usage` | read |
 | `POST /api/v1/namespaces/{ns}/workflows` | client |
 | `GET .../workflows`, `GET .../workflows/{wid}`, `GET .../workflows/{wid}/history` | read |
 | `GET .../workflows/{wid}/runs`, `.../children`, `.../signals`, `.../archived` | read |
@@ -640,3 +642,172 @@ curl -s http://localhost:7233/sutra-con/api/v1/whoami -H "Authorization: Bearer 
 ## Not built yet
 
 Listed in [the architecture](../ARCHITECTURE.md), not built yet: signal with start, a list of timers, and a list of unread signals.
+
+## Diagnostics routes
+
+These routes show why a run is slow or stuck: its event history, what it waits on, and namespace usage. Every route needs a valid key for the namespace (`read`). A bad query value returns `400 BAD_REQUEST`. An unknown workflow or run returns `404 NOT_FOUND`.
+
+See [Event history](../concepts/event-history.md), [Activities: seeing a stuck activity](../concepts/activities.md#seeing-a-stuck-activity) and [Usage](../concepts/usage.md).
+
+Numbers 28 to 32 continue the list above. Numbers 25 to 27 are already used.
+
+### 28. Get the event history
+
+`GET /api/v1/namespaces/{ns}/workflows/{wid}/events`
+
+Query:
+- `run_id`: the run. Default: the newest run.
+- `cursor`: the `next` value from the previous page. Default: start of the history.
+- `limit`: 1 to 1000. Default 100.
+- `order`: `asc` (default) or `desc` (newest first).
+- `type`: a comma list of event types to keep, for example `type=ActivityAttemptFailed,ActivityFailed`.
+- `seq`: only the events of this step, for example `seq=3`. A bad value returns `400 BAD_REQUEST`.
+
+Response, `200`:
+
+```json
+{
+  "events": [
+    {"id": 101, "number": 1, "at": "2026-11-26T10:00:00Z", "type": "WorkflowStarted",
+     "details": {"workflow_type": "OrderWorkflow", "queue": "orders", "input_bytes": 212}},
+    {"id": 104, "number": 4, "at": "2026-11-26T10:00:03Z", "type": "ActivityAttemptFailed",
+     "seq": 1, "attempt": 1, "worker": "worker-7",
+     "details": {"error": {"type": "GatewayDown", "message": "payment gateway returned 503"},
+                 "retry_in_ms": 1000, "next_attempt_at": "2026-11-26T10:00:04Z"}}
+  ],
+  "total": 9,
+  "attempt_event_cap": 50,
+  "next": "104"
+}
+```
+
+- `number` counts 1, 2, 3 ... inside the run. `id` is global and only goes up.
+- `total` is the count of all events in the run. Filters do not change it.
+- `next` is set only when the page is full. Send it back as `cursor`.
+- `attempt_event_cap` (int): the cap on per-attempt events. Attempts 1 to this number are kept, then every 100th attempt. `0` means all attempts are kept.
+
+### 29. Get the run summary
+
+`GET /api/v1/namespaces/{ns}/workflows/{wid}/summary`
+
+Query: `run_id` (optional, as above).
+
+The header of a run page. For a closed run, `blockers` and `pending_activities` are empty.
+
+```json
+{
+  "run": {"run_id": "3f9c2a8e-6b1d-4e0a-9c55-1d2f8a7b9e10", "workflow_id": "order-42",
+          "workflow_type": "OrderWorkflow", "status": "RUNNING", "queue": "orders"},
+  "parent_workflow_id": "",
+  "event_count": 9,
+  "attempt_event_cap": 50,
+  "history_bytes": 4120,
+  "step_counts": {"COMPLETED": 2, "SCHEDULED": 1},
+  "open_children": 0,
+  "actions": {"workflow": 1, "activity_attempts": 4, "timers": 0, "signals": 0,
+              "child_workflows": 0, "local_steps": 0, "total": 5},
+  "blockers": [
+    {"kind": "activity", "seq": 3, "name": "Charge", "state": "RETRY_WAIT",
+     "until": "2026-11-26T10:05:00Z",
+     "detail": "Charge is waiting to retry: attempt 3 / 5. Last failure: GatewayDown: payment gateway returned 503"}
+  ],
+  "pending_activities": [
+    {"seq": 3, "name": "Charge", "queue": "orders", "state": "RETRY_WAIT", "attempt": 3,
+     "max_attempts": 5, "ready_at": "2026-11-26T10:05:00Z", "next_attempt_at": "2026-11-26T10:05:00Z"}
+  ]
+}
+```
+
+- `blockers.kind` is one of `activity`, `timer`, `child`, `workflow_task`, `concurrency` or `idle`.
+- `detail` is one plain sentence. Show it to people as-is. It has no relative times such as "in 42s". For times, use `until` (when the wait ends) or `since` (when it began). A timer's `detail` says "fires at 2026-11-29 12:00:00 UTC".
+- `actions.total` is the same kind of count as in [Usage](../concepts/usage.md).
+- `attempt_event_cap` (int): the same cap as in the events route (route 28). `0` means all attempts are kept.
+- `workflow_task` appears only when the run has a workflow task right now.
+
+### 30. Pending activities of one run
+
+`GET /api/v1/namespaces/{ns}/workflows/{wid}/pending-activities`
+
+Query: `run_id` (optional, as above).
+
+Lists the activities of the run that have not finished. Each one is in state `SCHEDULED`, `STARTED`, `RETRY_WAIT` or `CANCEL_REQUESTED`. Here, an activity is on **attempt 214** and its `max_attempts` is `0`, which means **no limit**. In the run summary text, this shows as `214 / ∞`.
+
+```json
+{
+  "pending_activities": [
+    {"workflow_id": "order-42", "run_id": "3f9c2a8e-6b1d-4e0a-9c55-1d2f8a7b9e10",
+     "workflow_type": "OrderWorkflow", "seq": 4, "name": "DeliverWebhook",
+     "queue": "webhooks", "state": "RETRY_WAIT", "attempt": 214, "max_attempts": 0,
+     "queue_paused": false, "ready_at": "2026-11-26T10:20:00Z",
+     "next_attempt_at": "2026-11-26T10:20:00Z", "current_retry_interval_ms": 100000,
+     "last_started_at": "2026-11-26T10:18:20Z", "last_attempt_failed_at": "2026-11-26T10:18:20Z",
+     "last_failure": {"type": "HTTPStatus", "message": "receiver returned 503"},
+     "last_worker": "worker-7", "schedule_deadline": "2026-11-27T10:00:00Z"}
+  ]
+}
+```
+
+- `attempt` is the attempt running now, or the next one.
+- `max_attempts` of `0` means unlimited. The `current_retry_interval_ms` is capped by the retry policy's `MaxInterval`.
+- `worker` (if set) holds the attempt now. `last_worker` ran the latest one.
+- `schedule_deadline` is the overall time limit (`ScheduleToClose`), if one is set.
+
+### 31. Pending activities in a namespace
+
+`GET /api/v1/namespaces/{ns}/pending-activities`
+
+Query:
+- `state`: `SCHEDULED`, `STARTED`, `RETRY_WAIT` or `CANCEL_REQUESTED`. Default: any.
+- `queue`: only this queue.
+- `name`: only this activity name.
+- `min_attempt`: only activities on this attempt or later. For example `100` finds the ones that keep failing.
+- `limit`: 1 to 500. Default 100.
+
+The most retried activities come first. Each row also has `workflow_id`, `run_id` and `workflow_type`.
+
+```bash
+curl -s "http://localhost:7233/api/v1/namespaces/default/pending-activities?state=RETRY_WAIT&min_attempt=100&limit=50" \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
+Response, `200`: the same `{"pending_activities": [...]}` shape as route 30.
+
+Errors: `400 BAD_REQUEST` for a bad `state`, `limit` outside 1 to 500, or a bad `min_attempt`.
+
+### 32. Namespace usage
+
+`GET /api/v1/namespaces/{ns}/usage`
+
+Query:
+- `from`: `YYYY-MM-DD` (UTC, included). Default: the 1st of this month.
+- `to`: `YYYY-MM-DD` (UTC, included). Default: today.
+
+The range can be at most 366 days. The `previous_*` fields cover the same number of days just before `from`.
+
+```json
+{
+  "from": "2026-11-20",
+  "to": "2026-11-26",
+  "days": [
+    {"day": "2026-11-26", "metrics": {"workflows_started": 1200, "activity_attempts": 5400,
+     "activity_heartbeats": 900, "signals": 40, "events": 31000}, "actions": 7540}
+  ],
+  "totals": {"workflows_started": 8100, "activity_attempts": 36000},
+  "actions": 51000,
+  "previous_from": "2026-11-13",
+  "previous_to": "2026-11-19",
+  "previous_actions": 47200,
+  "previous_totals": {"workflows_started": 7100, "activity_attempts": 31000},
+  "storage": {"measured_at": "2026-11-26T09:00:00Z", "open_runs": 1200, "closed_runs": 88000,
+   "active_bytes": 48000000, "retained_bytes": 1900000000, "events": 2100000},
+  "flush_interval_ms": 10000
+}
+```
+
+- `days` has one entry per day in the range, with zero counts for days with no usage.
+- `previous_totals` (object): a map of each metric to its total for the previous period (the same number of days just before `from`).
+- `actions` is the sum of the action metrics. The list is in [Usage](../concepts/usage.md#actions-and-other-metrics).
+- `storage` is the latest measurement. It is missing (`null`) until the first one runs. See [Settings](settings.md#history-and-usage-settings).
+- `flush_interval_ms` is how late the newest counts can be.
+
+Errors: `400 BAD_REQUEST` if a date is not `YYYY-MM-DD`, `to` is before `from`, or the range is over 366 days.

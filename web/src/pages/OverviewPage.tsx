@@ -12,6 +12,7 @@ import { useStats, useStatsHistory } from "../feature/overview/hooks";
 import { GroupCapacity } from "../feature/overview/components/GroupCapacity";
 import { QueueHealth } from "../feature/overview/components/QueueHealth";
 import { RecentFailures } from "../feature/overview/components/RecentFailures";
+import { RetryingActivities } from "../feature/overview/components/RetryingActivities";
 import { useNamespace } from "../feature/namespace/namespaceStore";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useNow } from "../hooks/useNow";
@@ -51,7 +52,7 @@ function OverviewPage() {
   const outcomes = ["COMPLETED", "FAILED", "CANCELED", "TERMINATED", "CONTINUED_AS_NEW"] as const;
 
   return (
-    <PageContainer width="xl">
+    <PageContainer width="wide">
       <PageHeader
         eyebrow={<>Namespace <span className="font-mono normal-case tracking-normal">{ns}</span></>}
         title="Overview"
@@ -115,19 +116,24 @@ function OverviewPage() {
             </SectionCard>
           </div>
 
-          <SectionCard
-            title="Recent failures"
-            padded={false}
-            actions={
-              <Button variant="ghost" size="xs" asChild>
-                <Link to="/console/workflows?status=FAILED">
-                  All failed <ArrowRight />
-                </Link>
-              </Button>
-            }
-          >
-            <RecentFailures />
-          </SectionCard>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <SectionCard title="Retrying activities" padded={false}>
+              <RetryingActivities />
+            </SectionCard>
+            <SectionCard
+              title="Recent failures"
+              padded={false}
+              actions={
+                <Button variant="ghost" size="xs" asChild>
+                  <Link to="/console/workflows?status=FAILED">
+                    All failed <ArrowRight />
+                  </Link>
+                </Button>
+              }
+            >
+              <RecentFailures />
+            </SectionCard>
+          </div>
         </>
       )}
     </PageContainer>

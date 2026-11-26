@@ -17,4 +17,8 @@ services:
       SUTRA_SCHEDULER_INTERVAL: 200ms
       SUTRA_ARCHIVE_INTERVAL: 2s
       SUTRA_AUTH_CACHE_TTL: 1s
+      # Small values so history-cap, usage and storage tests run fast.
+      SUTRA_HISTORY_MAX_ATTEMPT_EVENTS: "5"
+      SUTRA_USAGE_FLUSH_INTERVAL: 1s
+      SUTRA_STORAGE_INTERVAL: 3s
   sutra-2: *e2e

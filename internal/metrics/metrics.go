@@ -36,6 +36,9 @@ var (
 	ArchiverLastSuccess = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sutra_archiver_last_success_timestamp_seconds", Help: "When the archiver last finished a pass without errors."})
 
+	UsageFlushErrors = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_usage_flush_errors_total", Help: "Failed writes of usage counts (they are kept and retried)."})
+
 	PollersWaiting = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "sutra_pollers_waiting", Help: "Worker long polls waiting on this replica."}, []string{"ns", "queue", "kind"})
 

@@ -93,26 +93,6 @@ func (db *DB) ReadStep(ctx context.Context, runID uuid.UUID, seq int) (*StepRow,
 	return scanStep(db.Pool.QueryRow(ctx, `SELECT `+stepCols+` FROM steps WHERE run_id=$1 AND seq=$2`, runID, seq))
 }
 
-// PendingActivities reads only operator-visible fields for this run.
-func (db *DB) PendingActivities(ctx context.Context, runID uuid.UUID) (map[int]api.PendingActivity, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT seq, ready_at, lease_owner, lease_expires_at, attempt_deadline, schedule_deadline
- FROM tasks WHERE run_id = $1 AND kind = 'activity'`, runID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[int]api.PendingActivity)
-	for rows.Next() {
-		var seq int
-		var p api.PendingActivity
-		if err := rows.Scan(&seq, &p.ReadyAt, &p.Worker, &p.LeaseExpiresAt, &p.AttemptDeadline, &p.ScheduleDeadline); err != nil {
-			return nil, err
-		}
-		out[seq] = p
-	}
-	return out, rows.Err()
-}
-
 // ReplaySteps omits inputs, options and heartbeat details from the database transfer.
 func (db *DB) ReplaySteps(ctx context.Context, runID uuid.UUID) ([]StepRow, error) {
 	return db.steps(ctx, runID, replayCols)

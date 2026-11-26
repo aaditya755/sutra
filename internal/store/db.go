@@ -20,6 +20,11 @@ import (
 type DB struct {
 	Pool           *pgxpool.Pool
 	namespaceLocks *pgxpool.Pool
+
+	// Usage collects committed usage counts until the next flush (see usage.go).
+	Usage *UsageCounter
+	// History controls which events are written (see events.go).
+	History HistoryOptions
 }
 
 func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
@@ -38,7 +43,7 @@ func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
 		pool.Close()
 		return nil, err
 	}
-	return &DB{Pool: pool, namespaceLocks: locks}, nil
+	return &DB{Pool: pool, namespaceLocks: locks, Usage: NewUsageCounter(), History: DefaultHistoryOptions()}, nil
 }
 
 func (db *DB) Close() {
@@ -52,7 +57,10 @@ func (db *DB) Ping(ctx context.Context) error { return db.Pool.Ping(ctx) }
 
 // Tx is a running transaction. All write queries are methods on Tx.
 type Tx struct {
-	tx pgx.Tx
+	tx     pgx.Tx
+	db     *DB
+	events []Event    // written in one INSERT just before commit
+	usage  usageDelta // added to db.Usage only after the commit succeeds
 }
 
 // InTx runs fn in a READ COMMITTED transaction. It retries a few times on
@@ -75,10 +83,19 @@ func (db *DB) inTxOnce(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // no-op after commit
-	if err := fn(&Tx{tx: tx}); err != nil {
+	t := &Tx{tx: tx, db: db}
+	if err := fn(t); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := t.flushEvents(ctx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// Count only what really committed. A retried transaction starts with a fresh Tx.
+	db.Usage.merge(t.usage)
+	return nil
 }
 
 func isRetryable(err error) bool {

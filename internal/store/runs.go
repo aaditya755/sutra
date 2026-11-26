@@ -233,14 +233,16 @@ func (t *Tx) InsertRun(ctx context.Context, r *RunRow) error {
 }
 
 // SetRunClosed sets a final status and removes all of the run's remaining tasks.
+// It returns how many unfinished activities and timers were dropped (abandoned).
 // (Children, parents and concurrency groups are handled by the engine.)
-func (t *Tx) SetRunClosed(ctx context.Context, runID uuid.UUID, status string, result []byte, e *api.Error) error {
+func (t *Tx) SetRunClosed(ctx context.Context, runID uuid.UUID, status string, result []byte, e *api.Error) (activities, timers int, err error) {
 	if _, err := t.tx.Exec(ctx, `UPDATE runs SET status = $2, result = $3, error = $4, task_error = NULL,
 		closed_at = now(), updated_at = now() WHERE run_id = $1`, runID, status, result, encodeErr(e)); err != nil {
-		return err
+		return 0, 0, err
 	}
-	_, err := t.tx.Exec(ctx, `DELETE FROM tasks WHERE run_id = $1`, runID)
-	return err
+	err = t.tx.QueryRow(ctx, `WITH d AS (DELETE FROM tasks WHERE run_id = $1 RETURNING kind)
+		SELECT count(*) FILTER (WHERE kind = 'activity'), count(*) FILTER (WHERE kind = 'timer') FROM d`, runID).Scan(&activities, &timers)
+	return activities, timers, err
 }
 
 func (t *Tx) SetRunStatus(ctx context.Context, runID uuid.UUID, status string) error {

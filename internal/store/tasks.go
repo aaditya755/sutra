@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,14 +38,20 @@ type TaskRow struct {
 	AttemptDeadline  *time.Time
 	HeartbeatMS      *int64
 	ScheduleDeadline *time.Time
+	ReadyAt          time.Time
+	LeaseOwner       string
+	ClaimedAt        *time.Time
+	LastWorker       string
 }
 
-const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline`
+const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline,
+	ready_at, coalesce(lease_owner, ''), claimed_at, coalesce(last_worker, '')`
 
 func scanTask(row pgx.Row) (*TaskRow, error) {
 	var t TaskRow
 	if err := row.Scan(&t.ID, &t.NS, &t.Queue, &t.Kind, &t.RunID, &t.Seq, &t.Attempt, &t.Rerun,
-		&t.LeaseToken, &t.LeaseExpiresAt, &t.AttemptDeadline, &t.HeartbeatMS, &t.ScheduleDeadline); err != nil {
+		&t.LeaseToken, &t.LeaseExpiresAt, &t.AttemptDeadline, &t.HeartbeatMS, &t.ScheduleDeadline,
+		&t.ReadyAt, &t.LeaseOwner, &t.ClaimedAt, &t.LastWorker); err != nil {
 		return nil, notFound(err)
 	}
 	return &t, nil
@@ -105,15 +112,21 @@ func (t *Tx) RequeueTask(ctx context.Context, task *TaskRow, delay time.Duration
 	if bumpAttempt {
 		inc = 1
 	}
-	if _, err := t.tx.Exec(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
-		attempt_deadline = NULL, attempt = attempt + $2, ready_at = now() + ($3 * interval '1 millisecond')
-		WHERE id = $1`, task.ID, inc, delay.Milliseconds()); err != nil {
-		return err
+	var readyMS int64
+	if err := t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
+		attempt_deadline = NULL, attempt = attempt + $2, ready_at = now() + ($3 * interval '1 millisecond'),
+		last_attempt_at = CASE WHEN $2 > 0 THEN now() ELSE last_attempt_at END
+		WHERE id = $1 RETURNING (extract(epoch FROM ready_at) * 1000)::bigint`, task.ID, inc, delay.Milliseconds()).Scan(&readyMS); err != nil {
+		return notFound(err)
 	}
 	if delay <= 0 {
 		return t.notify(ctx, task.NS, task.Queue, task.Kind)
 	}
-	return nil // the poller's periodic recheck picks up delayed tasks
+	// A delayed task (retry backoff): the notify carries the ready time, so every
+	// replica wakes one poller exactly then instead of at its next 1s recheck.
+	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
+		notifyKey(task.NS, task.Queue, task.Kind)+"|"+strconv.FormatInt(readyMS, 10))
+	return err
 }
 
 func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
@@ -126,7 +139,7 @@ func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
 // ClaimWorkflowTask leases the oldest ready workflow task on a queue, or returns ErrNotFound.
 func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker string, lease time.Duration) (*TaskRow, error) {
 	return scanTask(db.Pool.QueryRow(ctx, `UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $3,
-			lease_expires_at = now() + ($4 * interval '1 millisecond')
+			lease_expires_at = now() + ($4 * interval '1 millisecond'), claimed_at = now(), last_worker = $3
 		WHERE id = (SELECT id FROM tasks WHERE ns = $1 AND queue = $2 AND kind = 'workflow'
 			AND lease_token IS NULL AND ready_at <= now() ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+taskCols, ns, queue, worker, lease.Milliseconds()))
@@ -191,6 +204,7 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 			hbMS = &v
 		}
 		task, err := scanTask(t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $2,
+				claimed_at = now(), last_worker = $2,
 				attempt_deadline = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond')),
 				heartbeat_ms = $4::bigint,
 				lease_expires_at = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond'), now() + ($4::bigint * interval '1 millisecond'))
@@ -203,6 +217,7 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 			return err
 		}
 		c.Task = *task
+		t.Count(ns, api.UsageActivityAttempts, 1)
 		out = &c
 		return nil
 	})
@@ -309,6 +324,7 @@ func (db *DB) Heartbeat(ctx context.Context, ns string, taskID int64, token uuid
 		if err != nil {
 			return notFound(err)
 		}
+		t.Count(ns, api.UsageActivityHeartbeats, 1)
 		return t.tx.QueryRow(ctx, `UPDATE steps SET heartbeat = COALESCE($3, heartbeat), last_heartbeat_at = now()
 			WHERE run_id = $1 AND seq = $2 RETURNING cancel_requested`, runID, seq, details).Scan(&cancel)
 	})
@@ -324,6 +340,11 @@ func (db *DB) ReleaseTask(ctx context.Context, ns string, taskID int64, token uu
 		if err != nil {
 			return err
 		}
+		ev := Event{NS: task.NS, RunID: task.RunID, Type: api.EventWorkflowTaskReleased, Attempt: Ptr(task.Attempt), Worker: StrPtr(task.LastWorker)}
+		if task.Kind == "activity" {
+			ev.Type, ev.Seq = api.EventActivityReleased, Ptr(task.Seq)
+		}
+		t.AddEvent(ev)
 		if task.Kind == "activity" {
 			if _, err := t.tx.Exec(ctx, `UPDATE steps SET status = 'SCHEDULED' WHERE run_id = $1 AND seq = $2`, task.RunID, task.Seq); err != nil {
 				return err
@@ -343,12 +364,36 @@ func (db *DB) DueTimerRuns(ctx context.Context, limit int) ([]uuid.UUID, error) 
 
 // FireDueTimers completes due timer steps for the given (already locked) runs and
 // returns how many fired. The caller enqueues workflow tasks.
-func (t *Tx) FireDueTimers(ctx context.Context, runIDs []uuid.UUID) ([]uuid.UUID, error) {
+func (t *Tx) FireDueTimers(ctx context.Context, runIDs []uuid.UUID, nsOf map[uuid.UUID]string) ([]uuid.UUID, error) {
 	rows, err := t.tx.Query(ctx, `WITH fired AS (
 			DELETE FROM tasks WHERE kind = 'timer' AND run_id = ANY($1) AND ready_at <= now() RETURNING run_id, seq)
 		UPDATE steps s SET status = 'COMPLETED', closed_at = now()
-		FROM fired f WHERE s.run_id = f.run_id AND s.seq = f.seq RETURNING s.run_id`, runIDs)
-	return collectUUIDs(rows, err)
+		FROM fired f WHERE s.run_id = f.run_id AND s.seq = f.seq RETURNING s.run_id, s.seq, s.name, s.fire_at`, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[uuid.UUID]bool{}
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		var seq int
+		var name string
+		var fireAt *time.Time
+		if err := rows.Scan(&id, &seq, &name, &fireAt); err != nil {
+			return nil, err
+		}
+		d := map[string]any{"name": name}
+		if fireAt != nil {
+			d["due_at"] = *fireAt
+		}
+		t.AddEvent(Event{NS: nsOf[id], RunID: id, Type: api.EventTimerFired, Seq: Ptr(seq), Details: d})
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
 }
 
 // ExpiredTask identifies a lease expiry or an overall activity deadline.

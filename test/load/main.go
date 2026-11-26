@@ -87,6 +87,7 @@ func main() {
 	run("L6", l6)
 	run("L7", l7)
 	run("L8", l8)
+	run("L10", l10)
 	run("C", capacity)
 	run("L9", openRunsScenario)
 
@@ -457,8 +458,53 @@ func summarize(title, prefix string, want int, t0 time.Time, startDur time.Durat
 		fmt.Fprintf(&report, " over %.0fs\n", span)
 	}
 	fmt.Fprintf(&report, "- latency start→done: p50 %.2fs, p95 %.2fs, p99 %.2fs\n", p50, p95, p99)
-	fmt.Fprintf(&report, "- activity steps re-run (attempt > 1): %d of %d attempts\n\n", retried, attempts)
+	fmt.Fprintf(&report, "- activity steps re-run (attempt > 1): %d of %d attempts\n", retried, attempts)
+	hok := historyConsistent(ctx, prefix)
+	fmt.Fprintln(&report)
 	_ = t0
+	return ok && hok
+}
+
+// historyConsistent checks the event history against the state tables for every run
+// with the prefix: one WorkflowStarted per run, one close event per closed run (none
+// for open runs), and per activity step one ActivityScheduled and exactly one terminal
+// event if (and only if) the step is closed. Events are written in the same
+// transaction as the state, so any mismatch is a bug, even after chaos.
+func historyConsistent(ctx context.Context, prefix string) bool {
+	var runs, badStart, badClose, badSteps, events int
+	err := db.QueryRow(ctx, `WITH r AS (SELECT run_id, status FROM runs WHERE workflow_id LIKE $1),
+		ev AS (SELECT r.run_id, r.status,
+				count(e.id) FILTER (WHERE e.type = 'WorkflowStarted') AS starts,
+				count(e.id) FILTER (WHERE e.type IN ('WorkflowCompleted','WorkflowFailed','WorkflowCanceled','WorkflowTerminated','WorkflowContinuedAsNew')) AS closes,
+				count(e.id) AS n
+			FROM r LEFT JOIN run_events e USING (run_id) GROUP BY r.run_id, r.status)
+		SELECT count(*), count(*) FILTER (WHERE starts <> 1),
+			count(*) FILTER (WHERE (status IN ('RUNNING','QUEUED') AND closes <> 0) OR (status NOT IN ('RUNNING','QUEUED') AND closes <> 1)),
+			coalesce(sum(n), 0)
+		FROM ev`, prefix+"%").Scan(&runs, &badStart, &badClose, &events)
+	if err != nil {
+		fmt.Fprintf(&report, "- history check failed to run: %v\n", err)
+		return false
+	}
+	err = db.QueryRow(ctx, `WITH s AS (SELECT s.run_id, s.seq, s.status FROM steps s JOIN runs r USING (run_id)
+			WHERE r.workflow_id LIKE $1 AND s.kind = 'activity'),
+		c AS (SELECT s.run_id, s.seq, s.status,
+				count(e.id) FILTER (WHERE e.type = 'ActivityScheduled') AS sched,
+				count(e.id) FILTER (WHERE e.type IN ('ActivityCompleted','ActivityFailed','ActivityTimedOut','ActivityCanceled')) AS term
+			FROM s LEFT JOIN run_events e ON e.run_id = s.run_id AND e.seq = s.seq GROUP BY s.run_id, s.seq, s.status)
+		SELECT count(*) FILTER (WHERE sched <> 1 OR term <> CASE WHEN status IN ('COMPLETED','FAILED','CANCELED') THEN 1 ELSE 0 END) FROM c`,
+		prefix+"%").Scan(&badSteps)
+	if err != nil {
+		fmt.Fprintf(&report, "- history check failed to run: %v\n", err)
+		return false
+	}
+	ok := badStart == 0 && badClose == 0 && badSteps == 0
+	per := 0.0
+	if runs > 0 {
+		per = float64(events) / float64(runs)
+	}
+	fmt.Fprintf(&report, "- event history: %d events (%.1f per run); runs with wrong start events **%d**, wrong close events **%d**; activity steps with wrong events **%d**\n",
+		events, per, badStart, badClose, badSteps)
 	return ok
 }
 
@@ -475,9 +521,10 @@ func startWorkers(q string, count int) []*proc {
 	return ws
 }
 
-func startWorker(q, name string) *proc {
+func startWorker(q, name string, extraEnv ...string) *proc {
 	cmd := exec.Command(workerBin)
 	cmd.Env = append(os.Environ(), "SUTRA_URL="+*url, "LEDGER_DB="+*dbURL, "QUEUE="+q, "WORKER_NAME="+name)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.Stderr = os.Stderr
 	must(cmd.Start())
 	p := &proc{cmd: cmd, done: make(chan struct{})}

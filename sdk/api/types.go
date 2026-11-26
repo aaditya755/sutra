@@ -162,15 +162,6 @@ type Step struct {
 	ClosedAt        *time.Time       `json:"closed_at,omitempty"`
 }
 
-// PendingActivity describes the current attempt observed when history was read.
-type PendingActivity struct {
-	ReadyAt          time.Time  `json:"ready_at"`
-	Worker           *string    `json:"worker,omitempty"`
-	LeaseExpiresAt   *time.Time `json:"lease_expires_at,omitempty"`
-	AttemptDeadline  *time.Time `json:"attempt_deadline,omitempty"`
-	ScheduleDeadline *time.Time `json:"schedule_deadline,omitempty"`
-}
-
 type HistoryResponse struct {
 	PendingActivities map[int]PendingActivity `json:"pending_activities,omitempty"`
 	Run               Run                     `json:"run"`

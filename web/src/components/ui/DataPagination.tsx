@@ -16,6 +16,7 @@ export function DataPagination({
   pageSize,
   rowsOnPage,
   totalCount,
+  hasNext: hasNextProp,
   onPageChange,
   onPageSizeChange,
   isFetching,
@@ -26,6 +27,8 @@ export function DataPagination({
   pageSize: number;
   rowsOnPage: number;
   totalCount?: number;
+  /** For cursor-paged endpoints that say whether more rows exist. */
+  hasNext?: boolean;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
   isFetching?: boolean;
@@ -35,7 +38,7 @@ export function DataPagination({
 }) {
   const from = page * pageSize + (rowsOnPage > 0 ? 1 : 0);
   const to = page * pageSize + rowsOnPage;
-  const hasNext = totalCount != null ? to < totalCount : rowsOnPage === pageSize;
+  const hasNext = hasNextProp ?? (totalCount != null ? to < totalCount : rowsOnPage === pageSize);
 
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-3", className)}>

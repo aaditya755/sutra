@@ -1,6 +1,9 @@
 import { api, nsPath, toQuery } from "../../services/api";
 import type {
+  EventsResponse,
   HistoryResponse,
+  PendingActivitiesResponse,
+  RunSummary,
   ListArchivedResponse,
   ListRunsResponse,
   ListSignalsResponse,
@@ -38,6 +41,25 @@ export function listQuery(f: WorkflowFilters): string {
   return toQuery(params);
 }
 
+export interface EventsQuery {
+  cursor?: string;
+  /** 1..1000 */
+  limit?: number;
+  order?: "asc" | "desc";
+  /** Event types; empty = all. */
+  types?: string[];
+  /** Only this step's events. */
+  seq?: number;
+}
+
+export interface NamespacePendingQuery {
+  state?: string;
+  queue?: string;
+  name?: string;
+  min_attempt?: number;
+  limit?: number;
+}
+
 export const workflowsApi = {
   list: (ns: string, f: WorkflowFilters) => api.get<ListRunsResponse>(nsPath(ns, `/workflows${listQuery(f)}`)),
   start: (ns: string, body: StartWorkflowRequest) => api.post<StartWorkflowResponse>(nsPath(ns, "/workflows"), body),
@@ -48,6 +70,15 @@ export const workflowsApi = {
   runs: (ns: string, wid: string) => api.get<ListRunsResponse>(wf(ns, wid, "/runs")),
   children: (ns: string, wid: string, runId?: string) => api.get<ListRunsResponse>(wf(ns, wid, `/children${toQuery({ run_id: runId })}`)),
   signals: (ns: string, wid: string, runId?: string) => api.get<ListSignalsResponse>(wf(ns, wid, `/signals${toQuery({ run_id: runId })}`)),
+  summary: (ns: string, wid: string, runId?: string) => api.get<RunSummary>(wf(ns, wid, `/summary${toQuery({ run_id: runId })}`)),
+  pendingActivities: (ns: string, wid: string, runId?: string) =>
+    api.get<PendingActivitiesResponse>(wf(ns, wid, `/pending-activities${toQuery({ run_id: runId })}`)),
+  events: (ns: string, wid: string, runId: string | undefined, q: EventsQuery) =>
+    api.get<EventsResponse>(
+      wf(ns, wid, `/events${toQuery({ run_id: runId, cursor: q.cursor, limit: q.limit, order: q.order, seq: q.seq, type: q.types?.length ? q.types.join(",") : undefined })}`),
+    ),
+  namespacePending: (ns: string, q: NamespacePendingQuery) =>
+    api.get<PendingActivitiesResponse>(nsPath(ns, `/pending-activities${toQuery({ ...q })}`)),
   archived: (ns: string, wid: string) => api.get<ListArchivedResponse>(wf(ns, wid, "/archived")),
   signal: (ns: string, wid: string, runId: string, body: SignalRequest) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/signals`), body),
   cancel: (ns: string, wid: string, runId: string, reason: string) => api.post<unknown>(wf(ns, wid, `/runs/${encodeURIComponent(runId)}/cancel`), { reason }),

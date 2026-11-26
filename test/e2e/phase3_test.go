@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -346,6 +347,20 @@ func TestR1_RetentionArchive(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("archive object missing in GCS: %d", resp.StatusCode)
+	}
+	// The archive keeps the run's event history too.
+	zr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Events []api.Event `json:"events"`
+	}
+	if err := json.NewDecoder(zr).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Events) < 2 || doc.Events[0].Type != api.EventWorkflowStarted || doc.Events[len(doc.Events)-1].Type != api.EventWorkflowTerminated {
+		t.Fatalf("archived events: %+v", doc.Events)
 	}
 	object := out.Runs[0].ParquetObject
 	if !strings.HasPrefix(object, "analytics/v1/closed_date=") || !strings.HasSuffix(object, "/"+run.RunID+".parquet") {

@@ -88,6 +88,9 @@ More load scenarios:
 |---|---|---|
 | L7 | Rolling deploy under load: each replica gets a graceful SIGTERM (stop signal) one at a time, 2 rounds, while starts continue | No lost, stuck or duplicate runs |
 | L8 | Postgres restarts twice under load (like a Cloud SQL failover, a switch to a standby copy) | No lost or stuck runs; no duplicate runs |
+| L10 | Retry storm: 1,000 runs retry one failing activity forever | The event cap holds on every step, usage counts match the expected numbers, and reads stay fast during the storm |
+
+Every load scenario also checks each run's event history: 0 runs with wrong start or close events, and 0 activity steps with wrong events.
 
 ## Capacity tests
 
@@ -105,3 +108,9 @@ Each run is saved in `results/` as `YYYY-MM-DD-<suite>.md` with the version, mac
 - [2026-11-17 load (Phase 1)](results/2026-11-17-load.md)
 - [2026-11-17 e2e (Phase 2)](results/2026-11-17-e2e-phase2.md): 28/28 passed
 - [2026-11-17 load (Phase 2)](results/2026-11-17-load-phase2.md): L1 to L6 passed
+
+## Temporal comparison
+
+`make compare-temporal` runs the same workflows on a real Temporal dev server (Docker, port 17233) and on the running Sutra e2e stack, and compares pending activities, event history and action counts. It fails on any difference not in its fixed list of expected differences.
+Code is in test/compare/temporal, results in results/2026-11-26-temporal-diagnostics-compare.md.
+Start the Sutra e2e stack first, and stop Temporal with `make compare-temporal-down`.

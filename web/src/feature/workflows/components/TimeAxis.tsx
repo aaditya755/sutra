@@ -1,0 +1,289 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { Cpu, GitBranch, Mail, Timer, Zap, type LucideIcon } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Segmented } from "@/components/ui/segmented";
+import { Countdown } from "@/components/Countdown";
+import { useNow } from "@/hooks/useNow";
+import { formatAttempts, formatDateTime, formatDuration, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { PendingActivity, Run, Step, StepKind } from "@/types/sutra.types";
+import { useEvents } from "../hooks";
+import { attemptsThinned, buildGantt, thinnedAttemptsNote, type GanttRow } from "../diagnostics";
+import { STEP_LABEL, isOpen } from "../status";
+import { shortDateTime } from "./RunSummaryPanel";
+
+const KIND_ICON: Record<StepKind, LucideIcon> = { activity: Zap, timer: Timer, local: Cpu, signal: Mail, child: GitBranch };
+
+const WINDOWS = [
+  { value: "all", label: "Whole run", ms: null },
+  { value: "7d", label: "Last 7 days", ms: 7 * 86_400_000 },
+  { value: "24h", label: "Last 24h", ms: 86_400_000 },
+  { value: "1h", label: "Last hour", ms: 3_600_000 },
+] as const;
+type WindowKey = (typeof WINDOWS)[number]["value"];
+
+const MAX_ROWS = 300;
+const MAX_FAILURES = 1000;
+
+type Tone = "done" | "failed" | "canceled" | "running" | "retry" | "waiting";
+
+/** Bar fill per tone. Status colours, always paired with the legend's words. */
+const FILL: Record<Tone, string> = {
+  done: "bg-success",
+  failed: "bg-destructive",
+  canceled: "bg-warning",
+  running: "bg-info",
+  retry: "bg-warning/70 bg-[repeating-linear-gradient(135deg,transparent_0_4px,color-mix(in_oklch,var(--card)_45%,transparent)_4px_7px)]",
+  waiting: "bg-thread/70",
+};
+
+function toneOf(r: GanttRow, p?: PendingActivity): Tone {
+  if (p?.state === "RETRY_WAIT") return "retry";
+  if (r.status === "COMPLETED") return "done";
+  if (r.status === "FAILED") return "failed";
+  if (r.status === "CANCELED") return "canceled";
+  if (r.kind === "timer" || r.kind === "signal") return "waiting";
+  return "running";
+}
+
+const pct = (x: number) => `${(x * 100).toFixed(3)}%`;
+
+/**
+ * The run's steps on a shared time axis: a thin "queued" bar from scheduled
+ * to started, a solid bar while it ran, red ticks for failed attempts and a
+ * "now" line for open runs. Long runs can zoom to the last day or hour.
+ */
+export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: Step[]; pending: PendingActivity[]; stepLink: (seq: number) => string }) {
+  const live = isOpen(run.status);
+  const now = useNow(live ? 5_000 : 60_000);
+  const [win, setWin] = useState<WindowKey>("all");
+  const [hover, setHover] = useState<{ row: number; x: number } | null>(null);
+
+  const failures = useEvents(run.workflow_id, run.run_id, { types: ["ActivityAttemptFailed"], limit: MAX_FAILURES, order: "desc" }, live);
+  const failureEvents = failures.data?.events ?? [];
+  const truncated = !!failures.data?.next;
+  const cap = failures.data?.attempt_event_cap;
+
+  const runSpan = (run.closed_at ? Date.parse(run.closed_at) : now) - Date.parse(run.created_at);
+  const windows = WINDOWS.filter((w) => w.ms === null || w.ms < runSpan * 0.9);
+  const active = windows.find((w) => w.value === win) ?? windows[0];
+
+  // More tick labels on wider charts: roughly one per 120px of track.
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [trackWidth, setTrackWidth] = useState(700);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setTrackWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const maxTicks = Math.max(3, Math.min(16, Math.floor(trackWidth / 120)));
+  const layout = useMemo(
+    () => buildGantt({ steps, failures: failureEvents, runStart: run.created_at, runEnd: run.closed_at, now, window: active.ms, maxTicks }),
+    [steps, failureEvents, run.created_at, run.closed_at, now, active.ms, maxTicks],
+  );
+  const pendingBySeq = useMemo(() => new Map(pending.map((p) => [p.seq, p])), [pending]);
+  const rows = layout.rows.slice(0, MAX_ROWS);
+  const span = layout.end - layout.start;
+  const thinned = rows.some((r) => attemptsThinned(pendingBySeq.get(r.seq)?.attempt ?? r.attempt, cap));
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3">
+        {windows.length > 1 ? (
+          <Segmented label="Time window" value={active.value} onChange={(v) => setWin(v)} options={windows.map((w) => ({ value: w.value, label: w.label }))} />
+        ) : (
+          <span className="text-xs text-muted-foreground">Whole run · {formatDuration(span)}</span>
+        )}
+        <Legend />
+      </div>
+
+      <div className="relative px-4 pb-4 pt-2" onMouseLeave={() => setHover(null)}>
+        {/* Axis */}
+        <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-[13rem_minmax(0,1fr)] @[85rem]:grid-cols-[18rem_minmax(0,1fr)]">
+          <div className="hidden sm:block" />
+          <div ref={trackRef} className="relative h-7 border-b" aria-hidden>
+            {layout.ticks.map((t, i) => (
+              <span
+                key={t.at}
+                className={cn(
+                  "absolute bottom-1 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground",
+                  // Keep the edge labels inside the track; drop crowded middles on phones.
+                  t.x > 0.85 ? "-translate-x-full" : t.x > 0.08 ? "-translate-x-1/2" : "",
+                  i % 2 === 1 && "max-sm:hidden",
+                )}
+                style={{ left: pct(t.x) }}
+              >
+                {t.label}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <ol className="mt-1" aria-label="Steps on a time axis">
+          {rows.map((r, i) => {
+            const p = pendingBySeq.get(r.seq);
+            const tone = toneOf(r, p);
+            const Icon = KIND_ICON[r.kind] ?? Zap;
+            // started_at is the latest attempt's start. For a step that retried, the
+            // whole span since it was scheduled is "trying", so the bar starts there.
+            const retried = (p?.attempt ?? r.attempt) > 1 || r.retries.length > 0 || r.retriesBefore > 0;
+            const barStart = retried ? r.scheduled : (r.started ?? r.scheduled);
+            const step = steps.find((s) => s.seq === r.seq);
+            return (
+              <li key={r.seq} className="grid grid-cols-1 items-center gap-x-3 border-b border-dashed border-border/70 py-1.5 last:border-b-0 sm:grid-cols-[13rem_minmax(0,1fr)] @[85rem]:grid-cols-[18rem_minmax(0,1fr)]">
+                <Link to={stepLink(r.seq)} className="flex min-w-0 items-center gap-1.5 text-xs hover:text-primary">
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="font-mono text-[11px] text-muted-foreground">#{r.seq}</span>
+                  <span className="min-w-0 truncate font-mono font-medium">{r.name || r.kind}</span>
+                  {(p?.attempt ?? r.attempt) > 1 && (
+                    <span className="shrink-0 font-mono text-[10px] text-warning">×{formatNumber(p?.attempt ?? r.attempt)}</span>
+                  )}
+                </Link>
+                <div
+                  className="relative h-6 rounded-sm bg-muted/40 @[85rem]:h-7 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  tabIndex={0}
+                  aria-label={`${r.name} ${step ? STEP_LABEL[step.status] : ""}`}
+                  onFocus={() => setHover({ row: i, x: (barStart + r.end) / 2 })}
+                  onBlur={() => setHover(null)}
+                  onMouseMove={(ev) => {
+                    const box = ev.currentTarget.getBoundingClientRect();
+                    setHover({ row: i, x: (ev.clientX - box.left) / box.width });
+                  }}
+                >
+                  {layout.ticks.map((t) => (
+                    <span key={t.at} aria-hidden className="absolute inset-y-0 w-px bg-border/60" style={{ left: pct(t.x) }} />
+                  ))}
+                  {/* Queued: scheduled -> started. */}
+                  {!retried && r.started !== null && r.started > r.scheduled && (
+                    <span
+                      aria-hidden
+                      className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-slate/40"
+                      style={{ left: pct(r.scheduled), width: `max(2px, ${pct(r.started - r.scheduled)})` }}
+                    />
+                  )}
+                  {/* Ran (or waits): started -> closed/now. */}
+                  <span
+                    aria-hidden
+                    className={cn("absolute inset-y-1 rounded-[4px]", FILL[tone], r.open && tone === "running" && "animate-pulse motion-reduce:animate-none")}
+                    style={{ left: pct(barStart), width: `max(3px, ${pct(r.end - barStart)})` }}
+                  />
+                  {r.retries.map((f) => (
+                    <span
+                      key={`${f.attempt}-${f.at}`}
+                      aria-hidden
+                      className="absolute inset-y-0 w-[2px] -translate-x-1/2 rounded-full bg-destructive ring-1 ring-card"
+                      style={{ left: pct(f.x) }}
+                    />
+                  ))}
+                  {layout.now !== null && (
+                    <span aria-hidden className="absolute -inset-y-1.5 w-0 border-l-2 border-dashed border-thread" style={{ left: pct(layout.now) }} />
+                  )}
+                  {hover?.row === i && (
+                    <RowTip r={r} step={step} p={p} x={hover.x} />
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+
+        {rows.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No steps in this time window.</p>}
+        <div className="mt-3 space-y-1 text-[11px] text-muted-foreground">
+          {layout.now !== null && (
+            <p>
+              <span className="mr-1 inline-block h-3 w-0 border-l-2 border-dashed border-thread align-middle" /> now · axis from{" "}
+              {formatDateTime(layout.start)} to {formatDateTime(layout.end)}
+            </p>
+          )}
+          {layout.rows.length > MAX_ROWS && <p>Showing the first {MAX_ROWS} of {formatNumber(layout.rows.length)} steps. Zoom in, or use the list view.</p>}
+          {truncated && <p>Retry ticks show the latest {formatNumber(MAX_FAILURES)} failed attempts.</p>}
+          {thinned && <p>{thinnedAttemptsNote(failures.data?.attempt_event_cap)}</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function RowTip({ r, step, p, x }: { r: GanttRow; step?: Step; p?: PendingActivity; x: number }) {
+  const multi = (p?.attempt ?? r.attempt) > 1;
+  return (
+    <div
+      role="tooltip"
+      className={cn(
+        "pointer-events-none absolute top-7 z-20 w-72 max-w-full rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lift max-sm:!left-0 max-sm:!translate-x-0",
+        x > 0.55 ? "-translate-x-full" : "",
+      )}
+      style={{ left: pct(Math.min(1, Math.max(0, x))) }}
+    >
+      <p className="mb-1.5 truncate font-mono font-semibold">
+        #{r.seq} {r.name}
+      </p>
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+        <dt className="text-muted-foreground">Status</dt>
+        <dd>{p?.state === "RETRY_WAIT" ? "Waiting to retry" : step ? STEP_LABEL[step.status] : r.status}</dd>
+        <dt className="text-muted-foreground">Scheduled</dt>
+        <dd className="tabular-nums">{shortDateTime(step?.scheduled_at)}</dd>
+        <dt className="text-muted-foreground">{multi ? "Last started" : "Started"}</dt>
+        <dd className="tabular-nums">{shortDateTime(step?.started_at)}</dd>
+        <dt className="text-muted-foreground">Closed</dt>
+        <dd className="tabular-nums">{step?.closed_at ? shortDateTime(step.closed_at) : "Still open"}</dd>
+        {step && (
+          <>
+            <dt className="text-muted-foreground">Took</dt>
+            <dd className="tabular-nums">
+              {formatDuration((step.closed_at ? Date.parse(step.closed_at) : Date.now()) - Date.parse(multi ? step.scheduled_at : (step.started_at ?? step.scheduled_at)))}
+              {step.closed_at ? "" : " so far"}
+            </dd>
+          </>
+        )}
+        <dt className="text-muted-foreground">Attempts</dt>
+        <dd className="tabular-nums">{p ? formatAttempts(p.attempt, p.max_attempts) : formatNumber(r.attempt || 1)}</dd>
+        {(r.retries.length > 0 || r.retriesBefore > 0) && (
+          <>
+            <dt className="text-muted-foreground">Failures recorded</dt>
+            <dd className="tabular-nums">
+              {formatNumber(r.retries.length)} here{r.retriesBefore ? `, ${formatNumber(r.retriesBefore)} earlier` : ""}
+            </dd>
+          </>
+        )}
+        {p?.state === "RETRY_WAIT" && (
+          <>
+            <dt className="text-muted-foreground">Next retry</dt>
+            <dd>
+              <Countdown to={p.next_attempt_at ?? p.ready_at} />
+            </dd>
+          </>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+function Legend() {
+  const items: { label: string; swatch: string }[] = [
+    { label: "Queued", swatch: "h-1 bg-slate/40" },
+    { label: "Running", swatch: "h-2.5 bg-info" },
+    { label: "Waiting to retry", swatch: `h-2.5 ${FILL.retry}` },
+    { label: "Timer / waiting", swatch: "h-2.5 bg-thread/70" },
+    { label: "Completed", swatch: "h-2.5 bg-success" },
+    { label: "Failed", swatch: "h-2.5 bg-destructive" },
+    { label: "Canceled", swatch: "h-2.5 bg-warning" },
+  ];
+  return (
+    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground" aria-label="Legend">
+      {items.map((it) => (
+        <li key={it.label} className="flex items-center gap-1.5">
+          <span className={cn("inline-block w-4 rounded-sm", it.swatch)} aria-hidden />
+          {it.label}
+        </li>
+      ))}
+      <li className="flex items-center gap-1.5">
+        <span className="inline-block h-3 w-[2px] rounded-full bg-destructive" aria-hidden />
+        Failed attempt
+      </li>
+    </ul>
+  );
+}

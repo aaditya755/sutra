@@ -8,8 +8,9 @@
 // one NOTIFY), so a burst is picked up by a chain that stops at the first empty
 // claim. Waking every waiter instead made each new task cost one claim query per
 // idle poller, which saturated Postgres under load (capacity test, 2026-11-18).
-// A shared periodic recheck per queue also catches delayed tasks (retries with backoff) and
-// any missed notification, so a lost wake-up costs latency, never a task.
+// Delayed tasks (retries with backoff) are announced with their ready time and woken
+// exactly then (delayed.go). A shared periodic recheck per queue still catches any
+// missed notification, so a lost wake-up costs latency, never a task.
 package matcher
 
 import (
@@ -32,6 +33,13 @@ type Matcher struct {
 
 	mu      sync.Mutex
 	waiters map[string][]*waiter // per key, oldest first
+
+	// Delayed wake-ups (see delayed.go).
+	now            func() time.Time
+	dmu            sync.Mutex
+	delayed        wakeHeap
+	lastDelayed    map[string]time.Time
+	delayedChanged chan struct{}
 }
 
 // waiter is one poll waiting for a key. woken has room for one signal.
@@ -41,7 +49,8 @@ type waiter struct {
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Matcher {
-	return &Matcher{pool: pool, log: log, recheck: time.Second, waiters: map[string][]*waiter{}}
+	return &Matcher{pool: pool, log: log, recheck: time.Second, waiters: map[string][]*waiter{},
+		now: time.Now, lastDelayed: map[string]time.Time{}, delayedChanged: make(chan struct{}, 1)}
 }
 
 // Key builds the notify key for a queue.
@@ -170,6 +179,7 @@ func (m *Matcher) runRechecks(ctx context.Context) {
 // It reconnects on errors until ctx ends.
 func (m *Matcher) Listen(ctx context.Context) {
 	go m.runRechecks(ctx)
+	go m.runDelayed(ctx)
 	for ctx.Err() == nil {
 		if err := m.listenOnce(ctx); err != nil && ctx.Err() == nil {
 			m.log.Warn("task listener lost; reconnecting", "error", err)
@@ -197,6 +207,6 @@ func (m *Matcher) listenOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		m.wake(n.Payload)
+		m.notify(n.Payload)
 	}
 }

@@ -43,6 +43,12 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 | `sutra_archived_runs_total` | counter | `result` | Closed runs moved out of Postgres. `result` is `ok` or `error`. |
 | `sutra_archiver_last_success_timestamp_seconds` | gauge | none | When the archiver last finished a pass with no errors. |
 
+### Usage
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_usage_flush_errors_total` | counter | none | Failed writes of usage counts to Postgres. The counts are kept and tried again on the next flush. See [Usage](../concepts/usage.md#how-counts-are-saved). |
+
 ### Queues and runs (from the database, same on every replica)
 
 | Name | Type | Labels | Meaning |

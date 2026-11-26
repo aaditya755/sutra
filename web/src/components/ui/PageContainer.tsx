@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 
-export type PageWidth = "md" | "lg" | "xl" | "full";
+export type PageWidth = "md" | "lg" | "xl" | "wide" | "full";
 
 const WIDTH_CLASSES: Record<PageWidth, string> = {
   md: "max-w-4xl", // forms
   lg: "max-w-6xl", // lists & detail pages
   xl: "max-w-7xl", // dashboards
+  wide: "max-w-[136rem]", // data-dense pages that should use big screens (run detail, usage, overview)
   full: "max-w-none",
 };
 

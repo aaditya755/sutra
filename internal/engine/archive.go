@@ -22,6 +22,7 @@ type ArchivedDoc struct {
 	Run     api.Run      `json:"run"`
 	Steps   []api.Step   `json:"steps"`
 	Signals []api.Signal `json:"signals"`
+	Events  []api.Event  `json:"events,omitempty"`
 }
 
 // ArchiveExpired scans eligible runs in bounded pages. Failed runs remain in
@@ -92,6 +93,9 @@ func (e *Engine) archiveOne(ctx context.Context, r *store.RunRow) (string, error
 		doc.Steps = append(doc.Steps, st)
 	}
 	if doc.Signals, err = e.DB.AllSignals(ctx, r.RunID); err != nil {
+		return "", err
+	}
+	if doc.Events, err = e.DB.AllEvents(ctx, r.RunID); err != nil {
 		return "", err
 	}
 	for i := range doc.Signals {

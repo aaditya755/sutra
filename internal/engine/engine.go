@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,6 +46,8 @@ type Engine struct {
 	Log               *slog.Logger
 	WorkflowTaskLease time.Duration
 	Payloads          *payload.Store // nil = keep every payload inline
+	// UsageFlushInterval is how often usage counts are written (shown on the usage page).
+	UsageFlushInterval time.Duration
 
 	knownNS sync.Map // namespaces this replica already made sure exist
 }
@@ -72,6 +75,9 @@ func (e *Engine) put(ctx context.Context, ns string, b []byte) ([]byte, error) {
 	out, err := e.Payloads.Put(ctx, ns, b)
 	if errors.Is(err, payload.ErrTooLarge) {
 		return nil, errf(CodePayloadTooLarge, "payload of %d bytes is over the limit", len(b))
+	}
+	if err == nil && payload.IsRef(out) {
+		e.DB.Usage.Add(ns, api.UsagePayloadBytesOffloaded, int64(len(b)))
 	}
 	return out, err
 }
@@ -187,10 +193,43 @@ func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow)
 	if err := tx.InsertRun(ctx, run); err != nil {
 		return err
 	}
+	tx.AddEvent(startedEvent(run))
+	if run.ParentRunID != nil {
+		tx.Count(run.NS, api.UsageChildWorkflowsStarted, 1)
+	} else {
+		tx.Count(run.NS, api.UsageWorkflowsStarted, 1)
+	}
 	if run.Status == api.StatusRunning {
 		return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 	}
 	return nil
+}
+
+// startedEvent describes a new run (client start, schedule, child or continue-as-new).
+func startedEvent(run *store.RunRow) store.Event {
+	d := map[string]any{"workflow_type": run.WorkflowType, "queue": run.Queue, "status": run.Status, "input_bytes": len(run.Input)}
+	if run.ParentRunID != nil {
+		d["parent_run_id"] = run.ParentRunID.String()
+	}
+	if run.ScheduleID != nil {
+		d["schedule_id"] = *run.ScheduleID
+	}
+	if run.ContinuedFrom != nil {
+		d["continued_from"] = run.ContinuedFrom.String()
+	}
+	if run.RequestID != nil {
+		d["request_id"] = *run.RequestID
+	}
+	if run.ConcurrencyKey != nil {
+		d["concurrency_key"] = *run.ConcurrencyKey
+	}
+	if run.Priority != 0 {
+		d["priority"] = run.Priority
+	}
+	if len(run.Tags) > 0 {
+		d["tags"] = run.Tags
+	}
+	return store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowStarted, Details: d}
 }
 
 func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.StartWorkflowRequest) error {
@@ -240,8 +279,23 @@ func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow,
 		reqID = &requestID
 	}
 	inserted, err := tx.InsertSignal(ctx, run.RunID, name, payload, reqID)
-	if err != nil || !inserted || run.Status != api.StatusRunning {
+	if err != nil || !inserted {
 		return err // !inserted: a retried call; already stored
+	}
+	if name == api.CancelSignal {
+		var reason string
+		_ = json.Unmarshal(payload, &reason)
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowCancelRequested, Details: map[string]any{"reason": reason}})
+	} else {
+		d := map[string]any{"name": name, "payload_bytes": len(payload)}
+		if requestID != "" {
+			d["request_id"] = requestID
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventSignalReceived, Details: d})
+		tx.Count(run.NS, api.UsageSignals, 1)
+	}
+	if run.Status != api.StatusRunning {
+		return nil // a QUEUED run keeps the signal until it starts
 	}
 	return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 }
@@ -284,6 +338,7 @@ func (e *Engine) RetryTask(ctx context.Context, ns, workflowID, expectedRun stri
 		if err != nil {
 			return err
 		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskRetryRequested})
 		return tx.RetryWorkflowTaskNow(ctx, ns, run.Queue, run.RunID)
 	})
 }
@@ -326,8 +381,9 @@ func (e *Engine) GetRun(ctx context.Context, ns, workflowID, runID string) (*sto
 // ---- closing runs ----
 
 type closeOpts struct {
-	keepSlot   bool // continue-as-new: the next run takes over the concurrency slot
-	skipParent bool // don't report to the parent (continue-as-new, or the parent is closing us)
+	keepSlot   bool           // continue-as-new: the next run takes over the concurrency slot
+	skipParent bool           // don't report to the parent (continue-as-new, or the parent is closing us)
+	details    map[string]any // extra facts for the close event
 }
 
 // closeRun closes a run and applies every consequence in the same transaction:
@@ -335,11 +391,29 @@ type closeOpts struct {
 // learns the result, and its concurrency slot goes to the next QUEUED run.
 func (e *Engine) closeRun(ctx context.Context, tx *store.Tx, run *store.RunRow, status string, result []byte, failure *api.Error, o closeOpts) error {
 	wasRunning := run.Status == api.StatusRunning
-	if err := tx.SetRunClosed(ctx, run.RunID, status, result, failure); err != nil {
+	abandonedActivities, abandonedTimers, err := tx.SetRunClosed(ctx, run.RunID, status, result, failure)
+	if err != nil {
 		return err
 	}
 	metrics.RunsClosed.WithLabelValues(status).Inc()
 	run.Status = status
+	closed := map[string]any{"result_bytes": len(result)}
+	if failure != nil {
+		closed["error"] = store.ErrDetail(failure)
+	}
+	if !wasRunning {
+		closed["was_queued"] = true
+	}
+	if abandonedActivities > 0 {
+		closed["abandoned_activities"] = abandonedActivities
+	}
+	if abandonedTimers > 0 {
+		closed["abandoned_timers"] = abandonedTimers
+	}
+	for k, v := range o.details {
+		closed[k] = v
+	}
+	tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: closedEventType[status], Details: closed})
 
 	children, err := tx.OpenChildren(ctx, run.RunID)
 	if err != nil {
@@ -385,6 +459,12 @@ func (e *Engine) closeRun(ctx context.Context, tx *store.Tx, run *store.RunRow, 
 				return err
 			}
 			if changed {
+				evType := api.EventChildWorkflowCompleted
+				d := map[string]any{"child_workflow_id": run.WorkflowID, "child_run_id": run.RunID.String(), "status": status}
+				if stepErr != nil {
+					evType, d["error"] = api.EventChildWorkflowFailed, store.ErrDetail(stepErr)
+				}
+				tx.AddEvent(store.Event{NS: parent.NS, RunID: parent.RunID, Type: evType, Seq: run.ParentSeq, Details: d})
 				if err := tx.EnqueueWorkflowTask(ctx, parent.NS, parent.Queue, parent.RunID); err != nil {
 					return err
 				}
@@ -420,11 +500,20 @@ func (e *Engine) promote(ctx context.Context, tx *store.Tx, ns, key string) erro
 		if err := tx.SetRunStatus(ctx, r.RunID, api.StatusRunning); err != nil {
 			return err
 		}
+		tx.AddEvent(store.Event{NS: r.NS, RunID: r.RunID, Type: api.EventWorkflowDequeued, Details: map[string]any{"concurrency_key": key}})
 		if err := tx.EnqueueWorkflowTask(ctx, r.NS, r.Queue, r.RunID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+var closedEventType = map[string]string{
+	api.StatusCompleted:      api.EventWorkflowCompleted,
+	api.StatusFailed:         api.EventWorkflowFailed,
+	api.StatusCanceled:       api.EventWorkflowCanceled,
+	api.StatusTerminated:     api.EventWorkflowTerminated,
+	api.StatusContinuedAsNew: api.EventWorkflowContinuedAsNew,
 }
 
 // ---- small helpers ----

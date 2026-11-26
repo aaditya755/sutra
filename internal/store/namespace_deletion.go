@@ -97,7 +97,9 @@ func (db *DB) FinishNamespaceDeletion(ctx context.Context, ns string) error {
 			`DELETE FROM schedules WHERE ns = $1`,
 			`DELETE FROM api_keys WHERE ns = $1`,
 			`DELETE FROM archived_runs WHERE ns = $1`,
-			`DELETE FROM runs WHERE ns = $1`, // cascades to steps, signals and tasks
+			`DELETE FROM runs WHERE ns = $1`, // cascades to steps, signals, tasks and events
+			`DELETE FROM usage_daily WHERE ns = $1`,
+			`DELETE FROM namespace_storage WHERE ns = $1`,
 			`DELETE FROM queues WHERE ns = $1`,
 			`DELETE FROM concurrency_groups WHERE ns = $1`,
 			`UPDATE namespaces SET deleted_at = now() WHERE name = $1`,

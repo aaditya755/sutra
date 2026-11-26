@@ -120,3 +120,37 @@ export function formatNumber(n: number | null | undefined): string {
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? word : many}`;
 }
+
+/** Bytes as "512 B", "1.4 KB", "3.2 MB", "1.1 GB" (1 KB = 1024 B). */
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return "—";
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ["KB", "MB", "GB", "TB", "PB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+/**
+ * Time left until a moment, for a live countdown: "45s", "4m 12s", "1h 29m",
+ * "3d 4h". Seconds show only under an hour, where they still matter.
+ */
+export function formatCountdown(ms: number): string {
+  if (!Number.isFinite(ms)) return "—";
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** "214 / ∞" - the attempt and the limit (0 = unlimited). */
+export function formatAttempts(attempt: number, max: number): string {
+  return `${attempt.toLocaleString()} / ${max > 0 ? max.toLocaleString() : "∞"}`;
+}

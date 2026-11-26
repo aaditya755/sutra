@@ -27,12 +27,14 @@ func (e *Engine) FireDueTimers(ctx context.Context, batch int) (int, error) {
 			return err
 		}
 		ids := make([]uuid.UUID, 0, len(locked))
+		nsOf := make(map[uuid.UUID]string, len(locked))
 		for id, r := range locked {
 			if r.Status == api.StatusRunning {
 				ids = append(ids, id)
+				nsOf[id] = r.NS
 			}
 		}
-		fired, err := tx.FireDueTimers(ctx, ids)
+		fired, err := tx.FireDueTimers(ctx, ids, nsOf)
 		if err != nil {
 			return err
 		}
@@ -77,6 +79,14 @@ func (e *Engine) ReapExpiredLeases(ctx context.Context, batch int) (int, error) 
 			processed = task
 			if task.Kind == "workflow" {
 				e.Log.Info("workflow task lease expired", "workflow_id", run.WorkflowID, "run_id", run.RunID, "attempt", task.Attempt)
+				if task.LeaseToken != nil && tx.RecordAttempt(task.Attempt) {
+					d := map[string]any{"task": run.TaskCount + 1}
+					if task.ClaimedAt != nil {
+						d["started_at"] = *task.ClaimedAt
+					}
+					tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskTimedOut, Attempt: store.Ptr(task.Attempt),
+						Worker: store.StrPtr(task.LeaseOwner), Details: d})
+				}
 				return tx.RequeueTask(ctx, task, 0, true)
 			}
 			return e.failActivityAttempt(ctx, tx, run, task, nil)

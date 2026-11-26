@@ -10,7 +10,7 @@ function WorkflowDetailPage() {
   useDocumentTitle(`Workflow ${wid}`);
 
   return (
-    <PageContainer width="xl">
+    <PageContainer width="wide">
       <WorkflowDetailView key={`${wid}:${runId ?? ""}`} workflowId={wid} runId={runId} />
     </PageContainer>
   );

@@ -127,7 +127,7 @@ func TestNamespaceDeletion(t *testing.T) {
 	})
 	expect("DELETE", root, adminKey, confirmation, 200)
 	expect("POST", "/api/v1/namespaces", adminKey, api.Namespace{Name: ns, RetentionDays: 30}, 409)
-	for _, tbl := range []string{"api_keys", "runs", "tasks", "schedules", "queues", "concurrency_groups", "archived_runs"} {
+	for _, tbl := range []string{"api_keys", "runs", "tasks", "schedules", "queues", "concurrency_groups", "archived_runs", "usage_daily", "namespace_storage"} {
 		var n int
 		if err := db.QueryRow(bg, "SELECT count(*) FROM "+tbl+" WHERE ns=$1", ns).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s count = %d, err = %v", tbl, n, err)

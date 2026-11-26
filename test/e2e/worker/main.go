@@ -200,6 +200,34 @@ func SignalWF(ctx sutra.Context, in SignalIn) ([]int, error) {
 	return got, nil
 }
 
+// WebhookIn mirrors import-service's webhook workflow: an init step, then a POST
+// that keeps failing and retries (by default forever, like Temporal's unlimited policy).
+type WebhookIn struct {
+	InitialMS int    `json:"initial_ms"`
+	MaxMS     int    `json:"max_ms"`
+	MaxTries  int    `json:"max_tries"`
+	Queue     string `json:"queue"` // "" = the workflow's queue
+}
+
+func WebhookWF(ctx sutra.Context, in WebhookIn) (string, error) {
+	if _, err := sutra.ExecuteActivity[string](ctx, "InitWebhook", StepIn{Step: "init-webhook"}, sutra.ActivityOptions{StartToClose: 10 * time.Second}).Get(ctx); err != nil {
+		return "", err
+	}
+	return sutra.ExecuteActivity[string](ctx, "PostWebhookData", FailIn{Type: "WebhookDown"}, sutra.ActivityOptions{
+		Queue: in.Queue, StartToClose: 10 * time.Second,
+		RetryPolicy: &sutra.RetryPolicy{InitialInterval: time.Duration(in.InitialMS) * time.Millisecond, BackoffCoefficient: 2,
+			MaxInterval: time.Duration(in.MaxMS) * time.Millisecond, MaxAttempts: in.MaxTries},
+	}).Get(ctx)
+}
+
+// PanicTwiceWF panics in its first two workflow-task attempts, then works.
+func PanicTwiceWF(ctx sutra.Context, _ struct{}) (string, error) {
+	if info := sutra.GetWorkflowInfo(ctx); info.TaskAttempt <= 2 {
+		panic(fmt.Sprintf("boom on task attempt %d", info.TaskAttempt))
+	}
+	return "survived", nil
+}
+
 // VersionWF: variant "b" adds a Sleep before the activity, which does not match runs started by variant "a".
 func VersionWF(ctx sutra.Context, _ struct{}) (string, error) {
 	opts := sutra.ActivityOptions{StartToClose: 10 * time.Second}
@@ -412,6 +440,10 @@ func main() {
 	sutra.RegisterWorkflow(w, "SlowCodeWF", SlowCodeWF)
 	sutra.RegisterWorkflow(w, "BigWF", BigWF)
 	sutra.RegisterActivity(w, "Echo", Echo)
+	sutra.RegisterActivity(w, "InitWebhook", Step)
+	sutra.RegisterActivity(w, "PostWebhookData", Fail)
+	sutra.RegisterWorkflow(w, "WebhookWF", WebhookWF)
+	sutra.RegisterWorkflow(w, "PanicTwiceWF", PanicTwiceWF)
 	fmt.Println("ready")
 	w.Run(sutra.InterruptCh())
 }

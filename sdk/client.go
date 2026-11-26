@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -284,6 +285,91 @@ func (c *Client) History(ctx context.Context, workflowID, runID string) (*api.Hi
 	}
 	_, err := c.t.do(ctx, http.MethodGet, p, nil, &h)
 	return &h, err
+}
+
+// EventsOptions selects a page of a run's event history.
+type EventsOptions struct {
+	RunID  string   // "" = the newest run
+	Cursor string   // from a previous page's Next
+	Limit  int      // 1..1000 (default 100)
+	Desc   bool     // newest first
+	Types  []string // only these event types
+}
+
+// Events returns one page of a run's event history (see docs/concepts/event-history.md).
+func (c *Client) Events(ctx context.Context, workflowID string, o EventsOptions) (*api.EventsResponse, error) {
+	q := url.Values{}
+	if o.RunID != "" {
+		q.Set("run_id", o.RunID)
+	}
+	if o.Cursor != "" {
+		q.Set("cursor", o.Cursor)
+	}
+	if o.Limit > 0 {
+		q.Set("limit", fmt.Sprint(o.Limit))
+	}
+	if o.Desc {
+		q.Set("order", "desc")
+	}
+	if len(o.Types) > 0 {
+		q.Set("type", strings.Join(o.Types, ","))
+	}
+	var out api.EventsResponse
+	_, err := c.t.do(ctx, http.MethodGet, c.path("/workflows/%s/events", url.PathEscape(workflowID))+"?"+q.Encode(), nil, &out)
+	return &out, err
+}
+
+// AllEvents reads every event of a run, oldest first.
+func (c *Client) AllEvents(ctx context.Context, workflowID, runID string) ([]api.Event, error) {
+	var out []api.Event
+	o := EventsOptions{RunID: runID, Limit: 1000}
+	for {
+		page, err := c.Events(ctx, workflowID, o)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Events...)
+		if page.Next == "" {
+			return out, nil
+		}
+		o.Cursor = page.Next
+	}
+}
+
+// PendingActivities returns the run's unfinished activities: state, attempt, next retry, last failure and worker.
+func (c *Client) PendingActivities(ctx context.Context, workflowID, runID string) ([]api.PendingActivity, error) {
+	p := c.path("/workflows/%s/pending-activities", url.PathEscape(workflowID))
+	if runID != "" {
+		p += "?run_id=" + url.QueryEscape(runID)
+	}
+	var out api.PendingActivitiesResponse
+	_, err := c.t.do(ctx, http.MethodGet, p, nil, &out)
+	return out.PendingActivities, err
+}
+
+// RunSummary returns the run header: what it waits on now, its size and its actions.
+func (c *Client) RunSummary(ctx context.Context, workflowID, runID string) (*api.RunSummary, error) {
+	p := c.path("/workflows/%s/summary", url.PathEscape(workflowID))
+	if runID != "" {
+		p += "?run_id=" + url.QueryEscape(runID)
+	}
+	var out api.RunSummary
+	_, err := c.t.do(ctx, http.MethodGet, p, nil, &out)
+	return &out, err
+}
+
+// Usage returns daily usage for the client's namespace between two UTC dates (YYYY-MM-DD; "" = this month).
+func (c *Client) Usage(ctx context.Context, from, to string) (*api.UsageResponse, error) {
+	q := url.Values{}
+	if from != "" {
+		q.Set("from", from)
+	}
+	if to != "" {
+		q.Set("to", to)
+	}
+	var out api.UsageResponse
+	_, err := c.t.do(ctx, http.MethodGet, c.path("/usage")+"?"+q.Encode(), nil, &out)
+	return &out, err
 }
 
 // WorkflowFailedError is returned by WorkflowRun.Get when the run did not complete.

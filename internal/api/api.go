@@ -56,6 +56,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("GET "+p+"/workflows", read, h.listWorkflows)
 	r("GET "+p+"/workflows/{wid}", read, h.getWorkflow)
 	r("GET "+p+"/workflows/{wid}/history", read, h.getHistory)
+	r("GET "+p+"/workflows/{wid}/events", read, h.listEvents)
+	r("GET "+p+"/workflows/{wid}/summary", read, h.runSummary)
+	r("GET "+p+"/workflows/{wid}/pending-activities", read, h.runPendingActivities)
+	r("GET "+p+"/pending-activities", read, h.namespacePendingActivities)
+	r("GET "+p+"/usage", read, h.usage)
 	r("GET "+p+"/workflows/{wid}/steps/{seq}", read, h.getStep)
 	r("GET "+p+"/workflows/{wid}/runs", read, h.listRunsOfWorkflow)
 	r("GET "+p+"/workflows/{wid}/children", read, h.listChildren)
@@ -281,10 +286,14 @@ func (h *Handler) getHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := api.HistoryResponse{Run: run.API(), Steps: make([]api.Step, 0, len(steps))}
 	if summary && run.Open() {
-		out.PendingActivities, err = h.Engine.DB.PendingActivities(r.Context(), run.RunID)
+		list, err := h.Engine.DB.PendingActivitiesOf(r.Context(), run.RunID)
 		if err != nil {
 			h.writeErr(w, err)
 			return
+		}
+		out.PendingActivities = make(map[int]api.PendingActivity, len(list))
+		for _, p := range list {
+			out.PendingActivities[p.Seq] = p
 		}
 	}
 	if summary {

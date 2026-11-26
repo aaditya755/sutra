@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -88,6 +90,13 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 		if err := tx.FinishTaskBookkeeping(ctx, run.RunID, n, req.SeenSteps, req.SeenSignals); err != nil {
 			return err
 		}
+		d := map[string]any{"task": n, "commands": len(req.Commands), "scheduled_at": task.ReadyAt}
+		if task.ClaimedAt != nil {
+			d["started_at"] = *task.ClaimedAt
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskCompleted, Attempt: store.Ptr(task.Attempt),
+			Worker: store.StrPtr(task.LeaseOwner), Details: d})
+		tx.Count(run.NS, api.UsageWorkflowTasks, 1)
 		for _, c := range req.Commands {
 			if !run.Open() {
 				return errf(CodeBadRequest, "commands after the workflow closed")
@@ -116,13 +125,33 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if c.Activity == nil || c.Activity.Queue == "" || c.Name == "" {
 			return errf(CodeBadRequest, "schedule_activity needs name and activity.queue")
 		}
-		return tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity)
+		if err := tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity); err != nil {
+			return err
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventActivityScheduled, Seq: store.Ptr(c.Seq),
+			Details: activityScheduledDetails(c)})
+		return nil
 
 	case api.CmdStartTimer:
-		return tx.InsertTimerStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Duration.D())
+		if err := tx.InsertTimerStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Duration.D()); err != nil {
+			return err
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventTimerStarted, Seq: store.Ptr(c.Seq),
+			Details: map[string]any{"name": c.Name, "duration": c.Duration.D().String()}})
+		tx.Count(run.NS, api.UsageTimers, 1)
+		return nil
 
 	case api.CmdRecordLocal:
-		return tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindLocal, c.Name, c.Output, c.Error, nil, n)
+		if err := tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindLocal, c.Name, c.Output, c.Error, nil, n); err != nil {
+			return err
+		}
+		d := map[string]any{"name": c.Name, "output_bytes": len(c.Output)}
+		if c.Error != nil {
+			d["error"] = store.ErrDetail(c.Error)
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventLocalStepRecorded, Seq: store.Ptr(c.Seq), Details: d})
+		tx.Count(run.NS, api.UsageLocalSteps, 1)
+		return nil
 
 	case api.CmdConsumeSignal:
 		name, payload, err := tx.ConsumeSignal(ctx, run.RunID, c.SignalID, c.Seq)
@@ -132,7 +161,12 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 			return err
 		}
 		id := c.SignalID
-		return tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindSignal, name, payload, nil, &id, n)
+		if err := tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindSignal, name, payload, nil, &id, n); err != nil {
+			return err
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventSignalConsumed, Seq: store.Ptr(c.Seq),
+			Details: map[string]any{"name": name, "signal_id": id}})
+		return nil
 
 	case api.CmdCancelActivity, api.CmdCancelTimer:
 		return e.cancelStep(ctx, tx, run, c.Seq)
@@ -149,13 +183,23 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if err != nil || !child.Open() {
 			return ignoreNotFound(err)
 		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventChildWorkflowCancelRequested, Seq: store.Ptr(c.Seq),
+			Details: map[string]any{"child_workflow_id": child.WorkflowID, "child_run_id": child.RunID.String()}})
 		return e.requestCancel(ctx, tx, child, "parent canceled the child")
 
 	case api.CmdSetVersion:
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventVersionRecorded, Details: map[string]any{"change_id": c.Name, "version": c.Version}})
 		return tx.SetRunVersion(ctx, run.RunID, c.Name, c.Version)
 	case api.CmdSetTags:
+		keys := make([]string, 0, len(c.Tags))
+		for k := range c.Tags {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventTagsUpdated, Details: map[string]any{"keys": keys}})
 		return tx.SetRunTags(ctx, run.RunID, c.Tags)
 	case api.CmdSetState:
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventStateUpdated, Details: map[string]any{"bytes": len(c.Output)}})
 		return tx.SetRunState(ctx, run.RunID, c.Output)
 
 	case api.CmdCompleteWorkflow:
@@ -188,12 +232,21 @@ func (e *Engine) cancelStep(ctx context.Context, tx *store.Tx, run *store.RunRow
 		return err
 	}
 	if task.Kind == "activity" && task.LeaseToken != nil {
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventActivityCancelRequested, Seq: store.Ptr(seq),
+			Attempt: store.Ptr(task.Attempt), Worker: store.StrPtr(task.LeaseOwner)})
 		return tx.RequestStepCancel(ctx, run.RunID, seq)
 	}
 	if err := tx.DeleteTask(ctx, task.ID); err != nil {
 		return err
 	}
-	_, err = tx.CloseStepIfOpen(ctx, run.RunID, seq, api.StepCanceled, nil, &api.Error{Type: "Canceled", Message: "canceled by the workflow"})
+	changed, err := tx.CloseStepIfOpen(ctx, run.RunID, seq, api.StepCanceled, nil, &api.Error{Type: "Canceled", Message: "canceled by the workflow"})
+	if changed {
+		t := api.EventActivityCanceled
+		if task.Kind == "timer" {
+			t = api.EventTimerCanceled
+		}
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: t, Seq: store.Ptr(seq), Details: map[string]any{"before_start": true}})
+	}
 	return err
 }
 
@@ -211,10 +264,13 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 		if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, nil); err != nil {
 			return err
 		}
-		if _, err := tx.CloseStepIfOpen(ctx, parent.RunID, c.Seq, api.StepFailed, nil, &api.Error{Type: "ChildAlreadyStarted",
-			Message: "a workflow with ID " + strconv.Quote(c.Child.WorkflowID) + " is already running", NonRetryable: true}); err != nil {
+		startErr := &api.Error{Type: "ChildAlreadyStarted",
+			Message: "a workflow with ID " + strconv.Quote(c.Child.WorkflowID) + " is already running", NonRetryable: true}
+		if _, err := tx.CloseStepIfOpen(ctx, parent.RunID, c.Seq, api.StepFailed, nil, startErr); err != nil {
 			return err
 		}
+		tx.AddEvent(store.Event{NS: parent.NS, RunID: parent.RunID, Type: api.EventChildWorkflowStartFailed, Seq: store.Ptr(c.Seq),
+			Details: map[string]any{"child_workflow_id": c.Child.WorkflowID, "workflow_type": c.Name, "error": store.ErrDetail(startErr)}})
 		return tx.EnqueueWorkflowTask(ctx, parent.NS, parent.Queue, parent.RunID)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
@@ -229,22 +285,28 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 	if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, &child.RunID); err != nil {
 		return err
 	}
+	tx.AddEvent(store.Event{NS: parent.NS, RunID: parent.RunID, Type: api.EventChildWorkflowStarted, Seq: store.Ptr(c.Seq),
+		Details: map[string]any{"child_workflow_id": child.WorkflowID, "child_run_id": child.RunID.String(), "workflow_type": c.Name, "queue": queue}})
 	return e.createRun(ctx, tx, child)
 }
 
 // continueAsNew closes the run and starts a fresh run with the same workflow ID and a
 // new input. It keeps the concurrency slot, the parent link and unread signals.
 func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.RunRow, input json.RawMessage) error {
-	if err := e.closeRun(ctx, tx, run, api.StatusContinuedAsNew, nil, nil, closeOpts{keepSlot: true, skipParent: true}); err != nil {
+	nextID := uuid.New()
+	if err := e.closeRun(ctx, tx, run, api.StatusContinuedAsNew, nil, nil, closeOpts{keepSlot: true, skipParent: true,
+		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": len(input)}}); err != nil {
 		return err
 	}
-	next := &store.RunRow{RunID: uuid.New(), NS: run.NS, WorkflowID: run.WorkflowID, WorkflowType: run.WorkflowType,
+	next := &store.RunRow{RunID: nextID, NS: run.NS, WorkflowID: run.WorkflowID, WorkflowType: run.WorkflowType,
 		Queue: run.Queue, Status: api.StatusRunning, Input: input, Tags: run.Tags, ConcurrencyKey: run.ConcurrencyKey,
 		Priority: run.Priority, ParentRunID: run.ParentRunID, ParentSeq: run.ParentSeq, ParentClosePolicy: run.ParentClosePolicy,
 		ContinuedFrom: &run.RunID}
 	if err := tx.InsertRun(ctx, next); err != nil {
 		return err
 	}
+	tx.AddEvent(startedEvent(next))
+	tx.Count(next.NS, api.UsageContinueAsNew, 1)
 	if err := tx.MoveUnconsumedSignals(ctx, run.RunID, next.RunID); err != nil {
 		return err
 	}
@@ -276,7 +338,16 @@ func (e *Engine) FailWorkflowTask(ctx context.Context, ns string, taskID int64, 
 		e.Log.Warn("workflow task failed", "ns", ns, "workflow_id", run.WorkflowID, "run_id", run.RunID,
 			"attempt", task.Attempt, "error", failure.Error())
 		metrics.WorkflowTasks.WithLabelValues(failure.Type).Inc()
-		return tx.RequeueTask(ctx, task, WorkflowTaskBackoff(task.Attempt), true)
+		delay := WorkflowTaskBackoff(task.Attempt)
+		if tx.RecordAttempt(task.Attempt) {
+			d := map[string]any{"error": store.ErrDetail(&failure), "retry_in_ms": delay.Milliseconds(), "task": run.TaskCount + 1}
+			if task.ClaimedAt != nil {
+				d["started_at"] = *task.ClaimedAt
+			}
+			tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskFailed, Attempt: store.Ptr(task.Attempt),
+				Worker: store.StrPtr(task.LeaseOwner), Details: d})
+		}
+		return tx.RequeueTask(ctx, task, delay, true)
 	})
 }
 
@@ -349,6 +420,7 @@ func (e *Engine) CompleteActivity(ctx context.Context, ns string, taskID int64, 
 		if err := tx.DeleteTask(ctx, task.ID); err != nil {
 			return err
 		}
+		tx.AddEvent(attemptEvent(run, task, api.EventActivityCompleted, map[string]any{"output_bytes": len(req.Output)}))
 		metrics.Activities.WithLabelValues("completed").Inc()
 		return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 	})
@@ -381,7 +453,14 @@ func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *sto
 		if err := tx.DeleteTask(ctx, task.ID); err != nil {
 			return err
 		}
-		_, err := tx.CloseStepIfOpen(ctx, run.RunID, task.Seq, api.StepCanceled, nil, &api.Error{Type: "Canceled", Message: "canceled by the workflow"})
+		changed, err := tx.CloseStepIfOpen(ctx, run.RunID, task.Seq, api.StepCanceled, nil, &api.Error{Type: "Canceled", Message: "canceled by the workflow"})
+		if changed {
+			d := map[string]any{}
+			if failure != nil {
+				d["error"] = store.ErrDetail(failure)
+			}
+			tx.AddEvent(attemptEvent(run, task, api.EventActivityCanceled, d))
+		}
 		metrics.Activities.WithLabelValues("canceled").Inc()
 		return err
 	}
@@ -408,6 +487,10 @@ func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *sto
 		if err := tx.MarkStepRetrying(ctx, run.RunID, task.Seq, failure); err != nil {
 			return err
 		}
+		if tx.RecordAttempt(task.Attempt) {
+			tx.AddEvent(attemptEvent(run, task, api.EventActivityAttemptFailed, map[string]any{
+				"error": store.ErrDetail(failure), "retry_in_ms": delay.Milliseconds(), "next_attempt_at": now.Add(delay)}))
+		}
 		metrics.Activities.WithLabelValues("retried").Inc()
 		return tx.RequeueTask(ctx, task, delay, true)
 	}
@@ -417,6 +500,11 @@ func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *sto
 	if err := tx.DeleteTask(ctx, task.ID); err != nil {
 		return err
 	}
+	final := api.EventActivityFailed
+	if strings.HasSuffix(failure.Type, "Timeout") {
+		final = api.EventActivityTimedOut
+	}
+	tx.AddEvent(attemptEvent(run, task, final, map[string]any{"error": store.ErrDetail(failure)}))
 	metrics.Activities.WithLabelValues("failed").Inc()
 	return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 }
@@ -428,6 +516,45 @@ func (e *Engine) ReleaseTask(ctx context.Context, ns string, taskID int64, req a
 		return err
 	}
 	return leaseLost(e.DB.ReleaseTask(ctx, ns, taskID, token))
+}
+
+// attemptEvent describes the end of one activity attempt: who ran it and when it started.
+// A task that never started (e.g. its overall deadline passed while queued) has no worker.
+func attemptEvent(run *store.RunRow, task *store.TaskRow, typ string, d map[string]any) store.Event {
+	if d == nil {
+		d = map[string]any{}
+	}
+	worker := ""
+	if task.LeaseToken != nil {
+		worker = task.LeaseOwner
+		if task.ClaimedAt != nil {
+			d["started_at"] = *task.ClaimedAt
+		}
+	} else {
+		d["never_started"] = true
+	}
+	return store.Event{NS: run.NS, RunID: run.RunID, Type: typ, Seq: store.Ptr(task.Seq), Attempt: store.Ptr(task.Attempt),
+		Worker: store.StrPtr(worker), Details: d}
+}
+
+func activityScheduledDetails(c api.Command) map[string]any {
+	o := c.Activity
+	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": len(c.Input)}
+	if o.StartToClose.D() > 0 {
+		d["start_to_close"] = o.StartToClose.D().String()
+	}
+	if o.ScheduleToClose.D() > 0 {
+		d["schedule_to_close"] = o.ScheduleToClose.D().String()
+	}
+	if o.HeartbeatTimeout.D() > 0 {
+		d["heartbeat_timeout"] = o.HeartbeatTimeout.D().String()
+	}
+	max := 0
+	if o.RetryPolicy != nil {
+		max = o.RetryPolicy.MaxAttempts
+	}
+	d["max_attempts"] = max
+	return d
 }
 
 // lockRunAndTask locks the run (first, per the locking rule) and then the task,

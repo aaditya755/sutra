@@ -26,6 +26,7 @@ import (
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/internal/timers"
 	"github.com/debrajrout/sutra/internal/ui"
+	"github.com/debrajrout/sutra/internal/usage"
 )
 
 // Run starts the server and blocks until ctx is canceled, then shuts down gracefully:
@@ -49,7 +50,9 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if cfg.GCSBucket == "" {
 		log.Warn("SUTRA_GCS_BUCKET is not set: all payloads stay in Postgres (fine for dev, not for production)")
 	}
-	eng := &engine.Engine{DB: db, Log: log, WorkflowTaskLease: cfg.WorkflowTaskLease, Payloads: payloads}
+	db.History = store.HistoryOptions{Off: cfg.HistoryOff, MaxAttemptEvents: cfg.HistoryMaxAttemptEvents}
+	eng := &engine.Engine{DB: db, Log: log, WorkflowTaskLease: cfg.WorkflowTaskLease, Payloads: payloads,
+		UsageFlushInterval: cfg.UsageFlushInterval}
 	m := matcher.New(db.Pool, log)
 	checker := &auth.Checker{DB: db, Off: cfg.AuthOff, CacheTTL: cfg.AuthCacheTTL}
 	if cfg.AuthOff {
@@ -112,6 +115,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		func(c context.Context) { archiver.Run(c, eng, cfg.ArchiveInterval, log) },
 		eng.RunNamespaceDeletions,
 		func(c context.Context) { metrics.RunCollector(c, db, cfg.MetricsInterval, log) },
+		func(c context.Context) { usage.RunFlusher(c, db, cfg.UsageFlushInterval, log) },
+		func(c context.Context) { usage.RunStorage(c, db, cfg.StorageInterval, log) },
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); loop(bgCtx) }()
@@ -147,6 +152,12 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	stopBG()
 	wg.Wait()
+	// Write the last usage counts after every request has finished (RunFlusher has stopped).
+	fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer fcancel()
+	if _, ferr := db.FlushUsage(fctx); ferr != nil {
+		log.Warn("final usage flush failed; these counts are lost", "error", ferr, "pending", db.Usage.Pending())
+	}
 	return err
 }
 
