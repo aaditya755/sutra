@@ -498,6 +498,13 @@ func (e *Engine) failActivityAttempt(ctx context.Context, tx *store.Tx, run *sto
 	if err != nil {
 		return err
 	}
+	// When this attempt's deadline was the overall (schedule-to-close) deadline, the
+	// worker's StartToCloseTimeout is really the total time running out. Record it the
+	// same way the reaper would, so the result does not depend on who reports first.
+	if failure != nil && failure.Type == "StartToCloseTimeout" && task.ScheduleDeadline != nil &&
+		task.AttemptDeadline != nil && !task.AttemptDeadline.Before(*task.ScheduleDeadline) {
+		failure = &api.Error{Type: "ScheduleToCloseTimeout", Message: "activity exceeded its total time from scheduling", NonRetryable: true}
+	}
 	if failure == nil {
 		switch {
 		case task.ScheduleDeadline != nil && !task.ScheduleDeadline.After(now):
