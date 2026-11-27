@@ -25,7 +25,7 @@ the new landing page at http://localhost:7233/ui/.
 - Public guide and landing load from the embedded Docker build. The inline theme
   script was moved to `/ui/theme.js`; data fonts are allowed by `font-src`.
 
-Screenshots are in `web/screenshots/`: landing desktop/mobile, overview light/dark,
+Screenshots are in `web/screenshots/`: landing desktop/mobile, overview light/dark, (These older screenshots were removed on 2026-11-27; current ones are in `web/screenshots/diagnostics/`, `workflow-ops/` and `search-bulk/`.)
 timeline light/dark/mobile and completed crash demo on mobile.
 
 The landing animation library remains in its lazy route chunk (about 215 KB raw).

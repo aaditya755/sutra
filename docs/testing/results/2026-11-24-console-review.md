@@ -36,4 +36,4 @@ The regression test exercises full and summary reads, individual step lookup, st
 - A namespace-scoped worker key could read history and could not see the terminate action or open Settings. A simulated HTTP 503 on recent failures displayed an error instead of a healthy empty state.
 - Axe-core WCAG 2 A/AA and 2.1 A/AA checks reported zero automated violations on each of seven populated desktop views in light and dark themes. These checks cover the tested page states. Manual assistive-technology testing and hosted GKE verification remain open.
 
-[Desktop activity inspection](../../../web/screenshots/activity-inspection-desktop.png) · [Mobile activity inspection](../../../web/screenshots/activity-inspection-mobile.png)
+Screenshots from this review were removed on 2026-11-27; current console screenshots are in `web/screenshots/diagnostics/`, `workflow-ops/` and `search-bulk/`.

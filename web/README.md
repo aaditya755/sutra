@@ -124,7 +124,7 @@ The landing page and guide remain readable without a server connection.
 The saved theme is applied before first paint by `public/theme.js` (no inline script).
 `index.html` loads it as `/theme.js`; Vite adds the `/sutra-con/` base in both dev and build.
 
-Screenshots: `screenshots/landing-hero.png`, `landing-phone.png`,
+Screenshots: `screenshots/landing-hero.png`, `landing-phone.png`, (These older screenshots were removed on 2026-11-27; current ones are in `web/screenshots/diagnostics/`, `workflow-ops/` and `search-bulk/`.)
 `landing-guarantees.png`, `landing-demo.png`, `logo.png` and others in that folder.
 
 ## Interactive product overview

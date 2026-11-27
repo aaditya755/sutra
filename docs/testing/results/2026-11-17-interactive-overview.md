@@ -20,7 +20,7 @@ Expanded the public landing page, keeping backend execution and console routes u
   hop exercised in the browser. Large-payload trace selects the server after its
   first hop and updates the caption/inspector.
 - At 390px the journey, workflow lab and architecture fit with document scrollWidth
-  equal to innerWidth. Screenshots inspected at desktop and phone widths.
+  equal to innerWidth. Screenshots inspected at desktop and phone widths. (These older screenshots were removed on 2026-11-27; current ones are in `web/screenshots/diagnostics/`, `workflow-ops/` and `search-bulk/`.)
 - Reduced-motion browser emulation, followed by page reload: all GSAP trace paths
   are fully drawn (strokeDashoffset 0), keeping the explanation usable without motion.
 
