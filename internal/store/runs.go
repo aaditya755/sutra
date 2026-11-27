@@ -364,3 +364,9 @@ func (t *Tx) RunExists(ctx context.Context, runID uuid.UUID) (bool, error) {
 	err := t.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE run_id = $1)`, runID).Scan(&ok)
 	return ok, err
 }
+
+// SetRunsStatus sets the status of many runs in one statement.
+func (t *Tx) SetRunsStatus(ctx context.Context, runIDs []uuid.UUID, status string) error {
+	_, err := t.tx.Exec(ctx, `UPDATE runs SET status = $2, updated_at = now() WHERE run_id = ANY($1)`, runIDs, status)
+	return err
+}

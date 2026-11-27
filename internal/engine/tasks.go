@@ -97,9 +97,32 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskCompleted, Attempt: store.Ptr(task.Attempt),
 			Worker: store.StrPtr(task.LeaseOwner), Details: d})
 		tx.Count(run.NS, api.UsageWorkflowTasks, 1)
+		// Consecutive schedule_activity commands (a fan-out) are written together.
+		var acts []api.Command
+		flush := func() error {
+			if len(acts) == 0 {
+				return nil
+			}
+			err := e.scheduleActivities(ctx, tx, run, acts)
+			if store.IsUniqueViolation(err) {
+				err = errf(CodeConflict, "seq %d..%d: a step already exists in the journal", acts[0].Seq, acts[len(acts)-1].Seq)
+			}
+			acts = acts[:0]
+			return err
+		}
 		for _, c := range req.Commands {
 			if !run.Open() {
 				return errf(CodeBadRequest, "commands after the workflow closed")
+			}
+			if c.Kind == api.CmdScheduleActivity {
+				if c.Activity == nil || c.Activity.Queue == "" || c.Name == "" {
+					return errf(CodeBadRequest, "schedule_activity needs name and activity.queue")
+				}
+				acts = append(acts, c)
+				continue
+			}
+			if err := flush(); err != nil {
+				return err
 			}
 			if err := e.applyCommand(ctx, tx, run, c, n); err != nil {
 				if store.IsUniqueViolation(err) {
@@ -107,6 +130,9 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 				}
 				return err
 			}
+		}
+		if err := flush(); err != nil {
+			return err
 		}
 		if !run.Open() {
 			return nil // closing removed every task of the run
@@ -520,6 +546,22 @@ func (e *Engine) ReleaseTask(ctx context.Context, ns string, taskID int64, req a
 		return err
 	}
 	return leaseLost(e.DB.ReleaseTask(ctx, ns, taskID, token))
+}
+
+// scheduleActivities journals activities and queues their first attempts in one go.
+func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *store.RunRow, cmds []api.Command) error {
+	acts := make([]store.NewActivity, len(cmds))
+	for i, c := range cmds {
+		acts[i] = store.NewActivity{Seq: c.Seq, Name: c.Name, Input: c.Input, Opts: *c.Activity}
+	}
+	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts); err != nil {
+		return err
+	}
+	for _, c := range cmds {
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventActivityScheduled, Seq: store.Ptr(c.Seq),
+			Details: activityScheduledDetails(c)})
+	}
+	return nil
 }
 
 // attemptEvent describes the end of one activity attempt: who ran it and when it started.

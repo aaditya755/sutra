@@ -18,6 +18,11 @@ import (
 const (
 	maxDelayed  = 100_000
 	delayedSlop = 5 * time.Millisecond // merge wake-ups for one key closer than this
+	// wakeMargin: wake a little after the ready time. The database decides whether a
+	// task is ready (ready_at <= now()); a poller woken even a millisecond early finds
+	// nothing and would wait for the 1s recheck. The margin also covers small clock
+	// differences between server replicas and the database.
+	wakeMargin = 10 * time.Millisecond
 )
 
 type delayedWake struct {
@@ -52,7 +57,12 @@ func parsePayload(p string) (key string, at time.Time, delayed bool) {
 // notify handles one NOTIFY payload: wake now, or schedule a wake-up.
 func (m *Matcher) notify(payload string) {
 	key, at, delayed := parsePayload(payload)
-	if !delayed || !at.After(m.now().Add(delayedSlop)) {
+	if !delayed {
+		m.wake(key)
+		return
+	}
+	at = at.Add(wakeMargin)
+	if !at.After(m.now()) {
 		m.wake(key)
 		return
 	}

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 
@@ -55,53 +57,102 @@ func (e *Engine) FireDueTimers(ctx context.Context, batch int) (int, error) {
 	return woken, err
 }
 
+// reapParallel is how many runs the reaper handles at once. A crashed worker can leave
+// hundreds of leases expiring together; one transaction per task, one after another,
+// is slow when the database is a network hop away.
+const reapParallel = 8
+
 // ReapExpiredLeases handles tasks whose worker stopped heartbeating or ran past its deadline.
 // Workflow tasks are handed out again; activity attempts count as a timeout and follow the retry policy.
+// Tasks are grouped by run and runs are handled in parallel; the tasks of one run are
+// handled one after another, so they never compete for the run's lock.
 func (e *Engine) ReapExpiredLeases(ctx context.Context, batch int) (int, error) {
 	expired, err := e.DB.ExpiredLeases(ctx, batch)
-	if err != nil {
+	if err != nil || len(expired) == 0 {
 		return 0, err
 	}
-	n := 0
+	byRun := map[uuid.UUID][]store.ExpiredTask{}
+	var order []uuid.UUID
 	for _, x := range expired {
-		var processed *store.TaskRow
-		err := e.DB.InTx(ctx, func(tx *store.Tx) error {
-			processed = nil // InTx can retry a deadlock. Count only a committed result.
-			locked, err := tx.TryLockRuns(ctx, []uuid.UUID{x.RunID})
-			if err != nil || len(locked) == 0 {
-				return err // someone else is working on this run; try next round
-			}
-			run := locked[x.RunID]
-			task, err := tx.LockExpiredTask(ctx, x.ID)
-			if errors.Is(err, store.ErrNotFound) {
-				return nil // finished or heartbeated meanwhile
-			} else if err != nil {
-				return err
-			}
-			processed = task
-			if task.Kind == "workflow" {
-				e.Log.Info("workflow task lease expired", "workflow_id", run.WorkflowID, "run_id", run.RunID, "attempt", task.Attempt)
-				if task.LeaseToken != nil && tx.RecordAttempt(task.Attempt) {
-					d := map[string]any{"task": run.TaskCount + 1}
-					if task.ClaimedAt != nil {
-						d["started_at"] = *task.ClaimedAt
-					}
-					tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskTimedOut, Attempt: store.Ptr(task.Attempt),
-						Worker: store.StrPtr(task.LeaseOwner), Details: d})
-				}
-				return tx.RequeueTask(ctx, task, 0, true)
-			}
-			return e.failActivityAttempt(ctx, tx, run, task, nil)
-		})
-		if err != nil {
-			return n, err
+		if _, ok := byRun[x.RunID]; !ok {
+			order = append(order, x.RunID)
 		}
-		if processed != nil {
-			n++
-			if processed.LeaseToken != nil {
-				metrics.LeasesExpired.WithLabelValues(processed.Kind).Inc()
-			}
-		}
+		byRun[x.RunID] = append(byRun[x.RunID], x)
 	}
-	return n, nil
+	var (
+		mu       sync.Mutex
+		n        int
+		firstErr error
+		next     atomic.Int64
+		wg       sync.WaitGroup
+	)
+	for range min(reapParallel, len(order)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(order) || ctx.Err() != nil {
+					return
+				}
+				for _, x := range byRun[order[i]] {
+					done, err := e.reapOne(ctx, x)
+					mu.Lock()
+					if done {
+						n++
+					}
+					if err != nil && firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					if err != nil {
+						break // the next pass picks the run up again
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return n, firstErr
+}
+
+// reapOne handles one expired task in its own transaction. It returns whether the
+// task was handled (false when another replica or a late heartbeat got there first).
+func (e *Engine) reapOne(ctx context.Context, x store.ExpiredTask) (bool, error) {
+	var processed *store.TaskRow
+	err := e.DB.InTx(ctx, func(tx *store.Tx) error {
+		processed = nil // InTx can retry a deadlock. Count only a committed result.
+		locked, err := tx.TryLockRuns(ctx, []uuid.UUID{x.RunID})
+		if err != nil || len(locked) == 0 {
+			return err // someone else is working on this run; try next round
+		}
+		run := locked[x.RunID]
+		task, err := tx.LockExpiredTask(ctx, x.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil // finished or heartbeated meanwhile
+		} else if err != nil {
+			return err
+		}
+		processed = task
+		if task.Kind == "workflow" {
+			e.Log.Info("workflow task lease expired", "workflow_id", run.WorkflowID, "run_id", run.RunID, "attempt", task.Attempt)
+			if task.LeaseToken != nil && tx.RecordAttempt(task.Attempt) {
+				d := map[string]any{"task": run.TaskCount + 1}
+				if task.ClaimedAt != nil {
+					d["started_at"] = *task.ClaimedAt
+				}
+				tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskTimedOut, Attempt: store.Ptr(task.Attempt),
+					Worker: store.StrPtr(task.LeaseOwner), Details: d})
+			}
+			return tx.RequeueTask(ctx, task, 0, true)
+		}
+		return e.failActivityAttempt(ctx, tx, run, task, nil)
+	})
+	if err != nil || processed == nil {
+		return false, err
+	}
+	if processed.LeaseToken != nil {
+		metrics.LeasesExpired.WithLabelValues(processed.Kind).Inc()
+	}
+	return true, nil
 }

@@ -151,7 +151,7 @@ func (t *Tx) RequeueTask(ctx context.Context, task *TaskRow, delay time.Duration
 	if err := t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
 		attempt_deadline = NULL, attempt = attempt + $2, ready_at = now() + ($3 * interval '1 millisecond'),
 		last_attempt_at = CASE WHEN $2 > 0 THEN now() ELSE last_attempt_at END
-		WHERE id = $1 RETURNING (extract(epoch FROM ready_at) * 1000)::bigint`, task.ID, inc, delay.Milliseconds()).Scan(&readyMS); err != nil {
+		WHERE id = $1 RETURNING ceil(extract(epoch FROM ready_at) * 1000)::bigint`, task.ID, inc, delay.Milliseconds()).Scan(&readyMS); err != nil {
 		return notFound(err)
 	}
 	if delay <= 0 {

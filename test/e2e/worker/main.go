@@ -269,6 +269,73 @@ func TimeoutParentWF(ctx sutra.Context, in TimeoutParentIn) (string, error) {
 	return "child completed", nil
 }
 
+// FanOutIn: start Count activities at once (one workflow task schedules them all).
+// Every Every-th activity goes to Queue2 (if set), to test fan-out across queues.
+type FanOutIn struct {
+	Count   int    `json:"count"`
+	SleepMS int    `json:"sleep_ms"`
+	Queue2  string `json:"queue2"`
+	Every   int    `json:"every"`
+	Timer   bool   `json:"timer"` // also start a timer in the same workflow task
+}
+
+// FanOutWF schedules Count activities in one workflow task, then waits for all of them.
+// It returns the number of distinct results, which must equal Count.
+func FanOutWF(ctx sutra.Context, in FanOutIn) (int, error) {
+	futures := make([]sutra.Future[string], in.Count)
+	for i := range in.Count {
+		opts := sutra.ActivityOptions{StartToClose: time.Minute, RetryPolicy: &sutra.RetryPolicy{InitialInterval: 100 * time.Millisecond}}
+		if in.Queue2 != "" && in.Every > 0 && i%in.Every == 0 {
+			opts.Queue = in.Queue2
+		}
+		futures[i] = sutra.ExecuteActivity[string](ctx, "Echo", fmt.Sprintf("item-%d", i), opts)
+	}
+	var timer sutra.Future[struct{}]
+	if in.Timer {
+		timer = sutra.NewTimer(ctx, 200*time.Millisecond)
+	}
+	seen := map[string]bool{}
+	for i, f := range futures {
+		v, err := f.Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if v != fmt.Sprintf("item-%d", i) {
+			return 0, sutra.NewNonRetryableError("WrongResult", "activity %d returned %q", i, v)
+		}
+		seen[v] = true
+	}
+	if in.Timer {
+		if _, err := timer.Get(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return len(seen), nil
+}
+
+type ParallelLongIn struct {
+	Count     int `json:"count"`
+	Seconds   int `json:"seconds"`
+	HBTimeout int `json:"hb_timeout_ms"`
+}
+
+// ParallelLongWF runs Count heartbeating activities at once (to test many leases
+// expiring together when a worker dies).
+func ParallelLongWF(ctx sutra.Context, in ParallelLongIn) (int, error) {
+	futures := make([]sutra.Future[string], in.Count)
+	for i := range in.Count {
+		futures[i] = sutra.ExecuteActivity[string](ctx, "Long", LongIn{Seconds: in.Seconds}, sutra.ActivityOptions{
+			StartToClose: 10 * time.Minute, HeartbeatTimeout: time.Duration(in.HBTimeout) * time.Millisecond,
+			RetryPolicy: &sutra.RetryPolicy{InitialInterval: 100 * time.Millisecond}})
+	}
+	for _, f := range futures {
+		if _, err := f.Get(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return in.Count, nil
+}
+
 // VersionWF: variant "b" adds a Sleep before the activity, which does not match runs started by variant "a".
 func VersionWF(ctx sutra.Context, _ struct{}) (string, error) {
 	opts := sutra.ActivityOptions{StartToClose: 10 * time.Second}
@@ -490,6 +557,8 @@ func main() {
 	sutra.RegisterWorkflow(w, "ReportWF", ReportWF)
 	sutra.RegisterWorkflow(w, "LoopWF", LoopWF)
 	sutra.RegisterWorkflow(w, "TimeoutParentWF", TimeoutParentWF)
+	sutra.RegisterWorkflow(w, "FanOutWF", FanOutWF)
+	sutra.RegisterWorkflow(w, "ParallelLongWF", ParallelLongWF)
 	fmt.Println("ready")
 	w.Run(sutra.InterruptCh())
 }

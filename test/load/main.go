@@ -111,7 +111,11 @@ func main() {
 	run("L11", l11)
 	run("L12", l12)
 	run("L13", l13)
-	run("L14", l14) // search + bulk operations (search_bulk.go)
+	run("L14", l14)
+	run("B1", b1)
+	run("B2", b2)
+	run("B3", b3)
+	run("B4", b4) // search + bulk operations (search_bulk.go)
 	run("C", capacity)
 	run("L9", openRunsScenario)
 

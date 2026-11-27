@@ -75,3 +75,27 @@ func TestDelayedOrderingAndMerge(t *testing.T) {
 		t.Fatal("a past ready time must wake at once")
 	}
 }
+
+// A task ready a moment from now must not wake a poller before it is ready: the
+// database would say "not ready" and the poller would wait for the 1s recheck.
+func TestDelayedNeverWakesEarly(t *testing.T) {
+	m := New(nil, nil)
+	m.recheck = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go m.runDelayed(ctx)
+	for _, ahead := range []time.Duration{time.Millisecond, 3 * time.Millisecond, 20 * time.Millisecond} {
+		key := Key("ns", "q-"+ahead.String(), "activity")
+		w := m.register(key)
+		ready := time.Now().Add(ahead)
+		m.notify(key + "|" + strconv.FormatInt(ready.UnixMilli()+1, 10)) // the server rounds up
+		select {
+		case <-w.woken:
+			if time.Now().Before(ready) {
+				t.Fatalf("woken %v before the ready time", time.Until(ready))
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("not woken for a task %v ahead", ahead)
+		}
+	}
+}

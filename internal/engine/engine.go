@@ -510,20 +510,20 @@ func (e *Engine) promote(ctx context.Context, tx *store.Tx, ns, key string) erro
 		return nil
 	}
 	next, err := tx.NextQueued(ctx, ns, key, free)
-	if err != nil {
+	if err != nil || len(next) == 0 {
 		return err
 	}
+	// One UPDATE and one INSERT for all of them: raising a limit can release thousands of runs.
+	ids := make([]uuid.UUID, len(next))
+	wake := make([]*store.RunRow, len(next))
 	for i := range next {
-		r := &next[i]
-		if err := tx.SetRunStatus(ctx, r.RunID, api.StatusRunning); err != nil {
-			return err
-		}
-		tx.AddEvent(store.Event{NS: r.NS, RunID: r.RunID, Type: api.EventWorkflowDequeued, Details: map[string]any{"concurrency_key": key}})
-		if err := tx.EnqueueWorkflowTask(ctx, r.NS, r.Queue, r.RunID); err != nil {
-			return err
-		}
+		ids[i], wake[i] = next[i].RunID, &next[i]
+		tx.AddEvent(store.Event{NS: next[i].NS, RunID: next[i].RunID, Type: api.EventWorkflowDequeued, Details: map[string]any{"concurrency_key": key}})
 	}
-	return nil
+	if err := tx.SetRunsStatus(ctx, ids, api.StatusRunning); err != nil {
+		return err
+	}
+	return tx.EnqueueWorkflowTasks(ctx, wake)
 }
 
 var closedEventType = map[string]string{

@@ -133,6 +133,53 @@ func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID,
 	return t.notify(ctx, ns, opts.Queue, "activity")
 }
 
+// NewActivity is one activity to journal with InsertActivitySteps.
+type NewActivity struct {
+	Seq   int
+	Name  string
+	Input []byte
+	Opts  api.ActivityOptions
+}
+
+// InsertActivitySteps journals many activities of one run and queues their first
+// attempts: one INSERT for the steps, one for the tasks and one NOTIFY per queue,
+// instead of three statements per activity (a workflow that fans out to 1,000
+// activities commits in one round of statements).
+func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID, acts []NewActivity) error {
+	if len(acts) == 0 {
+		return nil
+	}
+	seqs := make([]int32, len(acts))
+	names := make([]string, len(acts))
+	inputs := make([][]byte, len(acts))
+	opts := make([]string, len(acts))
+	queues := make([]string, len(acts))
+	keys := map[string]bool{}
+	for i, a := range acts {
+		b, _ := json.Marshal(a.Opts)
+		seqs[i], names[i], inputs[i], opts[i], queues[i] = int32(a.Seq), a.Name, a.Input, string(b), a.Opts.Queue
+		keys[notifyKey(ns, a.Opts.Queue, "activity")] = true
+	}
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options)
+		SELECT $1, x.seq, 'activity', x.name, 'SCHEDULED', x.input, x.opts::jsonb
+		FROM unnest($2::int[], $3::text[], $4::bytea[], $5::text[]) AS x(seq, name, input, opts)`,
+		runID, seqs, names, inputs, opts); err != nil {
+		return err
+	}
+	// The per-row trigger fills schedule_deadline from the step inserted above.
+	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq)
+		SELECT $1, x.queue, 'activity', $2, x.seq FROM unnest($3::text[], $4::int[]) AS x(queue, seq) ORDER BY x.seq`,
+		ns, runID, queues, seqs); err != nil {
+		return err
+	}
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
+	}
+	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, k) FROM unnest($2::text[]) AS k`, NotifyChannel, list)
+	return err
+}
+
 // InsertTimerStep journals a timer and schedules it to fire after d.
 func (t *Tx) InsertTimerStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, d time.Duration) error {
 	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, fire_at)
