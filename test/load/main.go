@@ -36,7 +36,21 @@ var (
 	dbURL    = flag.String("db", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable", "sutra database (read-only checks)")
 	out      = flag.String("out", "", "append a markdown report to this file")
 	apiKey   = flag.String("key", "sutra_local_dev_admin_key", "API key")
+	// Running against a shared cluster (e.g. dev GKE):
+	nsFlag    = flag.String("ns", "", "run every scenario in this namespace (default: the key's namespace / per-scenario namespaces)")
+	chaosMode = flag.String("chaos", "compose", "compose = kill/restart the local Docker stack; external = an operator injects failures (kubectl, Cloud SQL)")
+	useLedger = flag.Bool("ledger", true, "workers write the e2e_ledger table (needs write access to -db)")
+	workerArg = flag.String("worker-bin", "", "prebuilt test worker binary (default: go build ./test/e2e/worker)")
+	stackName = flag.String("stack", "2 server replicas + nginx + Postgres 17 (Docker on a laptop)", "described in the report")
 )
+
+// scenarioNS is the namespace for a scenario that would otherwise make its own.
+func scenarioNS(def string) string {
+	if *nsFlag != "" {
+		return *nsFlag
+	}
+	return def
+}
 
 var (
 	client    *sutra.Client
@@ -51,20 +65,26 @@ func main() {
 	ctx := context.Background()
 	var err error
 	repoRoot, _ = os.Getwd()
-	client, err = sutra.NewClient(sutra.ClientOptions{URL: *url, APIKey: *apiKey})
+	client, err = sutra.NewClient(sutra.ClientOptions{URL: *url, APIKey: *apiKey, Namespace: scenarioNS("default")})
 	must(err)
 	db, err = pgxpool.New(ctx, *dbURL)
 	must(err)
-	must2(db.Exec(ctx, `CREATE TABLE IF NOT EXISTS e2e_ledger (id bigserial primary key, workflow_id text, step text,
-		attempt int, worker text, note text, at timestamptz default clock_timestamp())`))
-	dir, _ := os.MkdirTemp("", "sutra-load")
-	workerBin = filepath.Join(dir, "worker")
-	b := exec.Command("go", "build", "-o", workerBin, "./test/e2e/worker")
-	b.Stdout, b.Stderr = os.Stdout, os.Stderr
-	must(b.Run())
+	if *useLedger {
+		must2(db.Exec(ctx, `CREATE TABLE IF NOT EXISTS e2e_ledger (id bigserial primary key, workflow_id text, step text,
+			attempt int, worker text, note text, at timestamptz default clock_timestamp())`))
+	}
+	if *workerArg != "" {
+		workerBin = *workerArg
+	} else {
+		dir, _ := os.MkdirTemp("", "sutra-load")
+		workerBin = filepath.Join(dir, "worker")
+		b := exec.Command("go", "build", "-o", workerBin, "./test/e2e/worker")
+		b.Stdout, b.Stderr = os.Stdout, os.Stderr
+		must(b.Run())
+	}
 
-	fmt.Fprintf(&report, "\n## Load run %s\n\nworkers=%d processes, stack: 2 server replicas + nginx + Postgres 17 (Docker on a laptop)\n\n",
-		time.Now().Format("2006-01-02 15:04"), *workers)
+	fmt.Fprintf(&report, "\n## Load run %s\n\nworkers=%d processes, stack: %s\n\n",
+		time.Now().Format("2006-01-02 15:04"), *workers, *stackName)
 	ok := true
 	want := map[string]bool{}
 	for _, name := range strings.Split(*scenario, ",") {
@@ -527,7 +547,12 @@ func startWorkers(q string, count int) []*proc {
 
 func startWorker(q, name string, extraEnv ...string) *proc {
 	cmd := exec.Command(workerBin)
-	cmd.Env = append(os.Environ(), "SUTRA_URL="+*url, "LEDGER_DB="+*dbURL, "QUEUE="+q, "WORKER_NAME="+name)
+	ledgerDB := *dbURL
+	if !*useLedger {
+		ledgerDB = "off"
+	}
+	cmd.Env = append(os.Environ(), "SUTRA_URL="+*url, "LEDGER_DB="+ledgerDB, "QUEUE="+q, "WORKER_NAME="+name,
+		"SUTRA_API_KEY="+*apiKey, "SUTRA_NAMESPACE="+scenarioNS("default"))
 	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.Stderr = os.Stderr
 	must(cmd.Start())
@@ -547,6 +572,11 @@ func stopAll(ws []*proc) {
 }
 
 func compose(args ...string) {
+	if *chaosMode != "compose" {
+		// The operator injects failures on this stack; mark the moment in the log.
+		fmt.Printf("CHAOS-POINT %s %v (external: not run by the load tool)\n", time.Now().UTC().Format(time.RFC3339), args)
+		return
+	}
 	base := []string{"compose", "-f", "deploy/compose/docker-compose.yml", "-f", "deploy/compose/docker-compose.e2e.yml"}
 	if os.Getenv("COMPOSE_FILE") != "" { // capacity runs add pod-size limits (test/capacity/run.sh)
 		base = []string{"compose"}

@@ -36,6 +36,9 @@ func env(k, def string) string {
 // record writes a ledger row, retrying for up to 60s (the ledger shares the
 // Postgres that some tests restart).
 func record(ctx context.Context, wid, step string, attempt int, note string) {
+	if ledger == nil {
+		return
+	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		_, err := ledger.Exec(context.WithoutCancel(ctx), `INSERT INTO e2e_ledger (workflow_id, step, attempt, worker, note) VALUES ($1,$2,$3,$4,$5)`,
@@ -445,9 +448,11 @@ func BigWF(ctx sutra.Context, in string) (string, error) {
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	var err error
-	ledger, err = pgxpool.New(context.Background(), env("LEDGER_DB", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable"))
-	if err != nil {
-		panic(err)
+	// LEDGER_DB=off: no ledger (e.g. load tests against a shared cluster).
+	if l := env("LEDGER_DB", "host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable"); l != "off" {
+		if ledger, err = pgxpool.New(context.Background(), l); err != nil {
+			panic(err)
+		}
 	}
 	c, err := sutra.NewClient(sutra.ClientOptions{URL: env("SUTRA_URL", "http://localhost:7233"), Namespace: env("SUTRA_NAMESPACE", "default"),
 		APIKey: env("SUTRA_API_KEY", "sutra_local_dev_admin_key")})

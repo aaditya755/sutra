@@ -38,7 +38,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
-	if _, err := db.Migrate(ctx); err != nil {
+	// The database may be briefly unavailable at start (e.g. a Cloud SQL failover while
+	// pods roll). Keep trying for a while instead of exiting, so Kubernetes does not
+	// put the pod into a growing restart back-off.
+	if err := retryStartup(ctx, log, cfg.StartupDBWait, func() error { _, err := db.Migrate(ctx); return err }); err != nil {
 		return err
 	}
 
@@ -179,3 +182,23 @@ type statusWriter struct {
 }
 
 func (s *statusWriter) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
+
+// retryStartup runs fn until it succeeds, ctx ends, or wait has passed, sleeping
+// 1s, 2s, 4s ... (at most 10s) between tries.
+func retryStartup(ctx context.Context, log *slog.Logger, wait time.Duration, fn func() error) error {
+	deadline := time.Now().Add(wait)
+	delay := time.Second
+	for {
+		err := fn()
+		if err == nil || ctx.Err() != nil || time.Now().Add(delay).After(deadline) {
+			return err
+		}
+		log.Warn("database not ready at start; retrying", "error", err, "retry_in", delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 10*time.Second)
+	}
+}

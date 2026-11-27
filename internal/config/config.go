@@ -34,6 +34,7 @@ type Config struct {
 	HistoryMaxAttemptEvents int           // per-attempt events kept per step before thinning to every 100th
 	UsageFlushInterval      time.Duration // how often in-memory usage counts are written
 	StorageInterval         time.Duration // how often per-namespace storage is measured (0 = never)
+	StartupDBWait           time.Duration // how long the server keeps retrying the database at start
 }
 
 func Load() (Config, error) {
@@ -101,6 +102,7 @@ func Load() (Config, error) {
 		{"SUTRA_AUTH_CACHE_TTL", 30 * time.Second, &c.AuthCacheTTL},
 		{"SUTRA_USAGE_FLUSH_INTERVAL", 10 * time.Second, &c.UsageFlushInterval},
 		{"SUTRA_STORAGE_INTERVAL", time.Hour, &c.StorageInterval},
+		{"SUTRA_STARTUP_DB_WAIT", 2 * time.Minute, &c.StartupDBWait},
 	} {
 		if *d.dest, err = envDuration(d.key, d.def); err != nil {
 			return c, err

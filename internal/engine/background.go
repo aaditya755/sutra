@@ -38,11 +38,13 @@ func (e *Engine) FireDueTimers(ctx context.Context, batch int) (int, error) {
 		if err != nil {
 			return err
 		}
+		wake := make([]*store.RunRow, 0, len(fired))
 		for _, id := range fired {
-			r := locked[id]
-			if err := tx.EnqueueWorkflowTask(ctx, r.NS, r.Queue, r.RunID); err != nil {
-				return err
-			}
+			wake = append(wake, locked[id])
+		}
+		// One statement for the whole batch: a burst of timers firing together stays cheap.
+		if err := tx.EnqueueWorkflowTasks(ctx, wake); err != nil {
+			return err
 		}
 		woken = len(fired)
 		return nil

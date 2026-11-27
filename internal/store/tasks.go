@@ -88,6 +88,41 @@ func (t *Tx) EnqueueWorkflowTask(ctx context.Context, ns, queue string, runID uu
 	return t.notify(ctx, ns, queue, "workflow")
 }
 
+// EnqueueWorkflowTasks is EnqueueWorkflowTask for many runs at once (e.g. a burst of
+// timers firing): one INSERT for all runs and one NOTIFY per queue, instead of two
+// statements per run. Runs are inserted in run_id order so concurrent callers lock
+// task rows in the same order.
+func (t *Tx) EnqueueWorkflowTasks(ctx context.Context, runs []*RunRow) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	seen := make(map[uuid.UUID]bool, len(runs))
+	nss, queues := make([]string, 0, len(runs)), make([]string, 0, len(runs))
+	ids := make([]uuid.UUID, 0, len(runs))
+	keys := map[string]bool{}
+	for _, r := range runs {
+		if seen[r.RunID] {
+			continue
+		}
+		seen[r.RunID] = true
+		nss, queues, ids = append(nss, r.NS), append(queues, r.Queue), append(ids, r.RunID)
+		keys[notifyKey(r.NS, r.Queue, "workflow")] = true
+	}
+	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id)
+		SELECT x.ns, x.queue, 'workflow', x.run_id FROM unnest($1::text[], $2::text[], $3::uuid[]) AS x(ns, queue, run_id)
+		ORDER BY x.run_id
+		ON CONFLICT (run_id) WHERE kind = 'workflow'
+		DO UPDATE SET rerun = tasks.rerun OR tasks.lease_token IS NOT NULL`, nss, queues, ids); err != nil {
+		return err
+	}
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
+	}
+	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, k) FROM unnest($2::text[]) AS k`, NotifyChannel, list)
+	return err
+}
+
 // FinishWorkflowTask is called when a worker completes a workflow task.
 // If something new happened meanwhile (rerun), the task is queued again; otherwise it is removed.
 // The rerun flag is read from the row (not task), because commands applied in this

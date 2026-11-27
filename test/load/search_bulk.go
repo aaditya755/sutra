@@ -24,21 +24,22 @@ func l14(ctx context.Context) bool {
 }
 
 func l14Bulk(ctx context.Context) bool {
-	ns := fmt.Sprintf("load-l14-%d", time.Now().Unix())
+	ns := scenarioNS(fmt.Sprintf("load-l14-%d", time.Now().Unix()))
 	c, err := sutra.NewClient(sutra.ClientOptions{URL: *url, APIKey: *apiKey, Namespace: ns})
 	must(err)
-	q := "no-worker" // runs stay RUNNING: nothing polls this queue
+	q := "no-worker"                                     // runs stay RUNNING: nothing polls this queue
+	prefix := fmt.Sprintf("bulk-%d-", time.Now().Unix()) // own runs only, even in a shared namespace
 	t0 := time.Now()
 	var failed atomic.Int64
 	parallel(64, bulkRuns, func(k int) {
-		if _, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: fmt.Sprintf("bulk-%06d", k), Queue: q}, "SignalWF",
+		if _, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: fmt.Sprintf("%s%06d", prefix, k), Queue: q}, "SignalWF",
 			map[string]int{"count": 1}); err != nil {
 			failed.Add(1)
 		}
 	})
 	fmt.Printf("  started %d runs in %v (%d errors)\n", bulkRuns, time.Since(t0).Round(time.Millisecond), failed.Load())
 
-	f := &api.RunFilter{IDPrefix: "bulk-"}
+	f := &api.RunFilter{IDPrefix: prefix}
 	pv, err := c.PreviewBulkOperation(ctx, api.BulkPreviewRequest{Action: api.BulkActionTerminate, Filter: f})
 	must(err)
 	res, err := c.StartBulkOperation(ctx, api.CreateBulkOperationRequest{Action: api.BulkActionTerminate, Filter: f,
@@ -72,11 +73,11 @@ func l14Bulk(ctx context.Context) bool {
 
 	var terminated, open, double, zero, items, itemsDone int
 	must(db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'TERMINATED'), count(*) FILTER (WHERE status IN ('RUNNING', 'QUEUED'))
-		FROM runs WHERE ns = $1`, ns).Scan(&terminated, &open))
+		FROM runs WHERE ns = $1 AND workflow_id LIKE $2`, ns, prefix+"%").Scan(&terminated, &open))
 	// Exactly one close event per run (more = acted on twice, none = missed).
 	must(db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE n > 1), count(*) FILTER (WHERE n = 0) FROM (
 		SELECT r.run_id, (SELECT count(*) FROM run_events e WHERE e.run_id = r.run_id AND e.type = 'WorkflowTerminated') n
-		FROM runs r WHERE r.ns = $1) x`, ns).Scan(&double, &zero))
+		FROM runs r WHERE r.ns = $1 AND r.workflow_id LIKE $2) x`, ns, prefix+"%").Scan(&double, &zero))
 	must(db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'SUCCEEDED') FROM bulk_operation_items WHERE op_id = $1`,
 		res.Operation.ID).Scan(&items, &itemsDone))
 	rate := float64(op.Succeeded) / took.Seconds()
@@ -94,24 +95,25 @@ func l14Bulk(ctx context.Context) bool {
 }
 
 func l14Search(ctx context.Context) bool {
-	ns := fmt.Sprintf("load-l14s-%d", time.Now().Unix())
+	ns := scenarioNS(fmt.Sprintf("load-l14s-%d", time.Now().Unix()))
 	c, err := sutra.NewClient(sutra.ClientOptions{URL: *url, APIKey: *apiKey, Namespace: ns})
 	must(err)
+	seedPrefix := fmt.Sprintf("seed-%d-", time.Now().Unix()) // seeded rows only; cleanup never touches other runs
 	t0 := time.Now()
 	// Seed closed runs straight into the table (fast); a few open ones too.
 	must2(db.Exec(ctx, `INSERT INTO runs (run_id, ns, workflow_id, workflow_type, queue, status, created_at, closed_at, tags, task_error)
-		SELECT gen_random_uuid(), $1, 'order-' || (g % 1000) || '-' || g, 'Type' || (g % 20), 'queue-' || (g % 10),
+		SELECT gen_random_uuid(), $1, $3 || 'order-' || (g % 1000) || '-' || g, 'Type' || (g % 20), 'queue-' || (g % 10),
 			CASE WHEN g % 100 < 88 THEN 'COMPLETED' WHEN g % 100 < 92 THEN 'FAILED' WHEN g % 100 < 97 THEN 'RUNNING' ELSE 'TERMINATED' END,
 			now() - (($2 - g) * interval '10 seconds'),
 			CASE WHEN g % 100 < 92 OR g % 100 >= 97 THEN now() - (($2 - g) * interval '10 seconds') + (g % 600) * interval '1 second' END,
 			jsonb_build_object('org', 'org' || (g % 50)),
 			CASE WHEN g % 5000 = 0 THEN '{"type":"NonDeterminism","message":"seed"}'::jsonb END
-		FROM generate_series(1, $2) g`, ns, searchRows))
+		FROM generate_series(1, $2) g`, ns, searchRows, seedPrefix))
 	must2(db.Exec(ctx, `ANALYZE runs`))
 	fmt.Printf("  seeded %d runs in %v\n", searchRows, time.Since(t0).Round(time.Millisecond))
 	defer func() {
 		// Seeded rows have no tasks or steps; remove them so other scenarios and metrics don't see them.
-		must2(db.Exec(context.Background(), `DELETE FROM runs WHERE ns = $1`, ns))
+		must2(db.Exec(context.Background(), `DELETE FROM runs WHERE ns = $1 AND workflow_id LIKE $2`, ns, seedPrefix+"%"))
 	}()
 
 	day := time.Now().Add(-10 * 24 * time.Hour)
@@ -124,7 +126,7 @@ func l14Search(ctx context.Context) bool {
 		{"status=RUNNING,TERMINATED", sutra.ListOptions{SearchOptions: sutra.SearchOptions{Statuses: []string{"RUNNING", "TERMINATED"}}}},
 		{"type=Type9 & status=FAILED", sutra.ListOptions{Status: "FAILED", WorkflowType: "Type9"}},
 		{"queue=queue-3 oldest first", sutra.ListOptions{SearchOptions: sutra.SearchOptions{Queue: "queue-3", Order: api.OrderCreatedAsc}}},
-		{"id_prefix=order-77-", sutra.ListOptions{SearchOptions: sutra.SearchOptions{IDPrefix: "order-77-"}}},
+		{"id_prefix=<seed>order-77-", sutra.ListOptions{SearchOptions: sutra.SearchOptions{IDPrefix: seedPrefix + "order-77-"}}},
 		{"tag org=org7", sutra.ListOptions{Tags: map[string]string{"org": "org7"}}},
 		{"closed in one day, closed_desc", sutra.ListOptions{SearchOptions: sutra.SearchOptions{ClosedAfter: day, ClosedBefore: day.Add(24 * time.Hour), Order: api.OrderClosedDesc}}},
 		{"status=BLOCKED", sutra.ListOptions{SearchOptions: sutra.SearchOptions{Statuses: []string{"BLOCKED"}}}},

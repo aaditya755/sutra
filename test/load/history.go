@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,15 +13,15 @@ import (
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
-// attemptCap must match SUTRA_HISTORY_MAX_ATTEMPT_EVENTS of the stack under test
-// (5 in deploy/compose/docker-compose.e2e.yml).
-const attemptCap = 5
+// attemptCapFlag must match SUTRA_HISTORY_MAX_ATTEMPT_EVENTS of the stack under test
+// (5 in deploy/compose/docker-compose.e2e.yml; the server default is 50).
+var attemptCapFlag = flag.Int("attempt-cap", 5, "L10: the server's SUTRA_HISTORY_MAX_ATTEMPT_EVENTS")
 
 // recordedFailures is how many ActivityAttemptFailed events the server keeps for f failed attempts.
 func recordedFailures(f int) int {
-	n := min(f, attemptCap)
+	n := min(f, *attemptCapFlag)
 	for a := 100; a <= f; a += 100 {
-		if a > attemptCap {
+		if a > *attemptCapFlag {
 			n++
 		}
 	}
@@ -31,17 +32,25 @@ func recordedFailures(f int) int {
 // own namespace. Checks: the history cap holds for every step, history matches state,
 // pending-activity reads stay fast, and usage counts exactly match the attempts made.
 func l10(ctx context.Context) bool {
-	ns := fmt.Sprintf("load-l10-%d", time.Now().Unix())
+	ns := scenarioNS(fmt.Sprintf("load-l10-%d", time.Now().Unix()))
 	c, err := sutra.NewClient(sutra.ClientOptions{URL: *url, APIKey: *apiKey, Namespace: ns})
 	must(err)
-	q := "storm"
+	q := fmt.Sprintf("storm-%d", time.Now().Unix())
+	// In a shared namespace other scenarios' counts are in usage too: compare before/after.
+	var base *api.UsageResponse
+	if *nsFlag != "" {
+		time.Sleep(12 * time.Second) // earlier scenarios' counts reach usage_daily (10s flush)
+		var err error
+		base, err = c.Usage(ctx, "", "")
+		must(err)
+	}
 	ws := make([]*proc, *workers)
 	for i := range ws {
 		ws[i] = startWorker(q, fmt.Sprintf("w%d", i), "SUTRA_NAMESPACE="+ns)
 	}
 	const runs = 1000
 	const stormFor = 45 * time.Second
-	prefix := ns + "-"
+	prefix := q + "-"
 	var started atomic.Int64
 	parallel(64, runs, func(k int) {
 		if _, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: fmt.Sprintf("%s%d", prefix, k), Queue: q}, "WebhookWF",
@@ -76,7 +85,7 @@ func l10(ctx context.Context) bool {
 	// failed attempts. A step terminated mid-attempt has attempt-1 failures, otherwise attempt.
 	rows, err := db.Query(ctx, `SELECT s.attempt, (SELECT count(*) FROM run_events e WHERE e.run_id = s.run_id AND e.seq = s.seq
 			AND e.type = 'ActivityAttemptFailed')
-		FROM steps s JOIN runs r USING (run_id) WHERE r.ns = $1 AND s.kind = 'activity' AND s.name = 'PostWebhookData'`, ns)
+		FROM steps s JOIN runs r USING (run_id) WHERE r.ns = $1 AND r.workflow_id LIKE $2 AND s.kind = 'activity' AND s.name = 'PostWebhookData'`, ns, prefix+"%")
 	must(err)
 	var steps, badCap, maxAttempt, totalAttempts, totalEvents int
 	for rows.Next() {
@@ -94,26 +103,32 @@ func l10(ctx context.Context) bool {
 
 	// Usage: activity attempts counted == attempts started (steps.attempt summed, plus 1 InitWebhook per run).
 	var wantAttempts int64
-	must(db.QueryRow(ctx, `SELECT coalesce(sum(s.attempt), 0) FROM steps s JOIN runs r USING (run_id) WHERE r.ns = $1 AND s.kind = 'activity'`, ns).Scan(&wantAttempts))
+	must(db.QueryRow(ctx, `SELECT coalesce(sum(s.attempt), 0) FROM steps s JOIN runs r USING (run_id) WHERE r.ns = $1 AND r.workflow_id LIKE $2 AND s.kind = 'activity'`,
+		ns, prefix+"%").Scan(&wantAttempts))
 	var u *api.UsageResponse
+	attempts := func() int64 { return u.Totals[api.UsageActivityAttempts] - base.Totals[api.UsageActivityAttempts] }
+	starts := func() int64 { return u.Totals[api.UsageWorkflowsStarted] - base.Totals[api.UsageWorkflowsStarted] }
+	if base == nil {
+		base = &api.UsageResponse{Totals: map[string]int64{}}
+	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		u, err = c.Usage(ctx, "", "")
 		must(err)
-		if u.Totals[api.UsageActivityAttempts] == wantAttempts && u.Totals[api.UsageWorkflowsStarted] == runs || time.Now().After(deadline) {
+		if attempts() == wantAttempts && starts() == runs || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(time.Second)
 	}
-	usageOK := u.Totals[api.UsageActivityAttempts] == wantAttempts && u.Totals[api.UsageWorkflowsStarted] == runs
+	usageOK := attempts() == wantAttempts && starts() == runs
 	hok := historyConsistent(ctx, prefix)
 	ok := started.Load() == runs && steps == runs && badCap == 0 && usageOK && hok
 	status := map[bool]string{true: "PASS", false: "FAIL"}[ok]
 	fmt.Fprintf(&report, "### L10 retry storm (%d runs retrying forever for %.0fs) — %s\n\n", runs, span.Seconds(), status)
 	fmt.Fprintf(&report, "- failed attempts handled: %d (%.0f/s), highest attempt %d\n", totalAttempts-steps, float64(totalAttempts-steps)/span.Seconds(), maxAttempt)
-	fmt.Fprintf(&report, "- ActivityAttemptFailed events kept: %d (cap %d per step, then every 100th); steps breaking the cap: **%d**\n", totalEvents, attemptCap, badCap)
+	fmt.Fprintf(&report, "- ActivityAttemptFailed events kept: %d (cap %d per step, then every 100th); steps breaking the cap: **%d**\n", totalEvents, *attemptCapFlag, badCap)
 	fmt.Fprintf(&report, "- usage: activity_attempts %d (want %d), workflows_started %d (want %d)\n",
-		u.Totals[api.UsageActivityAttempts], wantAttempts, u.Totals[api.UsageWorkflowsStarted], runs)
+		attempts(), wantAttempts, starts(), runs)
 	fmt.Fprintf(&report, "- slowest read during the storm: namespace pending list %v, run summary %v\n\n", worstList.Round(time.Millisecond), worstSummary.Round(time.Millisecond))
 	return ok
 }
