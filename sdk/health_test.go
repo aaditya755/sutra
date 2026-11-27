@@ -2,6 +2,7 @@ package sutra
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/debrajrout/sutra/sdk/api"
 )
 
 func testWorker(t *testing.T, handler http.HandlerFunc, opts WorkerOptions) *Worker {
@@ -24,6 +27,9 @@ func testWorker(t *testing.T, handler http.HandlerFunc, opts WorkerOptions) *Wor
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil)) // the panics below are expected
 	}
 	w := NewWorker(c, "q", opts)
+	if opts.HealthStallAfter > 0 {
+		w.opts.HealthStallAfter = opts.HealthStallAfter // below the 2m floor, so tests stay fast
+	}
 	RegisterActivity(w, "noop", func(ctx context.Context, in string) (string, error) { return in, nil })
 	return w
 }
@@ -158,4 +164,83 @@ func TestRecoverTaskReportsPanic(t *testing.T) {
 		defer w.recoverTask("x", func(string) { panic("again") })
 		panic("first")
 	}()
+}
+
+// After a long task frees the only slot, the loop starts a new (long) poll. That poll
+// has only just begun, so the worker must not look stuck because the previous poll
+// finished long ago.
+func TestWorkerHealthAfterLongTaskIsNotStuck(t *testing.T) {
+	w := testWorker(t, func(rw http.ResponseWriter, r *http.Request) {}, WorkerOptions{HealthStallAfter: 200 * time.Millisecond, MaxConcurrentActivities: 1})
+	w.started = true
+	p := &pollerState{kind: "activity-1", startedAt: time.Now()}
+	w.pollStates = []*pollerState{p}
+	pollHolds := make(chan struct{})
+	defer close(pollHolds)
+	var n atomic.Int32
+	w.pollers.Add(1)
+	go w.pollLoop(p, w.actSlots, func() bool {
+		if n.Add(1) == 1 {
+			return true // got a task: it keeps the slot (released below, after a long run)
+		}
+		<-pollHolds // a long poll on an empty queue
+		return true
+	})
+	waitFor(t, "first poll got a task", time.Second, func() bool { return n.Load() == 1 })
+	time.Sleep(400 * time.Millisecond) // the task runs longer than HealthStallAfter
+	if h := w.Health(); !h.Healthy || h.Pollers[0].State != "busy" {
+		t.Fatalf("while the task runs: %+v", h)
+	}
+	<-w.actSlots // the task finishes; the loop starts a new long poll
+	waitFor(t, "second poll started", time.Second, func() bool { return n.Load() == 2 })
+	if h := w.Health(); !h.Healthy {
+		t.Fatalf("a poll that just started must not look stuck: %+v", h)
+	}
+	w.stopPoll()
+}
+
+// A HealthStallAfter shorter than a server long poll (60s by default) would report an
+// idle worker as stuck; the SDK keeps the limit above the longest poll.
+func TestWorkerHealthStallFloor(t *testing.T) {
+	c, _ := NewClient(ClientOptions{URL: "http://127.0.0.1:1"})
+	w := NewWorker(c, "q", WorkerOptions{HealthStallAfter: 10 * time.Second})
+	if w.opts.HealthStallAfter < 2*time.Minute {
+		t.Fatalf("HealthStallAfter %v is shorter than a long poll can last", w.opts.HealthStallAfter)
+	}
+}
+
+// Activity code that ignores its deadline keeps its slot after the attempt is over.
+// When every slot is held like that the worker can do no work at all: unhealthy, since
+// a restart is the only thing that frees them. Some (not all) held: degraded.
+func TestWorkerHealthSlotsHeldPastDeadline(t *testing.T) {
+	old := overdueGrace
+	overdueGrace = 100 * time.Millisecond
+	defer func() { overdueGrace = old }()
+	var handed atomic.Int32
+	release := make(chan struct{})
+	w := testWorker(t, func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/activity-tasks/poll") && handed.Add(1) <= 2:
+			deadline := time.Now().Add(50 * time.Millisecond)
+			_ = json.NewEncoder(rw).Encode(api.ActivityTask{TaskID: int64(handed.Load()), LeaseToken: "x", Name: "stubborn",
+				Input: json.RawMessage(`"x"`), Deadline: &deadline})
+		case strings.HasSuffix(r.URL.Path, "/poll"):
+			time.Sleep(20 * time.Millisecond)
+			rw.WriteHeader(http.StatusNoContent)
+		default:
+			_, _ = rw.Write([]byte("{}"))
+		}
+	}, WorkerOptions{MaxConcurrentActivities: 2})
+	RegisterActivity(w, "stubborn", func(ctx context.Context, in string) (string, error) {
+		<-release // ignores ctx: a call with no timeout
+		return in, nil
+	})
+	w.Start()
+	defer w.Stop()
+	waitFor(t, "both slots held past the deadline", 3*time.Second, func() bool { return !w.Health().Healthy })
+	h := w.Health()
+	if h.OverdueActivities != 2 || !strings.Contains(h.Reason, "past their deadline") {
+		t.Fatalf("all slots held: %+v", h)
+	}
+	close(release)
+	waitFor(t, "healthy again", 3*time.Second, func() bool { h := w.Health(); return h.Healthy && h.OverdueActivities == 0 })
 }

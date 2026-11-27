@@ -271,7 +271,9 @@ func (e *Engine) RunBulkOperations(ctx context.Context, interval time.Duration) 
 	for ctx.Err() == nil {
 		supervisor.Beat(ctx)
 		sleep := interval
-		ops, err := e.DB.ActiveBulkOps(ctx, 20)
+		lctx, lcancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+		ops, err := e.DB.ActiveBulkOps(lctx, 20)
+		lcancel()
 		if err != nil && ctx.Err() == nil {
 			e.Log.Warn("bulk operations: list failed", "error", err)
 		}

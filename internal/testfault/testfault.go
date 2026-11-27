@@ -2,8 +2,9 @@
 // safego. Nothing here does anything unless SUTRA_TEST_FAULTS=on, which only the
 // e2e compose file sets; production configuration never does.
 //
-//	SUTRA_TEST_FAULT=<loop>:<panic|exit|stuck|panic-once|exit-once>[,<loop>:<kind>...]
-//	    make a supervised background loop fail in that way
+//	SUTRA_TEST_FAULT=<loop>:<panic|exit|stuck|hang|panic-once|exit-once>[,<loop>:<kind>...]
+//	    make a supervised background loop fail in that way (stuck: never beats but
+//	    stops on shutdown; hang: never beats and ignores shutdown too)
 //	SUTRA_TEST_PANIC=<where>   make safego.Run(<where>, ...) panic
 //	SUTRA_TEST_STALL_AFTER=5s  shrink the stall limit of the loops named in SUTRA_TEST_FAULT
 package testfault

@@ -125,6 +125,13 @@ These are in `test/e2e/supervision_test.go`. They run against a separate server,
 | SV5 | A side goroutine panics | Logged and counted in `sutra_panics_total`. The server keeps serving. |
 | SV6 | Start while the database is down | Alive (`/healthz` 200 "starting"), not ready (`/readyz` and the API 503), then ready once the database is back. |
 | SV7 | SDK worker health endpoint | Healthy while polling. Degraded but still healthy while no Sutra server answers. Recovers after. |
+| SV8 | A loop hangs and fatal exit is on | Stuck is reported, then the process still exits. |
+| SV9 | SIGTERM while a loop hangs | Shuts down in about 10 seconds, not killed. |
+| SV10 | Database frozen with `docker compose pause postgres` for 4 minutes | `/healthz` stays 200 on every server. Needs `SV_LONG=1` (about 6 minutes). |
+
+SV8 and SV9 use the new fault kind `hang` in `SUTRA_TEST_FAULT` (never beats and ignores shutdown).
+
+Unit tests for these edge cases: `TestCrashBurstThenHealthyRunStaysHealthy`, `TestStallsExcusedWhileDependencyDown`, `TestWaitLoopsGivesUpOnAHungLoop`, `TestWatchLoopsExcusesStallsWhileDatabaseDown`, and in the SDK `TestWorkerHealthAfterLongTaskIsNotStuck`, `TestWorkerHealthStallFloor`, `TestWorkerHealthSlotsHeldPastDeadline`.
 
 SDK unit tests are in `sdk/health_test.go`. They cover:
 

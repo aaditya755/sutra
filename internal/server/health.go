@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/internal/supervisor"
 )
@@ -27,6 +29,7 @@ type frontHandler struct {
 	api      atomic.Pointer[http.Handler]
 	db       atomic.Pointer[store.DB]
 	started  time.Time
+	dbDown   atomic.Bool // the health watcher's last database ping failed
 }
 
 func newFrontHandler(sup *supervisor.Supervisor, draining <-chan struct{}) *frontHandler {
@@ -40,9 +43,10 @@ func (f *frontHandler) ready(api http.Handler, db *store.DB) {
 }
 
 type healthBody struct {
-	Status string                    `json:"status"` // starting | ok | unhealthy
-	Since  time.Time                 `json:"since,omitzero"`
-	Loops  []supervisor.WorkerStatus `json:"loops,omitempty"`
+	Status   string                    `json:"status"` // starting | ok | unhealthy
+	Since    time.Time                 `json:"since,omitzero"`
+	Database string                    `json:"database,omitempty"` // "unreachable": loop stalls are not counted meanwhile
+	Loops    []supervisor.WorkerStatus `json:"loops,omitempty"`
 }
 
 func (f *frontHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +73,9 @@ func (f *frontHandler) healthz(w http.ResponseWriter, ready bool) {
 	}
 	loops := f.sup.Status()
 	body := healthBody{Status: "ok", Loops: loops}
+	if f.dbDown.Load() {
+		body.Database = "unreachable"
+	}
 	code := http.StatusOK
 	for _, l := range loops {
 		if !l.Healthy {
@@ -112,8 +119,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 // watchLoops runs the supervisor's health checks (events, Fatal) and keeps the
-// sutra_loop_healthy gauges up to date.
-func watchLoops(ctx context.Context, sup *supervisor.Supervisor, every time.Duration) {
+// sutra_loop_healthy gauges up to date. It also pings the database: while that fails,
+// loops waiting on it are not counted as stuck (a restart cannot fix a database), so
+// a database outage never fails liveness or causes a fatal exit.
+func watchLoops(ctx context.Context, sup *supervisor.Supervisor, f *frontHandler, ping func(context.Context) error, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -122,13 +131,29 @@ func watchLoops(ctx context.Context, sup *supervisor.Supervisor, every time.Dura
 			return
 		case <-t.C:
 		}
-		sup.Check()
-		for _, l := range sup.Status() {
-			v := 0.0
-			if l.Healthy {
-				v = 1
+		// One bad pass (a bug) must not end the watcher: no more Fatal, stale gauges.
+		safego.Run("loop-health-watch", func() {
+			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			err := ping(pctx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				sup.ExcuseStalls()
 			}
-			metrics.LoopHealthy.WithLabelValues(l.Name).Set(v)
-		}
+			if was := f.dbDown.Swap(err != nil); was != (err != nil) && ctx.Err() == nil {
+				if err != nil {
+					slog.Warn("database not answering; background loop stalls are not counted until it is back", "error", err)
+				} else {
+					slog.Info("database answering again")
+				}
+			}
+			sup.Check()
+			for _, l := range sup.Status() {
+				v := 0.0
+				if l.Healthy {
+					v = 1
+				}
+				metrics.LoopHealthy.WithLabelValues(l.Name).Set(v)
+			}
+		})
 	}
 }

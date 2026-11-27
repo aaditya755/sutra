@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,11 +18,16 @@ import (
 // Degraded is true: restarting your service would not fix that, so do not fail a
 // Kubernetes liveness probe for it (a readiness or alerting check may use Degraded).
 type WorkerHealth struct {
-	Healthy  bool           `json:"healthy"`
-	Degraded bool           `json:"degraded"`
-	Reason   string         `json:"reason,omitempty"`
-	Running  bool           `json:"running"`
-	Pollers  []PollerHealth `json:"pollers"`
+	Healthy  bool   `json:"healthy"`
+	Degraded bool   `json:"degraded"`
+	Reason   string `json:"reason,omitempty"`
+	Running  bool   `json:"running"`
+	// Tasks whose code is still running more than a minute after their limit passed
+	// (activity: deadline, lost lease or cancel; workflow task: MaxWorkflowTaskTime).
+	// Their slots stay taken. All slots of a kind taken like this: unhealthy.
+	OverdueActivities    int            `json:"overdue_activities"`
+	OverdueWorkflowTasks int            `json:"overdue_workflow_tasks"`
+	Pollers              []PollerHealth `json:"pollers"`
 }
 
 // PollerHealth is one poll loop (workflow or activity tasks).
@@ -35,6 +41,40 @@ type PollerHealth struct {
 	Panics            int       `json:"panics"` // recovered panics in this loop since start
 }
 
+// minHealthStall keeps HealthStallAfter above the longest legitimate poll, so an idle
+// worker whose long poll is simply waiting is never reported stuck.
+const minHealthStall = 2 * time.Minute
+
+// overdueGrace is how long task code may keep running after its limit before its
+// slot counts as held by an overdue task. A var so tests can shorten it.
+var overdueGrace = time.Minute
+
+// watchOverdue counts the task as overdue in n once limit is done and the task has
+// not finished within overdueGrace. Call the returned func when the task's code returns.
+func (w *Worker) watchOverdue(limit <-chan struct{}, n *atomic.Int32, what string) (finished func()) {
+	done := make(chan struct{})
+	go func() {
+		defer w.recoverTask("watching a task's time limit", nil)
+		select {
+		case <-done:
+			return
+		case <-limit:
+		}
+		t := time.NewTimer(overdueGrace)
+		defer t.Stop()
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+		n.Add(1)
+		w.log.Warn("task code still running after its time limit; its slot stays taken until it returns", "task", what, "over_by", overdueGrace)
+		<-done
+		n.Add(-1)
+	}()
+	return func() { close(done) }
+}
+
 // pollerState is updated by a poll loop and read by Health.
 type pollerState struct {
 	mu                sync.Mutex
@@ -42,6 +82,7 @@ type pollerState struct {
 	busy              bool
 	stopped           bool
 	startedAt         time.Time
+	pollStartedAt     time.Time // when the loop last got a free slot and began polling
 	lastPollAt        time.Time
 	lastSuccessAt     time.Time
 	lastError         string
@@ -53,6 +94,9 @@ type pollerState struct {
 func (p *pollerState) waitingForSlot(b bool) {
 	p.mu.Lock()
 	p.busy = b
+	if !b {
+		p.pollStartedAt = time.Now()
+	}
 	p.mu.Unlock()
 }
 
@@ -87,9 +131,13 @@ func (w *Worker) Health() WorkerHealth {
 		p.mu.Lock()
 		ph := PollerHealth{Kind: p.kind, State: "polling", LastPollAt: p.lastPollAt, LastSuccessAt: p.lastSuccessAt,
 			LastError: p.lastError, ConsecutiveErrors: p.consecutiveErrors, Panics: p.panics}
-		since := p.lastPollAt
-		if since.IsZero() {
-			since = p.startedAt
+		// Stalled = no progress since the latest of: start, the last finished poll, and
+		// the moment a slot freed up (a long task must not count as poll time).
+		since := p.startedAt
+		for _, t := range []time.Time{p.lastPollAt, p.pollStartedAt} {
+			if t.After(since) {
+				since = t
+			}
 		}
 		switch {
 		case p.stopped || !running:
@@ -109,6 +157,24 @@ func (w *Worker) Health() WorkerHealth {
 		}
 		p.mu.Unlock()
 		h.Pollers = append(h.Pollers, ph)
+	}
+	h.OverdueActivities, h.OverdueWorkflowTasks = int(w.overdueActs.Load()), int(w.overdueWFs.Load())
+	for _, k := range []struct {
+		name  string
+		n     int
+		slots int
+	}{{"activity", h.OverdueActivities, w.opts.MaxConcurrentActivities}, {"workflow task", h.OverdueWorkflowTasks, w.opts.MaxConcurrentWorkflowTasks}} {
+		switch {
+		case k.n == 0 || !running:
+		case k.n >= k.slots:
+			h.Healthy = false
+			h.Reason = fmt.Sprintf("all %d %s slots are held by tasks running past their deadline (code ignoring its context?); only a restart frees them", k.slots, k.name)
+		default:
+			h.Degraded = true
+			if h.Reason == "" {
+				h.Reason = fmt.Sprintf("%d of %d %s slots are held by tasks running past their deadline", k.n, k.slots, k.name)
+			}
+		}
 	}
 	return h
 }

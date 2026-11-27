@@ -155,7 +155,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	} {
 		sup.Go(bgCtx, &wg, spec)
 	}
-	safego.Go("loop-health-watch", func() { watchLoops(bgCtx, sup, 5*time.Second) })
+	safego.Go("loop-health-watch", func() { watchLoops(bgCtx, sup, front, db.Ping, 5*time.Second) })
 
 	// Ready: serve the full API. /readyz now checks the database too.
 	front.ready(mux, db)
@@ -186,7 +186,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	stopPolls()
 	stopHTTP()
 	stopBG()
-	wg.Wait()
+	waitLoops(&wg, sup, loopStopWait, log)
 	// Write the last usage counts after every request has finished (RunFlusher has stopped).
 	fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer fcancel()
@@ -194,6 +194,28 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Warn("final usage flush failed; these counts are lost", "error", ferr, "pending", db.Usage.Pending())
 	}
 	return runErr
+}
+
+// loopStopWait is how long shutdown waits for the background loops to stop. A loop
+// that is truly hung (the reason for a fatal exit) never stops; waiting for it would
+// keep a broken process alive and lose the final usage flush.
+const loopStopWait = 10 * time.Second
+
+// waitLoops waits for the loops to stop, at most d; it logs the ones still running.
+func waitLoops(wg *sync.WaitGroup, sup *supervisor.Supervisor, d time.Duration, log *slog.Logger) {
+	done := make(chan struct{})
+	safego.Go("wait-loops", func() { wg.Wait(); close(done) })
+	select {
+	case <-done:
+	case <-time.After(d):
+		var hung []string
+		for _, l := range sup.Status() {
+			if l.State != "restarting" && l.State != "finished" && !l.StartedAt.IsZero() {
+				hung = append(hung, l.Name)
+			}
+		}
+		log.Error("background loops did not stop in time; exiting without them", "waited", d, "loops", hung)
+	}
 }
 
 func logRequests(next http.Handler, log *slog.Logger) http.Handler {

@@ -24,7 +24,9 @@ func (e *Engine) RunNamespaceDeletions(ctx context.Context) {
 }
 
 func (e *Engine) deleteNamespaces(ctx context.Context) error {
-	names, err := e.DB.PendingNamespaceDeletions(ctx)
+	lctx, cancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+	names, err := e.DB.PendingNamespaceDeletions(lctx)
+	cancel()
 	if err != nil {
 		return err
 	}

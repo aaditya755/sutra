@@ -39,7 +39,8 @@ type WorkerOptions struct {
 	// Identity shows up as the task's owner. Default hostname:pid:random.
 	Identity string
 	// HealthStallAfter: a poll loop with a free slot that finishes no poll attempt for
-	// this long makes Health report unhealthy. Default 3m (a long poll lasts up to 60s).
+	// this long makes Health report unhealthy. Default 3m, at least 2m: one long poll
+	// may legitimately last up to 90s (the client's response-header timeout).
 	HealthStallAfter time.Duration
 	Logger           *slog.Logger
 }
@@ -75,6 +76,8 @@ type Worker struct {
 	stopped    bool
 	pollStates []*pollerState // read by Health
 	pollErr    atomic.Value   // string: the latest poll error, for Health
+
+	overdueActs, overdueWFs atomic.Int32 // tasks still running past their limit (Health)
 }
 
 // NewWorker creates a worker for queue. Register workflows and activities, then call Run or Start.
@@ -97,6 +100,7 @@ func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
 	if opts.HealthStallAfter <= 0 {
 		opts.HealthStallAfter = 3 * time.Minute
 	}
+	opts.HealthStallAfter = max(opts.HealthStallAfter, minHealthStall)
 	if opts.Identity == "" {
 		host, _ := os.Hostname()
 		opts.Identity = fmt.Sprintf("%s:%d:%s", host, os.Getpid(), uuid.NewString()[:8])
@@ -318,7 +322,9 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		defer w.recoverTask("renewing a workflow task lease", nil)
 		w.workflowTaskHeartbeats(hbCtx, t)
 	}()
+	finished := w.watchOverdue(hbCtx.Done(), &w.overdueWFs, "workflow task "+t.Run.WorkflowType)
 	req, failure := replay(def, t)
+	finished()
 	stopHB()
 	if failure != nil {
 		w.failWorkflowTask(ctx, t, failure)
@@ -479,7 +485,9 @@ func (w *Worker) runActivityTask(t *api.ActivityTask) {
 		close(hbDone)
 	}
 
+	finished := w.watchOverdue(ctx.Done(), &w.overdueActs, "activity "+t.Name)
 	out, err := safeRun(ctx, def, t.Input)
+	finished()
 	shutdownCanceled := err != nil && w.actCtx.Err() != nil
 	lostLease := errors.Is(context.Cause(ctx), errLeaseLost)
 	cancelRequested := errors.Is(context.Cause(ctx), errCancelRequested)

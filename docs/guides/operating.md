@@ -67,7 +67,9 @@ When a loop is unhealthy:
 3. Check `sutra_loop_restarts_total{loop=...}` and `sutra_loop_healthy{loop=...}` in Prometheus. Check `sutra_panics_total` for panics in other goroutines.
 4. If the loop stays unhealthy past `SUTRA_LOOP_FATAL_AFTER`, the process exits and the pod restarts. If the restarts keep happening, the fault is in the code or in the database, not the pod. Fix that first.
 
-A database outage alone does not make `/healthz` fail. Check `/readyz` and the database for that.
+A database outage alone does not make `/healthz` fail. Check `/readyz` and the database for that. During an outage the `/healthz` body shows `"database":"unreachable"`.
+
+If the log says `background loops did not stop in time`, a loop ignored shutdown. The process exits after 10 seconds anyway. Find that loop in the logs.
 
 ## Alerts and what to do
 

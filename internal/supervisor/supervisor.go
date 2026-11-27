@@ -70,6 +70,10 @@ type Options struct {
 	// DownAfter: a worker that keeps failing without a stable run for this
 	// long counts as unhealthy (default 5m).
 	DownAfter time.Duration
+	// RecoverAfter: a restarted worker whose current run has lasted this long is not
+	// crash-looping any more, even before StableAfter resets its pause (default
+	// MaxBackoff: a run longer than the longest pause is not a tight crash loop).
+	RecoverAfter time.Duration
 	// FatalAfter: unhealthy continuously for this long is reported on Fatal
 	// (default 5m).
 	FatalAfter time.Duration
@@ -98,6 +102,10 @@ type Supervisor struct {
 	ws        map[string]*worker
 	fatal     chan string
 	fatalSent bool
+	// excusedAt: the last time a shared dependency (the database) was seen down. Time
+	// up to then does not count toward a stall: a loop waiting on a database that does
+	// not answer is not something a restart fixes.
+	excusedAt time.Time
 }
 
 type worker struct {
@@ -130,6 +138,9 @@ func New(opts Options) *Supervisor {
 	}
 	if opts.FatalAfter <= 0 {
 		opts.FatalAfter = 5 * time.Minute
+	}
+	if opts.RecoverAfter <= 0 {
+		opts.RecoverAfter = opts.MaxBackoff
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -169,6 +180,16 @@ func Idle(ctx context.Context) {
 	h.s.mu.Lock()
 	h.w.idle = true
 	h.s.mu.Unlock()
+}
+
+// ExcuseStalls records that a dependency every loop needs (the database) is down
+// right now. Stall detection then measures from this moment instead of the last
+// beat, so no loop is reported stuck, and none goes fatal, while it stays down. Call
+// it every few seconds while the dependency is down. Crash loops are not excused.
+func (s *Supervisor) ExcuseStalls() {
+	s.mu.Lock()
+	s.excusedAt = s.opts.Now()
+	s.mu.Unlock()
 }
 
 // Go starts spec under supervision. wg is marked done when the worker has
@@ -284,14 +305,21 @@ func (s *Supervisor) evaluate(w *worker, now time.Time) (bool, string) {
 	switch {
 	case w.finished:
 		return true, ""
-	case w.running && !w.idle && w.spec.StallAfter > 0 && now.Sub(w.lastBeat) > w.spec.StallAfter:
+	case w.running && !w.idle && w.spec.StallAfter > 0 && now.Sub(later(w.lastBeat, s.excusedAt)) > w.spec.StallAfter:
 		return false, fmt.Sprintf("no progress for %s (limit %s)", now.Sub(w.lastBeat).Round(time.Second), w.spec.StallAfter)
-	case w.running && now.Sub(w.startedAt) >= s.opts.StableAfter:
-		return true, ""
+	case w.running && now.Sub(w.startedAt) >= min(s.opts.StableAfter, s.opts.RecoverAfter):
+		return true, "" // running for a while: not (or no longer) crash-looping
 	case !w.failureSince.IsZero() && now.Sub(w.failureSince) >= s.opts.DownAfter:
 		return false, fmt.Sprintf("crashing and restarting for %s (last: %s)", now.Sub(w.failureSince).Round(time.Second), w.lastFailure)
 	}
 	return true, ""
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // Status returns every worker's state, sorted by name.
@@ -407,6 +435,8 @@ func withTestFault(name string, run func(context.Context)) func(context.Context)
 		case "stuck":
 			<-ctx.Done() // alive but never beats: looks like a hung call
 			return
+		case "hang":
+			select {} // truly hung: never beats and ignores ctx (like a call with no timeout)
 		}
 		run(ctx)
 	}

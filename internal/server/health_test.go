@@ -1,11 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,4 +84,74 @@ func TestFrontHandlerStartingReadyStuck(t *testing.T) {
 	}
 	cancel()
 	wg.Wait()
+}
+
+// Shutdown waits for the loops, but not forever: a hung loop is named and left behind.
+func TestWaitLoopsGivesUpOnAHungLoop(t *testing.T) {
+	sup := supervisor.New(supervisor.Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	sup.Go(ctx, &wg, supervisor.Spec{Name: "polite", Run: func(c context.Context) { <-c.Done() }})
+	block := make(chan struct{})
+	defer close(block)
+	sup.Go(ctx, &wg, supervisor.Spec{Name: "hung", Run: func(context.Context) { <-block }})
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	var buf bytes.Buffer
+	t0 := time.Now()
+	waitLoops(&wg, sup, 200*time.Millisecond, slog.New(slog.NewTextHandler(&buf, nil)))
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("waited %v", d)
+	}
+	if out := buf.String(); !strings.Contains(out, "hung") || strings.Contains(out, "polite") {
+		t.Fatalf("log should name only the hung loop: %s", out)
+	}
+}
+
+// While the database does not answer, a loop waiting on it is not reported stuck and
+// /healthz says why; once the database answers again, a loop that still does not
+// move is reported after its normal stall limit.
+func TestWatchLoopsExcusesStallsWhileDatabaseDown(t *testing.T) {
+	sup := supervisor.New(supervisor.Options{FatalAfter: time.Hour})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	sup.Go(ctx, &wg, supervisor.Spec{Name: "waits-on-db", StallAfter: 300 * time.Millisecond, Run: func(c context.Context) { <-c.Done() }})
+	f := newFrontHandler(sup, make(chan struct{}))
+	f.ready(http.NotFoundHandler(), nil)
+	var down atomic.Bool
+	down.Store(true)
+	ping := func(context.Context) error {
+		if down.Load() {
+			return errors.New("database frozen")
+		}
+		return nil
+	}
+	go watchLoops(ctx, sup, f, ping, 20*time.Millisecond)
+	deadline := time.Now().Add(time.Second) // more than 3x the stall limit
+	for time.Now().Before(deadline) {
+		code, b := get(t, f, "/healthz")
+		if code != 200 {
+			t.Fatalf("liveness failed while only the database is down: %d %+v", code, b)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, b := get(t, f, "/healthz"); b.Database != "unreachable" {
+		t.Fatalf("/healthz should say the database is unreachable: %+v", b)
+	}
+	down.Store(false)
+	time.Sleep(100 * time.Millisecond)
+	if code, _ := get(t, f, "/healthz"); code != 200 {
+		t.Fatal("reported stuck before the stall limit passed since the database came back")
+	}
+	waitUntil := time.Now().Add(2 * time.Second)
+	for {
+		if code, b := get(t, f, "/healthz"); code == 503 && b.Database == "" {
+			return
+		}
+		if time.Now().After(waitUntil) {
+			t.Fatal("a loop still stuck after the database is back must be reported")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

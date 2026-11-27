@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -202,6 +203,7 @@ func TestCrashLoopBecomesUnhealthy(t *testing.T) {
 func TestStableRunResetsFailureStreak(t *testing.T) {
 	o := fast(nil)
 	o.StableAfter = 250 * time.Millisecond
+	o.RecoverAfter = 200 * time.Millisecond // unhealthy from DownAfter (100ms) until the run is 200ms old
 	s := New(o)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -262,5 +264,72 @@ func TestStopsCleanlyOnCancelDuringBackoff(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("did not stop during backoff")
+	}
+}
+
+// A burst of crashes followed by a healthy run must not turn unhealthy later, when the
+// time since the first crash passes DownAfter while the current run is still young.
+// (The bug: the streak was measured from the first crash, including the healthy run.)
+func TestCrashBurstThenHealthyRunStaysHealthy(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(1_000_000, 0)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	s := New(Options{MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
+		StableAfter: 5 * time.Minute, DownAfter: 5 * time.Minute, FatalAfter: 5 * time.Minute, Now: clock})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	var attempts atomic.Int32
+	s.Go(ctx, &wg, Spec{Name: "loop", Run: func(ctx context.Context) {
+		if attempts.Add(1) <= 6 {
+			advance(10 * time.Second) // each crashed run lasted 10s (e.g. a 1-minute DB outage)
+			panic("db down")
+		}
+		<-ctx.Done()
+	}})
+	waitFor(t, "running again", func() bool { st := status(s, "loop"); return st.Restarts == 6 && st.State == "running" })
+	for range 60 { // the next 5 minutes: the loop runs fine the whole time
+		advance(5 * time.Second)
+		if st := status(s, "loop"); !st.Healthy {
+			t.Fatalf("healthy run reported unhealthy after recovering: %s", st.Reason)
+		}
+	}
+}
+
+// While a shared dependency (the database) is down, a loop waiting on it is not stuck:
+// a restart would not help. Time while it was down does not count toward StallAfter;
+// a loop still stuck StallAfter after the dependency is back is reported as usual.
+func TestStallsExcusedWhileDependencyDown(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(1_000_000, 0)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	s := New(Options{FatalAfter: time.Minute, Now: clock})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	s.Go(ctx, &wg, Spec{Name: "loop", StallAfter: 3 * time.Minute, Run: func(ctx context.Context) { <-ctx.Done() }})
+	waitFor(t, "running", func() bool { return status(s, "loop").State == "running" })
+	for range 20 { // 10 minutes with the database down
+		advance(30 * time.Second)
+		s.ExcuseStalls()
+		s.Check()
+		if st := status(s, "loop"); !st.Healthy {
+			t.Fatalf("stuck while the dependency is down: %s", st.Reason)
+		}
+	}
+	select {
+	case <-s.Fatal():
+		t.Fatal("fatal while the dependency is down")
+	default:
+	}
+	advance(2 * time.Minute) // back up; the loop still does not beat
+	if !status(s, "loop").Healthy {
+		t.Fatal("unhealthy before StallAfter has passed since the dependency came back")
+	}
+	advance(90 * time.Second)
+	if st := status(s, "loop"); st.Healthy || !strings.Contains(st.Reason, "no progress") {
+		t.Fatalf("still stuck after the dependency is back: %+v", st)
 	}
 }

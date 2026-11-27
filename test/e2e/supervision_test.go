@@ -317,3 +317,129 @@ func TestSV7_WorkerHealthEndpoint(t *testing.T) {
 	waitReady(t, 60*time.Second)
 	wait("recovered", func(c int, h wh) bool { return c == 200 && h.Healthy && !h.Degraded })
 }
+
+// A loop that is truly hung (ignores shutdown too): the fatal exit must still end the
+// process. Waiting forever for the hung loop would leave a dead server running (Docker
+// restarts only exited containers).
+func TestSV8_HungLoopFatalExitStillExits(t *testing.T) {
+	start := time.Now()
+	startFault(t, "SUTRA_TEST_FAULT=scheduler:hang", "SUTRA_TEST_STALL_AFTER=4s")
+	waitHealth(t, "scheduler stuck", 45*time.Second, func(code int, h healthResp) bool { return code == 503 })
+	deadline := time.Now().Add(60 * time.Second)
+	for faultContainerState(t) != "exited 1" {
+		if time.Now().After(deadline) {
+			t.Fatalf("process did not exit with a hung loop; state %s", faultContainerState(t))
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Logf("exited %v after start", time.Since(start).Round(time.Second))
+	out, _ := exec.Command("docker", "logs", "sutra-sutra-fault-1").CombinedOutput()
+	if !strings.Contains(string(out), "stayed unhealthy") {
+		t.Fatal("exit reason not logged")
+	}
+}
+
+// SIGTERM (a deploy) while a loop is hung: the server still shuts down on its own,
+// in time, and writes the final usage counts; it is not killed by the runtime.
+func TestSV9_ShutdownWithHungLoop(t *testing.T) {
+	startFault(t, "SUTRA_TEST_FAULT=scheduler:hang", "SUTRA_LOOP_FATAL_EXIT=false")
+	waitHealth(t, "ready", 60*time.Second, func(code int, h healthResp) bool { return code == 200 || code == 503 })
+	time.Sleep(2 * time.Second)
+	t0 := time.Now()
+	cmd := exec.Command("docker", "stop", "-t", "30", "sutra-sutra-fault-1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("docker stop: %v %s", err, out)
+	}
+	took := time.Since(t0)
+	st := faultContainerState(t)
+	t.Logf("stopped in %v, state %s", took.Round(100*time.Millisecond), st)
+	if st == "exited 137" || took > 25*time.Second {
+		t.Fatalf("server did not shut down by itself (killed after %v): %s", took, st)
+	}
+	out, _ := exec.Command("docker", "logs", "sutra-sutra-fault-1").CombinedOutput()
+	if strings.Contains(string(out), "final usage flush failed") {
+		t.Fatal("final usage flush failed")
+	}
+}
+
+// The database freezes (connections hang, nothing answers: like a failover or a network
+// black hole) for longer than every loop's stall limit. Liveness must stay 200 the
+// whole time on every server (restarting pods cannot fix a database), readiness goes
+// 503, nothing exits, and everything works again once the database is back.
+func TestSV10_DatabaseFrozenLivenessStaysUp(t *testing.T) {
+	if os.Getenv("SV_LONG") == "" {
+		t.Skip("takes ~6 minutes; set SV_LONG=1")
+	}
+	startFault(t)
+	waitHealth(t, "ready", 60*time.Second, func(code int, h healthResp) bool { return code == 200 && h.Status == "ok" })
+	q := uniq(t)
+	startWorker(t, q, "sv10-worker")
+	compose(t, "pause", "postgres")
+	paused := true
+	t.Cleanup(func() {
+		if paused {
+			compose(t, "unpause", "postgres")
+		}
+	})
+	freeze := 4 * time.Minute
+	end := time.Now().Add(freeze)
+	readyDown := false
+	samples := 0
+	for time.Now().Before(end) {
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(faultURL + "/healthz")
+		if err != nil {
+			t.Fatalf("fault server /healthz during the freeze: %v", err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("fault server /healthz %d during the freeze (after %v): %s", resp.StatusCode, freeze-time.Until(end), b)
+		}
+		// The replicas are probed directly, like a kubelet does: through nginx, requests
+		// hanging on the frozen database make nginx mark them down (a proxy effect).
+		for _, r := range []string{"sutra-1", "sutra-2"} {
+			out, err := exec.Command("docker", "exec", "sutra-lb-1", "curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}",
+				"http://"+r+":7233/healthz").Output()
+			if err != nil || string(out) != "200" {
+				t.Fatalf("%s /healthz %q during the freeze (after %v): %v", r, out, freeze-time.Until(end), err)
+			}
+		}
+		samples += 3
+		if code, _, _ := getHealth("/readyz"); code == 503 {
+			readyDown = true
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if !readyDown {
+		t.Fatal("/readyz never reported the frozen database")
+	}
+	if st := faultContainerState(t); !strings.HasPrefix(st, "running") {
+		t.Fatalf("server exited during the freeze: %s", st)
+	}
+	compose(t, "unpause", "postgres")
+	paused = false
+	waitReady(t, 90*time.Second)
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		if code, _, _ := getHealth("/readyz"); code == 200 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fault server /readyz never 200 after the freeze")
+		}
+		time.Sleep(time.Second)
+	}
+	_, h, _ := getHealth("/healthz")
+	for _, l := range h.Loops {
+		if l.Restarts != 0 || !l.Healthy {
+			t.Fatalf("loop %s after the freeze: %+v", l.Name, l)
+		}
+	}
+	id := uniq(t)
+	r := start(t, q, id, "SleepWF", map[string]int{"sleep_ms": 10})
+	var out string
+	if err := result(t, r, &out, 60*time.Second); err != nil {
+		t.Fatalf("workflow after the freeze: %v", err)
+	}
+	t.Logf("%d liveness samples, all 200", samples)
+}
