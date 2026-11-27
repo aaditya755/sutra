@@ -76,7 +76,7 @@ func TestHeartbeatLoopRetriesSameCheckpoint(t *testing.T) {
 func TestHeartbeatSlowServerStillCounts(t *testing.T) {
 	var got atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body) // lets the server notice if the client gives up
+		_, _ = io.ReadAll(r.Body)          // lets the server notice if the client gives up
 		time.Sleep(300 * time.Millisecond) // timeout 600ms → ticks every 200ms; replies take 300ms (in time for the lease)
 		if r.Context().Err() != nil {
 			return // the client gave up: this heartbeat never kept the lease
