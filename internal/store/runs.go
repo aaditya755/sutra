@@ -35,6 +35,11 @@ type RunRow struct {
 	Priority          int
 	ContinuedFrom     *uuid.UUID
 	ScheduleID        *string
+	ScheduledFor      *time.Time
+	BackfillID        *uuid.UUID
+	Deadline          *time.Time // earliest of ExecutionDeadline and created_at + RunTimeoutMS
+	ExecutionDeadline *time.Time
+	RunTimeoutMS      *int64
 	CreatedAt         time.Time
 	ClosedAt          *time.Time
 }
@@ -74,19 +79,28 @@ func (r *RunRow) API() api.Run {
 	if r.ScheduleID != nil {
 		out.ScheduleID = *r.ScheduleID
 	}
+	out.ScheduledFor, out.Deadline, out.ExecutionDeadline = r.ScheduledFor, r.Deadline, r.ExecutionDeadline
+	if r.BackfillID != nil {
+		out.BackfillID = r.BackfillID.String()
+	}
+	if r.RunTimeoutMS != nil {
+		out.RunTimeout = api.Duration(time.Duration(*r.RunTimeoutMS) * time.Millisecond)
+	}
 	return out
 }
 
 const runCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
 	input, result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
-	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at`
+	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms`
 
 func scanRun(row pgx.Row) (*RunRow, error) {
 	var r RunRow
 	var errJSON, taskErrJSON, tagsJSON, versionsJSON []byte
 	if err := row.Scan(&r.RunID, &r.NS, &r.WorkflowID, &r.WorkflowType, &r.Queue, &r.Status, &r.RequestID,
 		&r.Input, &r.Result, &errJSON, &taskErrJSON, &r.TaskCount, &r.ParentRunID, &r.ParentSeq, &r.ParentClosePolicy,
-		&tagsJSON, &r.State, &versionsJSON, &r.ConcurrencyKey, &r.Priority, &r.ContinuedFrom, &r.ScheduleID, &r.CreatedAt, &r.ClosedAt); err != nil {
+		&tagsJSON, &r.State, &versionsJSON, &r.ConcurrencyKey, &r.Priority, &r.ContinuedFrom, &r.ScheduleID, &r.CreatedAt, &r.ClosedAt,
+		&r.ScheduledFor, &r.BackfillID, &r.Deadline, &r.ExecutionDeadline, &r.RunTimeoutMS); err != nil {
 		return nil, notFound(err)
 	}
 	r.Error = decodeErr(errJSON)
@@ -149,30 +163,6 @@ func (db *DB) LatestRun(ctx context.Context, ns, workflowID string) (*RunRow, er
 		WHERE ns = $1 AND workflow_id = $2 ORDER BY created_at DESC LIMIT 1`, ns, workflowID))
 }
 
-type ListFilter struct {
-	Status       string
-	WorkflowType string
-	Tags         map[string]any // runs whose tags contain all of these
-	IDPrefix     string         // workflow IDs starting with this
-	Limit        int
-}
-
-func (db *DB) ListRuns(ctx context.Context, ns string, f ListFilter) ([]RunRow, error) {
-	if f.Limit <= 0 || f.Limit > 1000 {
-		f.Limit = 100
-	}
-	tags := []byte("{}")
-	if len(f.Tags) > 0 {
-		tags, _ = json.Marshal(f.Tags)
-	}
-	return scanRuns(db.Pool.Query(ctx, `SELECT `+runCols+` FROM runs
-		WHERE ns = $1 AND ($2 = '' OR status = $2
-				OR ($2 = 'BLOCKED' AND status IN ('RUNNING', 'QUEUED') AND task_error->>'type' = 'NonDeterminism'))
-			AND ($3 = '' OR workflow_type = $3) AND tags @> $4::jsonb
-			AND ($6 = '' OR starts_with(workflow_id, $6))
-		ORDER BY created_at DESC LIMIT $5`, ns, f.Status, f.WorkflowType, tags, f.Limit, f.IDPrefix))
-}
-
 // ---- writes ----
 
 // FindRunByRequestID finds a run created by an earlier start call with the same request ID.
@@ -224,11 +214,16 @@ func (t *Tx) InsertRun(ctx context.Context, r *RunRow) error {
 	if len(r.Tags) > 0 {
 		tags, _ = json.Marshal(r.Tags)
 	}
-	_, err := t.tx.Exec(ctx, `INSERT INTO runs (run_id, ns, workflow_id, workflow_type, queue, status, request_id, input,
-			parent_run_id, parent_seq, parent_close_policy, tags, concurrency_key, priority, continued_from, schedule_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+	// The run deadline counts from the database clock (the one clock all replicas share).
+	err := t.tx.QueryRow(ctx, `INSERT INTO runs (run_id, ns, workflow_id, workflow_type, queue, status, request_id, input,
+			parent_run_id, parent_seq, parent_close_policy, tags, concurrency_key, priority, continued_from, schedule_id,
+			scheduled_for, backfill_id, execution_deadline, run_timeout_ms, deadline)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
+			LEAST($19::timestamptz, now() + ($20::bigint * interval '1 millisecond')))
+		RETURNING deadline, created_at`,
 		r.RunID, r.NS, r.WorkflowID, r.WorkflowType, r.Queue, r.Status, r.RequestID, r.Input,
-		r.ParentRunID, r.ParentSeq, r.ParentClosePolicy, tags, r.ConcurrencyKey, r.Priority, r.ContinuedFrom, r.ScheduleID)
+		r.ParentRunID, r.ParentSeq, r.ParentClosePolicy, tags, r.ConcurrencyKey, r.Priority, r.ContinuedFrom, r.ScheduleID,
+		r.ScheduledFor, r.BackfillID, r.ExecutionDeadline, r.RunTimeoutMS).Scan(&r.Deadline, &r.CreatedAt)
 	return err
 }
 
@@ -344,4 +339,21 @@ func (db *DB) ListGroups(ctx context.Context, ns string) ([]api.ConcurrencyGroup
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// DueDeadlineRuns returns open runs whose deadline has passed, most overdue first.
+func (db *DB) DueDeadlineRuns(ctx context.Context, limit int) ([]uuid.UUID, error) {
+	return collectUUIDs(db.Pool.Query(ctx, `SELECT run_id FROM runs WHERE deadline <= now() AND status IN ('RUNNING', 'QUEUED')
+		ORDER BY deadline LIMIT $1`, limit))
+}
+
+// FindSignalByRequestID finds the run of a workflow ID that already holds a signal with
+// this request ID (a retried call), and whether that run was started by the same request.
+func (t *Tx) FindSignalByRequestID(ctx context.Context, ns, workflowID, requestID string) (uuid.UUID, bool, error) {
+	var id uuid.UUID
+	var started bool
+	err := t.tx.QueryRow(ctx, `SELECT r.run_id, coalesce(r.request_id = $3, false) FROM runs r
+		JOIN signals s ON s.run_id = r.run_id AND s.request_id = $3
+		WHERE r.ns = $1 AND r.workflow_id = $2 ORDER BY r.created_at DESC LIMIT 1`, ns, workflowID, requestID).Scan(&id, &started)
+	return id, started, notFound(err)
 }

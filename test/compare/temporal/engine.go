@@ -16,6 +16,10 @@ type Input struct {
 	TimerMS       int    `json:"timer_ms,omitempty"`
 	ChildID       string `json:"child_id,omitempty"`
 	ChildSleepMS  int    `json:"child_sleep_ms,omitempty"`
+	// h, i, j
+	Count             int `json:"count,omitempty"`
+	SleepMS           int `json:"sleep_ms,omitempty"`
+	ChildRunTimeoutMS int `json:"child_run_timeout_ms,omitempty"`
 }
 
 // Pending is one pending activity, normalized so both engines can be compared.

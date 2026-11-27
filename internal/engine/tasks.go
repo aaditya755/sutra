@@ -282,6 +282,9 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 		p := c.Child.ParentClosePolicy
 		child.ParentClosePolicy = &p
 	}
+	if err := setTimeouts(ctx, tx, child, c.Child.ExecutionTimeout, c.Child.RunTimeout, nil); err != nil {
+		return err
+	}
 	if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, &child.RunID); err != nil {
 		return err
 	}
@@ -301,7 +304,8 @@ func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.Run
 	next := &store.RunRow{RunID: nextID, NS: run.NS, WorkflowID: run.WorkflowID, WorkflowType: run.WorkflowType,
 		Queue: run.Queue, Status: api.StatusRunning, Input: input, Tags: run.Tags, ConcurrencyKey: run.ConcurrencyKey,
 		Priority: run.Priority, ParentRunID: run.ParentRunID, ParentSeq: run.ParentSeq, ParentClosePolicy: run.ParentClosePolicy,
-		ContinuedFrom: &run.RunID}
+		ContinuedFrom: &run.RunID, ExecutionDeadline: run.ExecutionDeadline, RunTimeoutMS: run.RunTimeoutMS,
+		ScheduleID: run.ScheduleID, ScheduledFor: run.ScheduledFor, BackfillID: run.BackfillID}
 	if err := tx.InsertRun(ctx, next); err != nil {
 		return err
 	}

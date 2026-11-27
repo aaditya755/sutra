@@ -31,6 +31,12 @@ var expectedDiffs = []struct{ ID, Text string }{
 	{"ED11", "Temporal records retry_state (e.g. RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED) on the final ActivityTaskFailed. Sutra's ActivityFailed has no retry_state; the attempt number (= max attempts) tells the same story."},
 	{"ED13", "When an attempt times out (no worker reported back), Temporal leaves last_attempt_complete_time empty. Sutra sets last_attempt_failed_at to the moment the timeout was noticed."},
 	{"ED14", "Temporal clears last_started_time once an attempt ends, so it is empty while the activity waits to retry. Sutra keeps the last attempt's start time."},
+	{"ED15", "When a child passes its run timeout, Temporal writes ChildWorkflowExecutionTimedOut in the parent. Sutra writes ChildWorkflowFailed with error type WorkflowRunTimeout (mapped to the same row)."},
+	{"ED16", "A timed-out workflow: Temporal's client returns TimeoutError(StartToClose) for both run and execution timeouts. Sutra returns status TIMED_OUT with error type WorkflowRunTimeout or WorkflowExecutionTimeout, so it says which limit was hit."},
+	{"ED18", "Retrying Signal-With-Start with the same request id: Sutra repeats the first call's answer (started=true). Temporal answers for the retry itself."},
+	{"ED19", "A Signal-With-Start retried with the same request id after the run closed: Sutra returns the original run and starts nothing. Temporal treats it as a new request for a closed ID (see rows)."},
+	{"ED20", "Backfill concurrency: Temporal applies the overlap policy given on the backfill request (BUFFER_ALL = one at a time, ALLOW_ALL = all at once). Sutra ignores the overlap policy for backfills and uses max_concurrent (1..100)."},
+	{"ED21", "Backfilling the same range twice: Sutra skips fire times that already have a run (skip_existing, default true) and offers a preview. Temporal starts them again."},
 	{"ED12", "After a run is canceled or terminated, Temporal's DescribeWorkflowExecution still lists the activity that was pending at that moment (frozen, e.g. CANCEL_REQUESTED or SCHEDULED), and the cancel-requested activity never gets ActivityTaskStarted/ActivityTaskCanceled events (default TRY_CANCEL). Sutra lists no pending activities for a closed run."},
 }
 

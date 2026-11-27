@@ -264,12 +264,15 @@ func (e *Engine) TriggerSchedule(ctx context.Context, ns, id string) (string, st
 			return err
 		}
 		wid = s.ID + "-manual-" + uuid.NewString()[:8]
-		r, err := e.startFromSchedule(ctx, tx, s, wid)
+		now, err := tx.Now(ctx)
+		if err != nil {
+			return err
+		}
+		r, err := e.startFromSchedule(ctx, tx, s, wid, wid, now, nil)
 		if err != nil {
 			return err
 		}
 		runID = r.String()
-		now, _ := tx.Now(ctx)
 		s.FiresTotal++
 		s.LastFireAt, s.LastWID = &now, &wid
 		return tx.SaveScheduleProgress(ctx, s)
@@ -387,7 +390,7 @@ func (e *Engine) applyOverlap(ctx context.Context, tx *store.Tx, s *store.Schedu
 
 // startScheduled starts the run for one fire. Returns false if that fire already started a run.
 func (e *Engine) startScheduled(ctx context.Context, tx *store.Tx, s *store.ScheduleRow, nominal, now time.Time) (bool, error) {
-	wid := s.ID + "-" + nominal.UTC().Format("2006-01-02T15:04:05Z")
+	wid := scheduleWorkflowID(s.ID, nominal)
 	if _, err := tx.FindRunByRequestID(ctx, s.NS, wid, wid); err == nil {
 		return false, nil // this fire already ran (e.g. retried after a crash)
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -399,7 +402,7 @@ func (e *Engine) startScheduled(ctx context.Context, tx *store.Tx, s *store.Sche
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	if _, err := e.startFromSchedule(ctx, tx, s, wid); err != nil {
+	if _, err := e.startFromSchedule(ctx, tx, s, wid, wid, nominal, nil); err != nil {
 		return false, err
 	}
 	s.FiresTotal++
@@ -407,13 +410,31 @@ func (e *Engine) startScheduled(ctx context.Context, tx *store.Tx, s *store.Sche
 	return true, nil
 }
 
-func (e *Engine) startFromSchedule(ctx context.Context, tx *store.Tx, s *store.ScheduleRow, wid string) (uuid.UUID, error) {
+// startFromSchedule starts one run of the schedule's action for the fire time "nominal".
+// reqID makes the start idempotent (the workflow ID for normal fires).
+func (e *Engine) startFromSchedule(ctx context.Context, tx *store.Tx, s *store.ScheduleRow, wid, reqID string, nominal time.Time, backfill *uuid.UUID) (uuid.UUID, error) {
 	a := s.Action
-	reqID := wid
 	run := &store.RunRow{RunID: uuid.New(), NS: s.NS, WorkflowID: wid, WorkflowType: a.WorkflowType, Queue: a.Queue,
-		Input: a.Input, Tags: a.Tags, Priority: a.Priority, RequestID: &reqID, ScheduleID: &s.ID}
+		Input: a.Input, Tags: a.Tags, Priority: a.Priority, RequestID: &reqID, ScheduleID: &s.ID,
+		ScheduledFor: &nominal, BackfillID: backfill}
 	if a.ConcurrencyKey != "" {
 		run.ConcurrencyKey = &a.ConcurrencyKey
 	}
+	if backfill != nil {
+		tags := make(map[string]any, len(a.Tags)+1)
+		for k, v := range a.Tags {
+			tags[k] = v
+		}
+		tags["sutra.backfill"] = backfill.String() // lets search and bulk actions find these runs
+		run.Tags = tags
+	}
+	if err := setTimeouts(ctx, tx, run, a.ExecutionTimeout, a.RunTimeout, nil); err != nil {
+		return uuid.Nil, err
+	}
 	return run.RunID, e.createRun(ctx, tx, run)
+}
+
+// scheduleWorkflowID is the workflow ID of the run for one fire time.
+func scheduleWorkflowID(scheduleID string, nominal time.Time) string {
+	return scheduleID + "-" + nominal.UTC().Format("2006-01-02T15:04:05Z")
 }

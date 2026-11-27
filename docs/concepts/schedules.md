@@ -150,6 +150,107 @@ Sutra checks the spec when you create or change a schedule. Bad input gets `400 
 
 If a spec is still bad when a fire is due (for example after a version change), Sutra pauses the schedule. The note says `paused by Sutra: ...`. Fix the spec, then resume it.
 
+## Which time is this run for? (ScheduledFor)
+
+A scheduled run is for one **fire time**, not for "now". If the run starts late, the clock is wrong. So Sutra stores the fire time on the run as `scheduled_for`.
+
+In Go, read it with `WorkflowInfo.ScheduledFor`:
+
+```go
+func DailyReport(ctx sutra.Context, in ReportIn) error {
+    info := sutra.GetWorkflowInfo(ctx)
+    day := info.ScheduledFor // the day this run is for, even if it started late
+    if day == nil {
+        return errors.New("not a scheduled run") // started by hand, not by a schedule
+    }
+    // process the day *day, not time.Now()
+    return nil
+}
+```
+
+- `ScheduledFor` is set on every scheduled run, and on manual fires and backfill runs too.
+- It is `nil` for runs that were not started by a schedule.
+- It is kept when a run uses continue-as-new.
+
+## Backfill
+
+A **backfill** starts a schedule's workflow for **past** fire times. Use it when a run was missed or a job must be run again for old days. For example, a daily report that failed for three days.
+
+A backfill does not change the schedule itself. Its runs are made as if the schedule had fired at those times.
+
+### How to use it
+
+Step 1: preview what would happen. Nothing is started.
+
+```bash
+curl -s -X POST http://localhost:7233/api/v1/namespaces/billing/schedules/daily-invoices/backfill-preview \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"start_at":"2026-11-20T02:00:00Z","end_at":"2026-11-23T02:00:00Z"}'
+```
+
+The reply lists each fire time with `START` or `SKIP`, and has `will_start` and `will_skip` counts.
+
+If a backfill that is still `RUNNING` already covers part of your range, the reply also has `overlapping_backfill` with its ID. You cannot create a new backfill for that range until the other one finishes or is canceled.
+
+Step 2: create the backfill, with the count from the preview:
+
+```bash
+curl -s -X POST http://localhost:7233/api/v1/namespaces/billing/schedules/daily-invoices/backfills \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"start_at":"2026-11-20T02:00:00Z","end_at":"2026-11-23T02:00:00Z",
+       "max_concurrent":5,"expected_count":4,"request_id":"fix-inv-nov20",
+       "note":"vendor outage, rerun"}'
+```
+
+In Go, the same steps are `c.PreviewBackfill` and `c.Backfill`. There are also `c.GetBackfill`, `c.ListBackfills` and `c.CancelBackfill`.
+
+Other routes: `GET .../schedules/{id}/backfills` (list), `GET .../schedules/{id}/backfills/{bid}` (one), and `POST .../schedules/{id}/backfills/{bid}/cancel`. See [HTTP API](../reference/http-api.md).
+
+### The rules
+
+| Field | Meaning |
+|---|---|
+| `start_at`, `end_at` | The range. Both ends are included. `end_at` must not be in the future. |
+| `max_concurrent` | How many backfill runs may be open at once, 1 to 100. Default 1, so they run one after another. |
+| `skip_existing` | Default `true`. A fire time that already has a run (open, closed or archived) is skipped. |
+| `expected_count` | Optional. Must equal the preview's `will_start`. If it differs (for example, runs were added since), the call fails with `409 CONFLICT`. Preview again. |
+| `request_id` | Makes the create call safe to retry. The same ID returns the same backfill. |
+| `note` | A short note, up to 500 characters. |
+
+Other facts:
+- The schedule's own `start_at` and `end_at` do **not** apply. The range you give is the only limit.
+- A paused schedule can still be backfilled.
+- A backfill covers at most **1000 fire times**. Split bigger ranges into several backfills.
+- Each run gets the same workflow ID a normal fire would get: `<schedule id>-<fire time UTC>`. So two runs for the same fire time can never be open at once.
+- A run from a backfill has `backfill_id` set, and the tag `sutra.backfill` set to the backfill ID. Use the tag to find them.
+- `scheduled_for` on each run is the fire time it stands for.
+- A backfill **never cancels or stops** other runs. The schedule's overlap policy is not used. An open run for the same fire time is always skipped.
+- Two backfills of the same schedule cannot overlap while both are `RUNNING`. A new backfill whose range covers part of a running one is refused with `409 CONFLICT`. Wait for the first to finish, or cancel it, then create the new one.
+
+### What happens
+
+The scheduler loop on every server replica starts the runs, in time order, a few at a time. Each start is safe to repeat: it uses the request ID `backfill:<backfill id>:<fire time>`. So a server restart does not start a fire twice.
+
+The backfill is `COMPLETED` when every fire time is handled and its runs have closed.
+
+### Cancel
+
+`cancel` stops new runs from starting. Runs that already started keep going. To stop them too, find them by the tag `sutra.backfill` and cancel them one by one.
+
+### Failure cases
+
+| Case | What happens |
+|---|---|
+| `end_at` in the future | `400 BAD_REQUEST` |
+| More than 1000 fire times | `400 BAD_REQUEST` |
+| `max_concurrent` outside 1 to 100 | `400 BAD_REQUEST` |
+| `expected_count` differs from the preview | `409 CONFLICT`. Nothing is created. |
+| A `RUNNING` backfill of the same schedule overlaps the range | `409 CONFLICT`. Nothing is created. The preview shows `overlapping_backfill`. |
+| The schedule was deleted while the backfill runs | The backfill is `CANCELED`, with the note "schedule was deleted". Runs already started keep going. |
+| Servers restart in the middle | The backfill continues from where it stopped |
+
+Load test L13 backfilled 1000 fire times, 50 at a time. It took 11 seconds. Every fire time ran exactly once, and each run saw the right fire time. See [Testing](../testing/README.md).
+
 ## Limits
 
 - Interval must be at least 1 second. Cron has a resolution of 1 minute.

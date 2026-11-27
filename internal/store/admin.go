@@ -433,6 +433,7 @@ type GaugeSnapshot struct {
 	Blocked     map[string]int
 	TimerLag    float64
 	ScheduleLag float64
+	DeadlineLag float64
 	ArchiveLag  float64
 }
 
@@ -480,6 +481,10 @@ func (db *DB) Gauges(ctx context.Context) (*GaugeSnapshot, error) {
 	err = db.Pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM now() - min(next_fire_at)), 0) FROM schedules
 		WHERE NOT paused AND next_fire_at <= now()`).Scan(&g.ScheduleLag)
 	if err != nil {
+		return nil, err
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM now() - min(deadline)), 0) FROM runs
+		WHERE deadline <= now() AND status IN ('RUNNING', 'QUEUED')`).Scan(&g.DeadlineLag); err != nil {
 		return nil, err
 	}
 	// The (ns, closed_at) index supplies one oldest closed run per namespace.

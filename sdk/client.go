@@ -81,6 +81,10 @@ type StartOptions struct {
 	ConcurrencyKey string
 	// Priority orders QUEUED runs of a group: higher starts first.
 	Priority int
+	// ExecutionTimeout limits the whole workflow, across continue-as-new runs.
+	// RunTimeout limits one run. A run past either closes as TIMED_OUT. 0 = none.
+	ExecutionTimeout time.Duration
+	RunTimeout       time.Duration
 }
 
 // WorkflowRun points to one run of a workflow.
@@ -107,6 +111,7 @@ func (c *Client) StartWorkflow(ctx context.Context, opts StartOptions, workflowT
 		WorkflowID: opts.ID, WorkflowType: workflowType, Queue: opts.Queue, Input: in,
 		RequestID: opts.RequestID, ReusePolicy: opts.ReusePolicy,
 		Tags: opts.Tags, ConcurrencyKey: opts.ConcurrencyKey, Priority: opts.Priority,
+		ExecutionTimeout: api.Duration(opts.ExecutionTimeout), RunTimeout: api.Duration(opts.RunTimeout),
 	}, &resp)
 	if err != nil {
 		return nil, err
@@ -134,6 +139,70 @@ func (c *Client) SignalWorkflow(ctx context.Context, workflowID, name string, pa
 	return err
 }
 
+// SignalWithStart sends a signal to the open run of opts.ID, or starts a run (with input)
+// and sends the signal to it, in one safe step. Concurrent calls for one ID start at
+// most one run; every signal is delivered once. Retries reuse opts.RequestID.
+func (c *Client) SignalWithStart(ctx context.Context, opts StartOptions, workflowType string, input any, signalName string, payload any) (*WorkflowRun, error) {
+	in, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("sutra: encode input: %w", err)
+	}
+	sig, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("sutra: encode signal: %w", err)
+	}
+	if opts.RequestID == "" {
+		opts.RequestID = uuid.NewString()
+	}
+	var resp api.SignalWithStartResponse
+	_, err = c.t.do(ctx, http.MethodPost, c.path("/workflows/%s/signal-with-start", url.PathEscape(opts.ID)), api.SignalWithStartRequest{
+		WorkflowType: workflowType, Queue: opts.Queue, Input: in, SignalName: signalName, SignalPayload: sig,
+		RequestID: opts.RequestID, ReusePolicy: opts.ReusePolicy, Tags: opts.Tags, ConcurrencyKey: opts.ConcurrencyKey,
+		Priority: opts.Priority, ExecutionTimeout: api.Duration(opts.ExecutionTimeout), RunTimeout: api.Duration(opts.RunTimeout),
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &WorkflowRun{ID: opts.ID, RunID: resp.RunID, Started: resp.Started, c: c}, nil
+}
+
+// PreviewBackfill shows which fire times of a schedule a backfill would start or skip. Nothing is started.
+func (c *Client) PreviewBackfill(ctx context.Context, scheduleID string, req api.BackfillRequest) (*api.BackfillPreview, error) {
+	var out api.BackfillPreview
+	_, err := c.t.do(ctx, http.MethodPost, c.path("/schedules/%s/backfill-preview", url.PathEscape(scheduleID)), req, &out)
+	return &out, err
+}
+
+// Backfill starts a schedule's workflow for past fire times (see api.BackfillRequest).
+// Set req.RequestID to make retries safe; set req.ExpectedCount to the preview's WillStart.
+func (c *Client) Backfill(ctx context.Context, scheduleID string, req api.BackfillRequest) (*api.Backfill, error) {
+	if req.RequestID == "" {
+		req.RequestID = uuid.NewString()
+	}
+	var out api.Backfill
+	_, err := c.t.do(ctx, http.MethodPost, c.path("/schedules/%s/backfills", url.PathEscape(scheduleID)), req, &out)
+	return &out, err
+}
+
+func (c *Client) GetBackfill(ctx context.Context, scheduleID, id string) (*api.Backfill, error) {
+	var out api.Backfill
+	_, err := c.t.do(ctx, http.MethodGet, c.path("/schedules/%s/backfills/%s", url.PathEscape(scheduleID), url.PathEscape(id)), nil, &out)
+	return &out, err
+}
+
+func (c *Client) ListBackfills(ctx context.Context, scheduleID string) ([]api.Backfill, error) {
+	var out api.ListBackfillsResponse
+	_, err := c.t.do(ctx, http.MethodGet, c.path("/schedules/%s/backfills", url.PathEscape(scheduleID)), nil, &out)
+	return out.Backfills, err
+}
+
+// CancelBackfill stops a backfill from starting more runs; runs already started continue.
+func (c *Client) CancelBackfill(ctx context.Context, scheduleID, id string) (*api.Backfill, error) {
+	var out api.Backfill
+	_, err := c.t.do(ctx, http.MethodPost, c.path("/schedules/%s/backfills/%s/cancel", url.PathEscape(scheduleID), url.PathEscape(id)), nil, &out)
+	return &out, err
+}
+
 // TerminateWorkflow force-stops the open run of workflowID.
 func (c *Client) TerminateWorkflow(ctx context.Context, workflowID, reason string) error {
 	_, err := c.t.do(ctx, http.MethodPost, c.path("/workflows/%s/terminate", url.PathEscape(workflowID)),
@@ -156,32 +225,23 @@ func (c *Client) RetryWorkflowTask(ctx context.Context, workflowID string) error
 	return err
 }
 
-// ListOptions filter ListWorkflows.
+// ListOptions filter ListWorkflows (more filters and paging: see search.go).
 type ListOptions struct {
-	Status       string // e.g. api.StatusRunning
+	Status       string // e.g. api.StatusRunning; a comma list or Statuses for several
 	WorkflowType string
 	Tags         map[string]string // runs whose tags have all of these values
 	Limit        int               // default 100, max 1000
+	SearchOptions
 }
 
-// ListWorkflows returns runs, newest first.
+// ListWorkflows returns one page of runs (newest first unless Order is set).
+// Use SearchWorkflows for the next-page cursor and count, or Workflows to iterate all.
 func (c *Client) ListWorkflows(ctx context.Context, o ListOptions) ([]api.Run, error) {
-	q := url.Values{}
-	if o.Status != "" {
-		q.Set("status", o.Status)
+	resp, err := c.SearchWorkflows(ctx, o)
+	if err != nil {
+		return nil, err
 	}
-	if o.WorkflowType != "" {
-		q.Set("type", o.WorkflowType)
-	}
-	if o.Limit > 0 {
-		q.Set("limit", fmt.Sprint(o.Limit))
-	}
-	for k, v := range o.Tags {
-		q.Set("tag."+k, v)
-	}
-	var resp api.ListRunsResponse
-	_, err := c.t.do(ctx, http.MethodGet, c.path("/workflows?%s", q.Encode()), nil, &resp)
-	return resp.Runs, err
+	return resp.Runs, nil
 }
 
 // SetConcurrencyLimit sets how many runs of a concurrency group may be RUNNING at once.

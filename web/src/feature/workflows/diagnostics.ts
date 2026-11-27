@@ -40,6 +40,7 @@ export const CATEGORY_TYPES: Record<EventCategory, string[]> = {
     "WorkflowFailed",
     "WorkflowCanceled",
     "WorkflowTerminated",
+    "WorkflowTimedOut",
     "WorkflowContinuedAsNew",
   ],
   workflow_task: [
@@ -75,6 +76,7 @@ export const CATEGORY_TYPES: Record<EventCategory, string[]> = {
 export const FAILURE_TYPES = [
   "WorkflowFailed",
   "WorkflowTerminated",
+  "WorkflowTimedOut",
   "WorkflowTaskFailed",
   "WorkflowTaskTimedOut",
   "ActivityAttemptFailed",
@@ -155,6 +157,10 @@ export function eventChips(e: HistoryEvent): EventChip[] {
     chips.push({ label: "abandoned activities", value: String(d.abandoned_activities), tone: "warning", title: "Activities still unfinished when the run closed" });
   if (typeof d.abandoned_timers === "number" && d.abandoned_timers > 0)
     chips.push({ label: "abandoned timers", value: String(d.abandoned_timers), tone: "warning", title: "Timers still pending when the run closed" });
+  // WorkflowTimedOut: when the deadline was and how late the sweep closed it.
+  const deadline = str(d.deadline);
+  if (deadline) chips.push({ label: "deadline", value: deadline, title: `Deadline ${deadline}`, tone: e.type === "WorkflowTimedOut" ? "destructive" : "neutral" });
+  if (typeof d.late_ms === "number") chips.push({ label: "closed after", value: msShort(d.late_ms) });
   const reason = str(d.reason);
   if (reason) chips.push({ label: "reason", value: reason });
   if (typeof d.commands === "number") chips.push({ label: "commands", value: String(d.commands) });
@@ -189,6 +195,24 @@ export function thinnedAttemptsNote(cap: number | undefined | null): string | nu
 /** True when a step on this attempt has had failures left out of the history. */
 export function attemptsThinned(attempt: number, cap: number | undefined | null): boolean {
   return !!cap && cap > 0 && attempt - 1 > cap;
+}
+
+/** Which limit a run's deadline comes from: the whole workflow's, or this run's own. */
+export function deadlineKind(run: { deadline?: string; execution_deadline?: string }): "execution" | "run" | null {
+  if (!run.deadline) return null;
+  if (run.execution_deadline && Date.parse(run.execution_deadline) <= Date.parse(run.deadline)) return "execution";
+  return "run";
+}
+
+/**
+ * True when an open run's deadline is close enough to call out: already passed,
+ * or less than max(15 minutes, 10% of the run's whole time budget) left.
+ */
+export function deadlineNear(run: { deadline?: string; created_at: string }, now: number): boolean {
+  if (!run.deadline) return false;
+  const end = Date.parse(run.deadline);
+  const budget = Math.max(0, end - Date.parse(run.created_at));
+  return end - now < Math.max(15 * 60_000, budget * 0.1);
 }
 
 // ---- time axis ----

@@ -1,5 +1,7 @@
 # Temporal vs Sutra: operator diagnostics compared (2026-11-26)
 
+> Update 2026-11-27: the retry gap below is fixed (delayed wake-ups in internal/matcher/delayed.go). A re-run of all scenarios a–j passed with 0 mismatches: see 2026-11-27-temporal-workflow-ops-compare.md.
+
 ## Result
 
 The harness exits 0 (PASS) with 0 mismatches. The 6 mismatches in scenario a came from one Sutra gap, now fixed (see "Sutra gap found and fixed" below). Scenarios b to g have no mismatches.

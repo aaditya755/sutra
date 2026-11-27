@@ -8,10 +8,15 @@ export const STATUS_LABEL: Record<RunStatus, string> = {
   FAILED: "Failed",
   CANCELED: "Canceled",
   TERMINATED: "Terminated",
+  TIMED_OUT: "Timed out",
   CONTINUED_AS_NEW: "Continued as new",
 };
 
-/** RUNNING blue, QUEUED gray, COMPLETED green, FAILED red, CANCELED/TERMINATED amber, CONTINUED_AS_NEW purple. */
+/**
+ * RUNNING blue, QUEUED gray, COMPLETED green, FAILED red, CANCELED/TERMINATED amber,
+ * TIMED_OUT red outline with a clock (failed-like, but told apart by shape and icon),
+ * CONTINUED_AS_NEW purple.
+ */
 export const STATUS_VARIANT: Record<RunStatus, BadgeVariant> = {
   RUNNING: "info",
   QUEUED: "slate",
@@ -19,6 +24,7 @@ export const STATUS_VARIANT: Record<RunStatus, BadgeVariant> = {
   FAILED: "destructive",
   CANCELED: "warning",
   TERMINATED: "warning",
+  TIMED_OUT: "timedout",
   CONTINUED_AS_NEW: "violet",
 };
 
@@ -30,6 +36,7 @@ export const STATUS_TEXT: Record<RunStatus, string> = {
   FAILED: "text-destructive",
   CANCELED: "text-warning",
   TERMINATED: "text-warning",
+  TIMED_OUT: "text-destructive",
   CONTINUED_AS_NEW: "text-violet",
 };
 

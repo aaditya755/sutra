@@ -51,7 +51,6 @@ Indexes:
 |---|---|---|---|
 | `runs_open_workflow_id` | `(ns, workflow_id)` | **Unique**, only where `status` is `RUNNING` or `QUEUED` | Makes sure only one open run exists per workflow ID |
 | `runs_by_workflow_id` | `(ns, workflow_id, created_at DESC)` | | Finding the newest run of a workflow ID |
-| `runs_by_status` | `(ns, status, created_at DESC)` | | Listing runs by status |
 | `runs_queued` | `(ns, concurrency_key, priority DESC, created_at)` | Only where `QUEUED` | Picking the next queued run of a group |
 | `runs_group_running` | `(ns, concurrency_key)` | Only where `RUNNING` and a key is set | Counting running runs in a group |
 | `runs_open_children` | `(parent_run_id)` | Only where a parent is set and the run is open | Closing children when a parent closes |
@@ -310,7 +309,119 @@ Each measurement replaces the row. Rows are deleted when the namespace is delete
 
 - `schedule_id` (text, optional): the schedule that started the run. Set only for scheduled runs.
 - Index `runs_by_schedule (ns, schedule_id, created_at DESC)`, for scheduled runs only.
-- Index `runs_closed_at (ns, closed_at)`, for closed runs only. The archiver uses it to find runs past retention.
+- Index `runs_closed_at (ns, closed_at)`, for closed runs only. The archiver used it to find runs past retention. Migration 0010 dropped it (see below).
+
+### Migration 0009: deadlines and backfills
+
+File: `migrations/0009_deadlines_backfill.sql`. It adds five columns to `runs`:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `deadline` | timestamptz, optional | The run closes as `TIMED_OUT` at this time. It is the earlier of `execution_deadline` and the run timeout. |
+| `execution_deadline` | timestamptz, optional | The deadline for the whole workflow. Kept across continue-as-new. |
+| `run_timeout_ms` | bigint, optional | The run timeout in milliseconds. Each continue-as-new run gets a fresh one. |
+| `scheduled_for` | timestamptz, optional | For schedule and backfill runs: the fire time this run stands for. |
+| `backfill_id` | uuid, optional | Set for runs started by a backfill. |
+
+New indexes on `runs`:
+- `runs_due_deadline (deadline)`: only rows with a deadline, and only `RUNNING` or `QUEUED`. The timer loop uses it to find runs that are due.
+- `runs_open_backfill (backfill_id)`: only rows with a backfill, and only `RUNNING` or `QUEUED`.
+
+New table `schedule_backfills`: one row per backfill.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | uuid, primary key | The backfill ID |
+| `ns`, `schedule_id` | text | The namespace and schedule |
+| `start_at`, `end_at` | timestamptz | The range. Both included. |
+| `max_concurrent` | int | At most this many backfill runs open at once |
+| `skip_existing` | boolean | Default true. Fire times with a run are skipped. |
+| `status` | text | `RUNNING`, `COMPLETED` or `CANCELED` |
+| `cursor_at` | timestamptz, optional | Fire times up to here are handled |
+| `total` | int | Fire times in the range |
+| `started`, `skipped` | int | Counts so far. Default 0. |
+| `request_id` | text | Makes create safe to retry. Unique with `ns` and `schedule_id`. |
+| `note` | text | Short note, default empty |
+| `created_by` | text | Who created it, default empty |
+| `created_at` | timestamptz | Default now() |
+| `finished_at` | timestamptz, optional | Set when the backfill ends |
+
+Indexes on `schedule_backfills`:
+- `schedule_backfills_active (created_at)`: only `RUNNING` rows. The scheduler loop reads it.
+- `schedule_backfills_by_schedule (ns, schedule_id, created_at DESC)`: for the list route.
+
+See [Timeouts and deadlines](../concepts/timeouts-and-deadlines.md) and [Schedules](../concepts/schedules.md#backfill).
+
+### Migration 0010: search indexes and bulk operations
+
+File: `migrations/0010_search_bulk.sql`. It adds indexes for [search](../concepts/search-and-bulk-operations.md) and two tables for [bulk operations](../concepts/search-and-bulk-operations.md#bulk-operations).
+
+Search indexes on `runs`. Each list is sorted by `(time, run_id)`, so a cursor can resume exactly where the last page ended.
+
+| Index | Columns | Rule | Used for |
+|---|---|---|---|
+| `runs_search_created` | `(ns, created_at DESC, run_id DESC)` | | Newest and oldest runs |
+| `runs_search_type` | `(ns, workflow_type, created_at DESC, run_id DESC)` | | Runs of one type |
+| `runs_search_type_status` | `(ns, workflow_type, status, created_at DESC, run_id DESC)` | | Type and status together, such as failed runs of type X |
+| `runs_search_queue` | `(ns, queue, created_at DESC, run_id DESC)` | | Runs in one queue |
+| `runs_search_status` | `(ns, status, created_at DESC, run_id DESC)` | | Runs with one status |
+| `runs_search_closed` | `(ns, closed_at DESC, run_id DESC)` | Only where `closed_at` is set | Recently closed runs |
+| `runs_search_wid_prefix` | `(ns, workflow_id text_pattern_ops)` | | Workflow IDs that start with a prefix |
+| `runs_search_parent` | `(parent_run_id, created_at DESC)` | Only where a parent is set | Children of a run |
+| `runs_search_ckey` | `(ns, concurrency_key, created_at DESC)` | Only where a key is set | Runs in a concurrency group |
+| `runs_search_task_error` | `(ns, created_at DESC, run_id DESC)` | Only where `task_error` is set | Runs with a failed workflow task |
+
+Dropped indexes:
+- `runs_by_status`: replaced by `runs_search_status`.
+- `runs_closed_at`: replaced by `runs_search_closed`.
+
+New table `bulk_operations`: one row per bulk cancel, terminate or signal.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | uuid, primary key | The operation ID |
+| `ns` | text | Namespace |
+| `action` | text | `cancel`, `terminate` or `signal` |
+| `filter` | jsonb, optional | The search filter used. Null when `run_ids` was given. |
+| `run_ids` | uuid[], optional | The explicit run IDs. Null when a filter was used. |
+| `reason` | text | Free text. Default empty. |
+| `signal_name`, `signal_payload` | text, bytea, optional | For `signal`. The payload is inline or a GCS reference. |
+| `status` | text | `PENDING`, `RUNNING`, `COMPLETED`, `CANCELED` or `FAILED` |
+| `total` | int | Items in the snapshot |
+| `succeeded`, `skipped`, `failed` | int | Final counts, written when the operation ends |
+| `rate` | double | Max items per second, all replicas together. Must be above 0. |
+| `next_batch_at` | timestamptz | Rate limit: the next batch may start at this time |
+| `max_runs` | int | The limit set when the operation was created |
+| `created_by` | text | API key name |
+| `canceled_by` | text, optional | API key name that canceled it |
+| `request_id` | text | Unique per namespace. The same ID returns the same operation. |
+| `created_at`, `started_at`, `finished_at` | timestamptz | When it was created, started and ended |
+
+Indexes on `bulk_operations`:
+- `bulk_operations_active (created_at)`: only `PENDING` and `RUNNING` rows. Workers read it.
+- `bulk_operations_by_ns (ns, created_at DESC, id DESC)`: for the list route.
+- Unique `(ns, request_id)`.
+
+New table `bulk_operation_items`: one row per run in an operation's snapshot. A worker claims an item with `FOR UPDATE SKIP LOCKED` and finishes it in the same transaction that acts on the run. So each run is handled once, even with many replicas and restarts.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `op_id` | uuid | The operation. Deleted with it (`ON DELETE CASCADE`). |
+| `seq` | int | Snapshot order, oldest run first |
+| `run_id` | uuid | The exact run to act on |
+| `workflow_id` | text | For display |
+| `status` | text | `PENDING`, `SUCCEEDED`, `SKIPPED` or `FAILED` |
+| `error` | text | Why it was skipped or failed. Default empty. |
+| `attempts` | int | Failed tries. The item is `FAILED` after 3. |
+| `retry_at` | timestamptz, optional | After a failed try: not claimed again before this time |
+| `done_at` | timestamptz, optional | When it finished |
+
+Keys and indexes on `bulk_operation_items`:
+- Primary key `(op_id, seq)`. Unique `(op_id, run_id)`, so a run is in a snapshot once.
+- `bulk_items_pending (op_id, seq)`: only `PENDING` rows. Workers read it.
+- `bulk_items_by_status (op_id, status, seq)`: for the items list route.
+
+See [Search and bulk operations](../concepts/search-and-bulk-operations.md) and [HTTP API: Bulk operations](http-api.md#bulk-operations).
 
 ## `schema_migrations`
 

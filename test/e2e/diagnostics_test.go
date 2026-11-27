@@ -99,7 +99,7 @@ func assertConsistent(t *testing.T, wid, runID string) []api.Event {
 		t.Fatal(err)
 	}
 	closes := 0
-	for _, typ := range []string{api.EventWorkflowCompleted, api.EventWorkflowFailed, api.EventWorkflowCanceled, api.EventWorkflowTerminated, api.EventWorkflowContinuedAsNew} {
+	for _, typ := range []string{api.EventWorkflowCompleted, api.EventWorkflowFailed, api.EventWorkflowCanceled, api.EventWorkflowTerminated, api.EventWorkflowContinuedAsNew, api.EventWorkflowTimedOut} {
 		closes += countType(evs, typ)
 	}
 	open := h.Run.Status == api.StatusRunning || h.Run.Status == api.StatusQueued
@@ -649,23 +649,21 @@ func TestU1_UsageCountsExact(t *testing.T) {
 				ok = false
 			}
 		}
-		if ok {
-			if u.Actions != runs*3 || u.Totals[api.UsageEvents] == 0 {
-				t.Fatalf("actions %d (want %d), events %d", u.Actions, runs*3, u.Totals[api.UsageEvents])
+		// Events counted == events stored. Timer-fired events are counted by whichever
+		// replica fired the timer, so wait for every replica's flush, not just the others.
+		var stored int64
+		if err := db.QueryRow(bg, `SELECT count(*) FROM run_events e JOIN runs r USING (run_id) WHERE r.ns = $1`, usageNS).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if ok && stored == u.Totals[api.UsageEvents] {
+			if u.Actions != runs*3 {
+				t.Fatalf("actions %d (want %d)", u.Actions, runs*3)
 			}
-			// Events counted == events stored.
-			var stored int64
-			if err := db.QueryRow(bg, `SELECT count(*) FROM run_events e JOIN runs r USING (run_id) WHERE r.ns = $1`, usageNS).Scan(&stored); err != nil {
-				t.Fatal(err)
-			}
-			if stored != u.Totals[api.UsageEvents] {
-				t.Fatalf("usage events %d, stored %d", u.Totals[api.UsageEvents], stored)
-			}
-			t.Logf("usage totals after a graceful restart: %v", u.Totals)
+			t.Logf("usage totals after a graceful restart: %v (events stored %d)", u.Totals, stored)
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("usage totals %v, want %v", u.Totals, want)
+			t.Fatalf("usage totals %v, want %v; events stored %d", u.Totals, want, stored)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

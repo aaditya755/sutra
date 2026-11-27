@@ -42,6 +42,8 @@ const schema = z
     tags: z.string().refine((v) => parseTags(v).ok, "Write tags as key=value, one per line"),
     concurrency_key: z.string(),
     priority: z.string().refine((v) => !v.trim() || /^-?\d+$/.test(v.trim()), "Use a whole number"),
+    execution_timeout: optionalDuration,
+    run_timeout: optionalDuration,
     note: z.string(),
     paused: z.boolean(),
   })
@@ -93,6 +95,8 @@ export function defaultsFrom(s?: Schedule): ScheduleFormValues {
     tags: tagsToText(s?.action.tags),
     concurrency_key: s?.action.concurrency_key ?? "",
     priority: s?.action.priority ? String(s.action.priority) : "",
+    execution_timeout: isZeroDuration(s?.action.execution_timeout) ? "" : (s?.action.execution_timeout ?? ""),
+    run_timeout: isZeroDuration(s?.action.run_timeout) ? "" : (s?.action.run_timeout ?? ""),
     note: s?.note ?? "",
     paused: s?.paused ?? false,
   };
@@ -123,6 +127,8 @@ export function toScheduleInput(v: ScheduleFormValues): ScheduleInput {
       tags: tags.ok ? tags.value : undefined,
       concurrency_key: blank(v.concurrency_key),
       priority: v.priority.trim() ? Number(v.priority.trim()) : undefined,
+      execution_timeout: blank(v.execution_timeout),
+      run_timeout: blank(v.run_timeout),
     },
   };
 }
@@ -268,6 +274,19 @@ export function ScheduleForm({
               <Input id="s-priority" inputMode="numeric" {...register("priority")} placeholder="0" />
             </FormField>
           </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            id="s-exec-timeout"
+            label="Execution timeout"
+            error={errors.execution_timeout?.message}
+            hint="Optional. Each started workflow closes as Timed out after this long, across continue-as-new. E.g. 2h."
+          >
+            <Input id="s-exec-timeout" {...register("execution_timeout")} className="font-mono" placeholder="none" />
+          </FormField>
+          <FormField id="s-run-timeout" label="Run timeout" error={errors.run_timeout?.message} hint="Optional. Limits each run; a continue-as-new run gets a fresh one. E.g. 30m.">
+            <Input id="s-run-timeout" {...register("run_timeout")} className="font-mono" placeholder="none" />
+          </FormField>
         </div>
       </section>
 

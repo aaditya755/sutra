@@ -19,6 +19,7 @@ const badgeVariants = cva(
         verified: "border-transparent bg-verified/15 text-verified dark:bg-verified/25",
         violet: "border-transparent bg-violet/12 text-violet dark:bg-violet/20",
         slate: "border-transparent bg-slate/15 text-slate dark:bg-slate/20",
+        timedout: "border-destructive/55 bg-transparent text-destructive",
         thread: "border-transparent bg-thread/18 text-thread-strong dark:bg-thread/20 dark:text-thread",
       },
     },

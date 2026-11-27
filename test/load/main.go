@@ -88,6 +88,10 @@ func main() {
 	run("L7", l7)
 	run("L8", l8)
 	run("L10", l10)
+	run("L11", l11)
+	run("L12", l12)
+	run("L13", l13)
+	run("L14", l14) // search + bulk operations (search_bulk.go)
 	run("C", capacity)
 	run("L9", openRunsScenario)
 
@@ -475,7 +479,7 @@ func historyConsistent(ctx context.Context, prefix string) bool {
 	err := db.QueryRow(ctx, `WITH r AS (SELECT run_id, status FROM runs WHERE workflow_id LIKE $1),
 		ev AS (SELECT r.run_id, r.status,
 				count(e.id) FILTER (WHERE e.type = 'WorkflowStarted') AS starts,
-				count(e.id) FILTER (WHERE e.type IN ('WorkflowCompleted','WorkflowFailed','WorkflowCanceled','WorkflowTerminated','WorkflowContinuedAsNew')) AS closes,
+				count(e.id) FILTER (WHERE e.type IN ('WorkflowCompleted','WorkflowFailed','WorkflowCanceled','WorkflowTerminated','WorkflowContinuedAsNew','WorkflowTimedOut')) AS closes,
 				count(e.id) AS n
 			FROM r LEFT JOIN run_events e USING (run_id) GROUP BY r.run_id, r.status)
 		SELECT count(*), count(*) FILTER (WHERE starts <> 1),

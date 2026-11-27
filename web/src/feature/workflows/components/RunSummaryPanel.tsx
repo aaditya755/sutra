@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Cpu, GitBranch, Hourglass, Info, Layers, Mail, PauseCircle, Timer, Zap, type LucideIcon } from "lucide-react";
+import { AlarmClock, ArrowRight, Cpu, GitBranch, Hourglass, Info, Layers, Mail, PauseCircle, Timer, Zap, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,6 +12,7 @@ import { durationBetween, formatAttempts, formatBytes, formatDateTime, formatDur
 import { cn } from "@/lib/utils";
 import type { Blocker, PendingActivity, Run, RunSummary } from "@/types/sutra.types";
 import { isOpen, workflowLink } from "../status";
+import { deadlineKind, deadlineNear } from "../diagnostics";
 
 /** Compact local date-time: "Nov 26, 11:02:14" (adds the year when it isn't this year). */
 export function shortDateTime(value?: string | null): string {
@@ -91,6 +92,41 @@ export function RunSummaryStrip({ run, summary, side }: { run: Run; summary?: Ru
         value={summary ? `${formatNumber(summary.event_count)} events · ${formatBytes(summary.history_bytes)}` : <span className="text-muted-foreground">…</span>}
         title="Events in this run, and the bytes the run, its steps, signals and events take in Postgres."
       />
+      {run.deadline && (
+        <Stat
+          label={`Deadline · ${deadlineKind(run) === "execution" ? "execution timeout" : "run timeout"}`}
+          title={formatDateTime(run.deadline)}
+          valueClassName={isOpen(run.status) && deadlineNear(run, now) ? "text-destructive" : undefined}
+          value={
+            isOpen(run.status) ? (
+              <Countdown to={run.deadline} prefix="times out in " due="passed - closing as Timed out" />
+            ) : (
+              shortDateTime(run.deadline)
+            )
+          }
+        />
+      )}
+      {run.execution_deadline && run.execution_deadline !== run.deadline && (
+        <Stat label="Execution deadline" value={shortDateTime(run.execution_deadline)} title={`${formatDateTime(run.execution_deadline)} - the whole workflow, across continue-as-new`} />
+      )}
+      {run.run_timeout && <Stat label="Run timeout" value={run.run_timeout} mono title="Each run (including continue-as-new runs) gets this long" />}
+      {run.scheduled_for && <Stat label="Scheduled for" value={shortDateTime(run.scheduled_for)} title={`Schedule fire time ${formatDateTime(run.scheduled_for)}`} />}
+      {run.backfill_id && (
+        <Stat
+          label="Backfill"
+          mono
+          title={run.backfill_id}
+          value={
+            run.schedule_id ? (
+              <Link className="text-primary hover:underline" to={`/console/schedules/${encodeURIComponent(run.schedule_id)}?backfill=${encodeURIComponent(run.backfill_id)}`}>
+                {run.backfill_id.slice(0, 8)}
+              </Link>
+            ) : (
+              run.backfill_id.slice(0, 8)
+            )
+          }
+        />
+      )}
       <div className="min-w-0">
         <p className="text-xs font-medium text-muted-foreground">Actions</p>
         {summary ? (
@@ -182,8 +218,11 @@ export function WaitingOnPanel({
   stepLink: (seq: number) => string;
   pendingLink: string;
 }) {
+  const now = useNow(5_000);
   const blockers = summary.blockers ?? [];
-  if (!isOpen(summary.run.status) || blockers.length === 0) return null;
+  const run = summary.run;
+  const showDeadline = isOpen(run.status) && deadlineNear(run, now);
+  if (!isOpen(run.status) || (blockers.length === 0 && !showDeadline)) return null;
   const pendingBySeq = new Map<number, PendingActivity>((summary.pending_activities ?? []).map((p) => [p.seq, p]));
   const shown = blockers.slice(0, SHOWN);
   return (
@@ -199,6 +238,30 @@ export function WaitingOnPanel({
         <span className="text-xs text-muted-foreground">Why this run is still open, and what happens next</span>
       </div>
       <ul className="divide-y">
+        {showDeadline && run.deadline && (
+          <li className="flex flex-col gap-3 bg-destructive/[0.05] px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+            <div className="flex min-w-0 flex-1 gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-destructive/12 text-destructive">
+                <AlarmClock className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">
+                  {Date.parse(run.deadline) <= now ? "Deadline passed" : "Deadline is close"}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {deadlineKind(run) === "execution" ? "execution timeout (whole workflow)" : `run timeout${run.run_timeout ? ` of ${run.run_timeout}` : ""}`}
+                  </span>
+                </p>
+                <p className="mt-1 max-w-[90ch] text-sm leading-6 text-foreground/90">
+                  If the run is still open at {formatDateTime(run.deadline)}, Sutra closes it as <strong>Timed out</strong>. Running activities are abandoned.
+                </p>
+              </div>
+            </div>
+            <div className="pl-12 text-left sm:pl-0 sm:text-right">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Times out</p>
+              <Countdown to={run.deadline} className="font-display text-xl font-semibold text-destructive" due="now" />
+            </div>
+          </li>
+        )}
         {shown.map((b, i) => {
           const Icon = BLOCKER_ICON[b.kind] ?? Hourglass;
           const p = b.kind === "activity" && b.seq !== undefined ? pendingBySeq.get(b.seq) : undefined;
@@ -246,6 +309,9 @@ export function WaitingOnPanel({
                   <div className="text-left sm:text-right">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{untilLabel(b)}</p>
                     <Countdown to={b.until} className="font-display text-xl font-semibold" />
+                    {run.deadline && Date.parse(b.until) > Date.parse(run.deadline) && (
+                      <p className="text-[11px] text-destructive">after the deadline - the run times out first</p>
+                    )}
                   </div>
                 )}
                 {b.seq !== undefined && (

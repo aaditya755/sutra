@@ -1,0 +1,85 @@
+package engine
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+// SignalWithStart delivers a signal to the open run of a workflow ID. If no run is
+// open it starts one (following the reuse policy) and delivers the signal to it,
+// all in one transaction, so the signal is never lost between "start" and "signal".
+//
+// Safe to retry with the same request ID: a retry returns the run the first call
+// signaled (even if that run has closed since) and never signals twice.
+// Concurrent callers for one workflow ID start at most one run; the others signal it.
+func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req api.SignalWithStartRequest) (api.SignalWithStartResponse, error) {
+	var resp api.SignalWithStartResponse
+	if workflowID == "" || req.WorkflowType == "" || req.Queue == "" {
+		return resp, errf(CodeBadRequest, "workflow_id, workflow_type and queue are required")
+	}
+	if req.SignalName == "" || req.SignalName == api.CancelSignal {
+		return resp, errf(CodeBadRequest, "a signal_name is required (and %q is reserved)", api.CancelSignal)
+	}
+	if err := e.EnsureNamespace(ctx, ns); err != nil {
+		return resp, err
+	}
+	var err error
+	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
+		return resp, err
+	}
+	if req.SignalPayload, err = e.put(ctx, ns, req.SignalPayload); err != nil {
+		return resp, err
+	}
+	attempt := func() error {
+		return e.DB.InTx(ctx, func(tx *store.Tx) error {
+			if req.RequestID != "" {
+				// A retried call: its signal is already stored on some run of this workflow ID.
+				runID, started, err := tx.FindSignalByRequestID(ctx, ns, workflowID, req.RequestID)
+				if err == nil {
+					resp = api.SignalWithStartResponse{RunID: runID.String(), Started: started}
+					return nil
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+			}
+			run, err := tx.LockOpenRun(ctx, ns, workflowID)
+			switch {
+			case err == nil:
+				resp = api.SignalWithStartResponse{RunID: run.RunID.String()}
+			case errors.Is(err, store.ErrNotFound):
+				if err := checkReusePolicy(ctx, tx, ns, api.StartWorkflowRequest{WorkflowID: workflowID, ReusePolicy: req.ReusePolicy}); err != nil {
+					return err
+				}
+				run = &store.RunRow{RunID: uuid.New(), NS: ns, WorkflowID: workflowID, WorkflowType: req.WorkflowType,
+					Queue: req.Queue, Input: req.Input, Tags: req.Tags, Priority: req.Priority}
+				if req.RequestID != "" {
+					run.RequestID = &req.RequestID
+				}
+				if req.ConcurrencyKey != "" {
+					run.ConcurrencyKey = &req.ConcurrencyKey
+				}
+				if err := setTimeouts(ctx, tx, run, req.ExecutionTimeout, req.RunTimeout, nil); err != nil {
+					return err
+				}
+				if err := e.createRun(ctx, tx, run); err != nil {
+					return err
+				}
+				resp = api.SignalWithStartResponse{RunID: run.RunID.String(), Started: true}
+			default:
+				return err
+			}
+			return e.addSignal(ctx, tx, run, req.SignalName, req.SignalPayload, req.RequestID)
+		})
+	}
+	err = attempt()
+	if store.IsUniqueViolation(err) {
+		// Another caller started the run at the same moment. Run again: now we signal it.
+		err = attempt()
+	}
+	return resp, err
+}

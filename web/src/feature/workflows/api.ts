@@ -4,12 +4,15 @@ import type {
   HistoryResponse,
   PendingActivitiesResponse,
   RunSummary,
+  SearchRunsResponse,
   ListArchivedResponse,
   ListRunsResponse,
   ListSignalsResponse,
   Run,
   SignalRequest,
   Step,
+  SignalWithStartRequest,
+  SignalWithStartResponse,
   StartWorkflowRequest,
   StartWorkflowResponse,
 } from "../../types/sutra.types";
@@ -61,8 +64,12 @@ export interface NamespacePendingQuery {
 }
 
 export const workflowsApi = {
+  /** GET /workflows with a full search query (see search.ts searchQuery). */
+  search: (ns: string, query: string) => api.get<SearchRunsResponse>(nsPath(ns, `/workflows${query}`)),
   list: (ns: string, f: WorkflowFilters) => api.get<ListRunsResponse>(nsPath(ns, `/workflows${listQuery(f)}`)),
   start: (ns: string, body: StartWorkflowRequest) => api.post<StartWorkflowResponse>(nsPath(ns, "/workflows"), body),
+  /** Signals the open run of `wid`, or starts one and signals it, in one transaction. */
+  signalWithStart: (ns: string, wid: string, body: SignalWithStartRequest) => api.post<SignalWithStartResponse>(wf(ns, wid, "/signal-with-start"), body),
   get: (ns: string, wid: string, runId: string | undefined, view: string) => api.get<Run>(wf(ns, wid, toQuery({ run_id: runId, view }))),
   history: (ns: string, wid: string, runId?: string) => api.get<HistoryResponse>(wf(ns, wid, `/history${toQuery({ run_id: runId, view: "summary" })}`)),
   step: (ns: string, wid: string, runId: string, seq: number) =>

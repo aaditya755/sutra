@@ -19,7 +19,6 @@ import (
 	"github.com/debrajrout/sutra/internal/engine"
 	"github.com/debrajrout/sutra/internal/matcher"
 	"github.com/debrajrout/sutra/internal/metrics"
-	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -67,6 +66,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("GET "+p+"/workflows/{wid}/signals", read, h.listSignals)
 	r("GET "+p+"/workflows/{wid}/archived", read, h.listArchived)
 	r("POST "+p+"/workflows/{wid}/signals", client, h.signal)
+	r("POST "+p+"/workflows/{wid}/signal-with-start", client, h.signalWithStart)
 	r("POST "+p+"/workflows/{wid}/runs/{rid}/signals", client, h.signal)
 	r("POST "+p+"/workflows/{wid}/terminate", client, h.terminate)
 	r("POST "+p+"/workflows/{wid}/runs/{rid}/terminate", client, h.terminate)
@@ -83,6 +83,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("DELETE "+p+"/schedules/{id}", client, h.deleteSchedule)
 	r("POST "+p+"/schedules/{id}/pause", client, h.pauseSchedule)
 	r("POST "+p+"/schedules/{id}/trigger", client, h.triggerSchedule)
+	r("POST "+p+"/schedules/{id}/backfill-preview", client, h.previewBackfill)
+	r("POST "+p+"/schedules/{id}/backfills", client, h.createBackfill)
+	r("GET "+p+"/schedules/{id}/backfills", read, h.listBackfills)
+	r("GET "+p+"/schedules/{id}/backfills/{bid}", read, h.getBackfill)
+	r("POST "+p+"/schedules/{id}/backfills/{bid}/cancel", client, h.cancelBackfill)
 
 	// admin API
 	r("GET "+p+"/concurrency-groups", read, h.listGroups)
@@ -106,6 +111,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("POST "+p+"/activity-tasks/{id}/complete", worker, h.completeActivity)
 	r("POST "+p+"/activity-tasks/{id}/fail", worker, h.failActivity)
 	r("POST "+p+"/tasks/{id}/release", worker, h.releaseTask)
+
+	h.searchBulkRoutes(r, p) // bulk operations (search.go)
 }
 
 // guard checks the API key and role, then records metrics for the route.
@@ -199,29 +206,8 @@ func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, resp, err)
 }
 
-func (h *Handler) listWorkflows(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	// Tag filters: ?tag.org=acme&tag.mode=csv (string values).
-	tags := map[string]any{}
-	for k, v := range q {
-		if strings.HasPrefix(k, "tag.") && len(v) > 0 {
-			tags[strings.TrimPrefix(k, "tag.")] = v[0]
-		}
-	}
-	rows, err := h.Engine.DB.ListRuns(r.Context(), r.PathValue("ns"), store.ListFilter{
-		Status: q.Get("status"), WorkflowType: q.Get("type"), Tags: tags, IDPrefix: q.Get("id_prefix"), Limit: limit})
-	out := api.ListRunsResponse{Runs: make([]api.Run, 0, len(rows))}
-	for i := range rows {
-		run := rows[i].API()
-		run.Input, run.Result = nil, nil // keep lists small; use GET /workflows/{wid} for details
-		if payload.IsRef(run.State) {
-			run.State = nil
-		}
-		out.Runs = append(out.Runs, run)
-	}
-	h.reply(w, out, err)
-}
+// listWorkflows is GET /workflows: search with filters and keyset paging (see search.go).
+func (h *Handler) listWorkflows(w http.ResponseWriter, r *http.Request) { h.searchWorkflows(w, r) }
 
 // getWorkflow returns the run. With ?wait=30s it waits for the run to close
 // (up to that long), so clients can wait for a result without a tight loop.
@@ -594,4 +580,13 @@ func closed(ch <-chan struct{}) bool {
 	default:
 		return false
 	}
+}
+
+func (h *Handler) signalWithStart(w http.ResponseWriter, r *http.Request) {
+	var req api.SignalWithStartRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	resp, err := h.Engine.SignalWithStart(r.Context(), r.PathValue("ns"), r.PathValue("wid"), req)
+	h.reply(w, resp, err)
 }

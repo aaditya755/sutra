@@ -288,3 +288,59 @@ func (h *Handler) revokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func badRequest(msg string) error { return &engine.Error{Code: engine.CodeBadRequest, Msg: msg} }
+
+// ---- schedule backfill ----
+
+func (h *Handler) previewBackfill(w http.ResponseWriter, r *http.Request) {
+	var req api.BackfillRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	out, err := h.Engine.PreviewBackfill(r.Context(), r.PathValue("ns"), r.PathValue("id"), req)
+	h.reply(w, out, err)
+}
+
+func (h *Handler) createBackfill(w http.ResponseWriter, r *http.Request) {
+	var req api.BackfillRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	by := ""
+	if id := auth.From(r.Context()); id != nil {
+		by = id.Name
+	}
+	out, err := h.Engine.CreateBackfill(r.Context(), r.PathValue("ns"), r.PathValue("id"), by, req)
+	h.reply(w, out, err)
+}
+
+func (h *Handler) listBackfills(w http.ResponseWriter, r *http.Request) {
+	out, err := h.Engine.ListBackfills(r.Context(), r.PathValue("ns"), r.PathValue("id"))
+	h.reply(w, api.ListBackfillsResponse{Backfills: out}, err)
+}
+
+func (h *Handler) backfillID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("bid"))
+	if err != nil {
+		h.writeErr(w, &engine.Error{Code: engine.CodeBadRequest, Msg: "bad backfill id"})
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func (h *Handler) getBackfill(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.backfillID(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.Engine.GetBackfill(r.Context(), r.PathValue("ns"), r.PathValue("id"), id)
+	h.reply(w, out, err)
+}
+
+func (h *Handler) cancelBackfill(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.backfillID(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.Engine.CancelBackfill(r.Context(), r.PathValue("ns"), r.PathValue("id"), id)
+	h.reply(w, out, err)
+}

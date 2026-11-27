@@ -16,3 +16,7 @@ internal/ui/dist/*
 # Diagnostics screenshots: only the 1920px set is kept in git
 web/screenshots/diagnostics/*-1440-*
 web/screenshots/diagnostics/*-2560-*
+web/screenshots/workflow-ops/*-1440-*
+web/screenshots/workflow-ops/*-2560-*
+web/screenshots/search-bulk/*-1440-*
+web/screenshots/search-bulk/*-2560-*

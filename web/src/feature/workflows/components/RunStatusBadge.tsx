@@ -1,4 +1,4 @@
-import { Ban } from "lucide-react";
+import { Ban, TimerOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { RunStatus, StepStatus } from "@/types/sutra.types";
@@ -18,7 +18,7 @@ export function RunStatusBadge({ status, className }: { status: RunStatus | stri
   const s = status as RunStatus;
   return (
     <Badge variant={STATUS_VARIANT[s] ?? "neutral"} className={cn("gap-1.5", className)}>
-      <Dot pulse={s === "RUNNING"} />
+      {s === "TIMED_OUT" ? <TimerOff aria-hidden /> : <Dot pulse={s === "RUNNING"} />}
       {STATUS_LABEL[s] ?? status}
     </Badge>
   );

@@ -43,6 +43,15 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 | `sutra_archived_runs_total` | counter | `result` | Closed runs moved out of Postgres. `result` is `ok` or `error`. |
 | `sutra_archiver_last_success_timestamp_seconds` | gauge | none | When the archiver last finished a pass with no errors. |
 
+### Deadlines and backfills
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_runs_timed_out_total` | counter | none | Runs closed as `TIMED_OUT` because they passed their execution or run timeout. |
+| `sutra_deadline_lag_seconds` | gauge | none | How late the most overdue open run is, past its deadline. A high value means the timer loop is behind. |
+| `sutra_backfill_runs_started_total` | counter | none | Runs started by schedule backfills. |
+| `sutra_bulk_items_total` | counter | `action`, `result` | Bulk operation items finished on this replica. `action` is `cancel`, `terminate` or `signal`. `result` is `succeeded`, `skipped` or `failed`. See [Search and bulk operations](../concepts/search-and-bulk-operations.md#bulk-operations). |
+
 ### Usage
 
 | Name | Type | Labels | Meaning |

@@ -97,6 +97,55 @@ func sCancelWF(ctx sutra.Context, in Input) (string, error) {
 	}).Get(ctx)
 }
 
+// sSigWF receives in.Count "item" signals and returns them in arrival order.
+func sSigWF(ctx sutra.Context, in Input) ([]int, error) {
+	ch := sutra.GetSignalChannel(ctx, "item")
+	var got []int
+	for range in.Count {
+		var v int
+		ch.Receive(ctx, &v)
+		got = append(got, v)
+	}
+	return got, nil
+}
+
+func sSleepWF(ctx sutra.Context, in Input) (string, error) {
+	if err := sutra.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	return "slept", nil
+}
+
+// sLoopWF sleeps, then continues as new, forever.
+func sLoopWF(ctx sutra.Context, in Input) (string, error) {
+	if err := sutra.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	return "", sutra.NewContinueAsNewError(ctx, in)
+}
+
+// sTimeoutParentWF runs a child with a run timeout and returns how the child failed.
+func sTimeoutParentWF(ctx sutra.Context, in Input) (string, error) {
+	_, err := sutra.ExecuteChildWorkflow[string](ctx, sutra.ChildOptions{ID: in.ChildID, RunTimeout: ms(in.ChildRunTimeoutMS)},
+		"SleepWF", Input{SleepMS: in.ChildSleepMS}).Get(ctx)
+	var e *sutra.Error
+	if errors.As(err, &e) {
+		return "error:" + e.Type, nil
+	}
+	return fmt.Sprintf("other:%v", err), nil
+}
+
+// sReportWF sleeps 1s and returns the schedule fire time it stands for.
+func sReportWF(ctx sutra.Context, in Input) (string, error) {
+	if err := sutra.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	if t := sutra.GetWorkflowInfo(ctx).ScheduledFor; t != nil {
+		return t.UTC().Format(time.RFC3339), nil
+	}
+	return "none", nil
+}
+
 func registerSutraActivities(w *sutra.Worker) {
 	sutra.RegisterActivity(w, "InitWebhook", sStep)
 	sutra.RegisterActivity(w, "Step", sStep)
@@ -112,6 +161,11 @@ func registerSutraWorkflows(w *sutra.Worker) {
 	sutra.RegisterWorkflow(w, "FlowWF", sFlowWF)
 	sutra.RegisterWorkflow(w, "ChildWF", sChildWF)
 	sutra.RegisterWorkflow(w, "CancelWF", sCancelWF)
+	sutra.RegisterWorkflow(w, "SigWF", sSigWF)
+	sutra.RegisterWorkflow(w, "SleepWF", sSleepWF)
+	sutra.RegisterWorkflow(w, "LoopWF", sLoopWF)
+	sutra.RegisterWorkflow(w, "TimeoutParentWF", sTimeoutParentWF)
+	sutra.RegisterWorkflow(w, "ReportWF", sReportWF)
 }
 
 // ---- adapter ----

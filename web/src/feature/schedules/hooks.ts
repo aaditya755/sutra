@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { REFRESH_MS } from "../../constants/api";
 import { useNamespace } from "../namespace/namespaceStore";
 import { schedulesApi } from "./api";
-import type { ScheduleInput } from "../../types/sutra.types";
+import type { BackfillRequest, ScheduleInput } from "../../types/sutra.types";
 
 export const scheduleKeys = {
   all: (ns: string) => ["schedules", ns] as const,
@@ -73,6 +73,44 @@ export function useScheduleActions(id: string) {
       onSuccess: () => {
         toast.success(`Schedule ${id} deleted`);
         qc.removeQueries({ queryKey: scheduleKeys.one(ns, id) });
+        refresh();
+      },
+    }),
+  };
+}
+
+/** The schedule's backfills, newest first; polls every 3s while one is RUNNING. */
+export function useBackfills(id: string) {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: [...scheduleKeys.one(ns, id), "backfills"],
+    queryFn: () => schedulesApi.backfills(ns, id),
+    select: (d) => [...(d.backfills ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    enabled: !!ns && !!id,
+    refetchInterval: (q) => ((q.state.data?.backfills ?? []).some((b) => b.status === "RUNNING") ? 3_000 : REFRESH_MS.list),
+  });
+}
+
+export function useBackfillActions(id: string) {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: scheduleKeys.one(ns, id) });
+    void qc.invalidateQueries({ queryKey: ["workflows", ns] });
+  };
+  return {
+    preview: useMutation({ mutationFn: (body: BackfillRequest) => schedulesApi.previewBackfill(ns, id, body) }),
+    create: useMutation({
+      mutationFn: (body: BackfillRequest) => schedulesApi.createBackfill(ns, id, body),
+      onSuccess: (b) => {
+        toast.success(`Backfill started: ${b.total} fire times, ${b.max_concurrent} at a time`);
+        refresh();
+      },
+    }),
+    cancel: useMutation({
+      mutationFn: (bid: string) => schedulesApi.cancelBackfill(ns, id, bid),
+      onSuccess: () => {
+        toast.success("Backfill canceled. No more runs start; runs already started keep going.");
         refresh();
       },
     }),

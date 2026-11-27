@@ -18,6 +18,7 @@ const (
 	EventWorkflowCanceled        = "WorkflowCanceled"
 	EventWorkflowTerminated      = "WorkflowTerminated"
 	EventWorkflowContinuedAsNew  = "WorkflowContinuedAsNew"
+	EventWorkflowTimedOut        = "WorkflowTimedOut"
 
 	EventWorkflowTaskCompleted      = "WorkflowTaskCompleted"
 	EventWorkflowTaskFailed         = "WorkflowTaskFailed"

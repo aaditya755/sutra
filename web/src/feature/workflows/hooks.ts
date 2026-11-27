@@ -4,7 +4,9 @@ import { REFRESH_MS } from "../../constants/api";
 import { useNamespace } from "../namespace/namespaceStore";
 import { workflowsApi, type EventsQuery, type NamespacePendingQuery, type WorkflowFilters } from "./api";
 import { isOpen } from "./status";
-import type { SignalRequest, StartWorkflowRequest } from "../../types/sutra.types";
+import { searchQuery } from "./search";
+import type { RunFilter, SearchOrder } from "../../types/sutra.types";
+import type { SignalRequest, SignalWithStartRequest, StartWorkflowRequest } from "../../types/sutra.types";
 
 export const workflowKeys = {
   all: (ns: string) => ["workflows", ns] as const,
@@ -116,6 +118,23 @@ export function useStartWorkflow() {
   });
 }
 
+/** Signal-With-Start: the toast says whether a run was started or the open run was signaled. */
+export function useSignalWithStart() {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { workflowId: string; body: SignalWithStartRequest }) => workflowsApi.signalWithStart(ns, v.workflowId, v.body),
+    onSuccess: (res, v) => {
+      toast.success(
+        res.started
+          ? `Started a new run of ${v.workflowId} and delivered signal "${v.body.signal_name}"`
+          : `${v.workflowId} was already running - signal "${v.body.signal_name}" was sent to the open run`,
+      );
+      void qc.invalidateQueries({ queryKey: workflowKeys.all(ns) });
+    },
+  });
+}
+
 /** Signal, cancel, terminate and retry: each refreshes this workflow afterwards. */
 export function useWorkflowActions(wid: string, runId: string) {
   const ns = useNamespace();
@@ -201,5 +220,19 @@ export function useNamespacePendingActivities(q: NamespacePendingQuery) {
     select: (d) => d.pending_activities ?? [],
     enabled: !!ns,
     refetchInterval: REFRESH_MS.overview,
+  });
+}
+
+/** One page of a workflow search. The filter must already have presets resolved. */
+export function useSearchRuns(filter: RunFilter, opts: { order: SearchOrder; limit: number; cursor?: string; count?: boolean }) {
+  const ns = useNamespace();
+  const q = searchQuery(filter, opts);
+  return useQuery({
+    queryKey: ["workflows", ns, "search", q],
+    queryFn: () => workflowsApi.search(ns, q),
+    enabled: !!ns,
+    placeholderData: (prev) => prev,
+    refetchInterval: REFRESH_MS.list,
+    meta: { silentError: true },
   });
 }

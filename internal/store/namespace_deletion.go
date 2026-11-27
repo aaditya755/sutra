@@ -94,7 +94,9 @@ func (db *DB) NamespaceArchiveObjects(ctx context.Context, ns string) ([]string,
 func (db *DB) FinishNamespaceDeletion(ctx context.Context, ns string) error {
 	return db.InTx(ctx, func(tx *Tx) error {
 		for _, query := range []string{
+			`DELETE FROM schedule_backfills WHERE ns = $1`,
 			`DELETE FROM schedules WHERE ns = $1`,
+			`DELETE FROM bulk_operations WHERE ns = $1`, // cascades to bulk_operation_items
 			`DELETE FROM api_keys WHERE ns = $1`,
 			`DELETE FROM archived_runs WHERE ns = $1`,
 			`DELETE FROM runs WHERE ns = $1`, // cascades to steps, signals, tasks and events

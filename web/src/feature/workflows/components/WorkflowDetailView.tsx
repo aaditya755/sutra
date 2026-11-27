@@ -33,6 +33,7 @@ import { EventHistory } from "./EventHistory";
 import { PendingActivities } from "./PendingActivities";
 import { RunSummaryStrip, WaitingOnPanel } from "./RunSummaryPanel";
 import { TimeAxis } from "./TimeAxis";
+import { deadlineNear } from "../diagnostics";
 
 const tabs = ["timeline", "pending", "events", "input", "result", "state", "signals", "runs", "archived"];
 
@@ -96,8 +97,9 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
   }
 
   const steps = history.data?.steps ?? [];
+  const now = Date.now();
   const pendingCount = summary.data?.pending_activities?.length ?? 0;
-  const waiting = !!summary.data && isOpen(run.status) && (summary.data.blockers?.length ?? 0) > 0;
+  const waiting = !!summary.data && isOpen(run.status) && ((summary.data.blockers?.length ?? 0) > 0 || deadlineNear(run, now));
 
   return (
     <div className="space-y-6">
@@ -435,7 +437,7 @@ function RunInfo({ run }: { run: Run }) {
             <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Tags</p>
             <div className="mt-1 flex flex-wrap gap-1">
               {tags.map(([k, v]) => (
-                <Badge key={k} variant="outline" className="font-mono">
+                <Badge key={k} variant="outline" className="max-w-full whitespace-normal font-mono [overflow-wrap:anywhere]">
                   {k}={typeof v === "string" ? v : JSON.stringify(v)}
                 </Badge>
               ))}

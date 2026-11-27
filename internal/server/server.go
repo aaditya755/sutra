@@ -114,6 +114,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		func(c context.Context) { scheduler.Run(c, eng, cfg.SchedulerInterval, log) },
 		func(c context.Context) { archiver.Run(c, eng, cfg.ArchiveInterval, log) },
 		eng.RunNamespaceDeletions,
+		func(c context.Context) { eng.RunBulkOperations(c, time.Second) }, // bulk cancel/terminate/signal (engine/bulk.go)
 		func(c context.Context) { metrics.RunCollector(c, db, cfg.MetricsInterval, log) },
 		func(c context.Context) { usage.RunFlusher(c, db, cfg.UsageFlushInterval, log) },
 		func(c context.Context) { usage.RunStorage(c, db, cfg.StorageInterval, log) },

@@ -11,6 +11,7 @@ export type RunStatus =
   | "FAILED"
   | "CANCELED"
   | "TERMINATED"
+  | "TIMED_OUT"
   | "CONTINUED_AS_NEW";
 
 export const RUN_STATUSES: RunStatus[] = [
@@ -20,6 +21,7 @@ export const RUN_STATUSES: RunStatus[] = [
   "FAILED",
   "CANCELED",
   "TERMINATED",
+  "TIMED_OUT",
   "CONTINUED_AS_NEW",
 ];
 
@@ -67,6 +69,32 @@ export interface StartWorkflowRequest {
   tags?: Tags;
   concurrency_key?: string;
   priority?: number;
+  /** Limits the whole workflow, across continue-as-new (Go duration, e.g. "2h"). */
+  execution_timeout?: Duration;
+  /** Limits one run; each continue-as-new run gets a fresh one. */
+  run_timeout?: Duration;
+}
+
+/** POST /workflows/{wid}/signal-with-start: signal the open run, or start one and signal it. */
+export interface SignalWithStartRequest {
+  workflow_type: string;
+  queue: string;
+  input?: unknown;
+  signal_name: string;
+  signal_payload?: unknown;
+  request_id?: string;
+  reuse_policy?: ReusePolicy;
+  tags?: Tags;
+  concurrency_key?: string;
+  priority?: number;
+  execution_timeout?: Duration;
+  run_timeout?: Duration;
+}
+
+export interface SignalWithStartResponse {
+  run_id: string;
+  /** True when this call started the run; false when it signaled the open one. */
+  started: boolean;
 }
 
 export interface StartWorkflowResponse {
@@ -105,6 +133,15 @@ export interface Run {
   schedule_id?: string;
   task_count: number;
   versions?: Record<string, number>;
+  /** The schedule fire time this run stands for (schedule and backfill runs). */
+  scheduled_for?: Timestamp;
+  backfill_id?: string;
+  /** The run closes as TIMED_OUT at this time if still open (the earlier of the two limits). */
+  deadline?: Timestamp;
+  /** The whole workflow's limit, across continue-as-new. */
+  execution_deadline?: Timestamp;
+  /** This run's own limit, e.g. "30m". */
+  run_timeout?: Duration;
   created_at: Timestamp;
   closed_at?: Timestamp;
 }
@@ -281,6 +318,8 @@ export interface ScheduleAction {
   tags?: Tags;
   concurrency_key?: string;
   priority?: number;
+  execution_timeout?: Duration;
+  run_timeout?: Duration;
 }
 
 export interface Schedule {
@@ -341,6 +380,7 @@ export const EVENT_TYPES = [
   "WorkflowFailed",
   "WorkflowCanceled",
   "WorkflowTerminated",
+  "WorkflowTimedOut",
   "WorkflowContinuedAsNew",
   "WorkflowTaskCompleted",
   "WorkflowTaskFailed",
@@ -564,4 +604,193 @@ export interface UsageResponse {
   storage?: StorageUsage;
   /** Counts reach this page up to this long after they happen. */
   flush_interval_ms: number;
+}
+
+// ---- schedule backfill (sdk/api/workflow_ops.go) ----
+
+export type BackfillStatus = "RUNNING" | "COMPLETED" | "CANCELED";
+
+/** The most fire times one backfill may cover. */
+export const MAX_BACKFILL_FIRES = 1000;
+
+export interface BackfillRequest {
+  start_at: Timestamp;
+  /** Must not be in the future. */
+  end_at: Timestamp;
+  /** 1..100, default 1 (one after another). */
+  max_concurrent?: number;
+  /** Default true: fire times that already have a run are skipped. */
+  skip_existing?: boolean;
+  request_id?: string;
+  /** Must equal the preview's will_start, or the server answers 409. */
+  expected_count?: number;
+  note?: string;
+}
+
+export interface BackfillFire {
+  scheduled_for: Timestamp;
+  workflow_id: string;
+  action: "START" | "SKIP" | (string & {});
+  existing_run_id?: string;
+  /** e.g. COMPLETED, RUNNING, ARCHIVED. */
+  existing_status?: string;
+}
+
+export interface BackfillPreview {
+  fires: BackfillFire[];
+  total: number;
+  will_start: number;
+  will_skip: number;
+  /** Set when a RUNNING backfill of this schedule covers part of the range; starting would 409. */
+  overlapping_backfill?: string;
+}
+
+export interface Backfill {
+  id: string;
+  schedule_id: string;
+  start_at: Timestamp;
+  end_at: Timestamp;
+  max_concurrent: number;
+  skip_existing: boolean;
+  status: BackfillStatus | (string & {});
+  /** Fire times up to here are handled. */
+  cursor_at?: Timestamp;
+  total: number;
+  started: number;
+  skipped: number;
+  /** Backfill runs still open. */
+  open: number;
+  note?: string;
+  created_by?: string;
+  created_at: Timestamp;
+  finished_at?: Timestamp;
+}
+
+export interface ListBackfillsResponse {
+  backfills: Backfill[];
+}
+
+// ---- search and bulk operations (sdk/api/search.go) ----
+
+export type SearchOrder = "created_desc" | "created_asc" | "closed_desc";
+
+/** The most runs a search or bulk preview counts exactly; more shows as "100000+". */
+export const SEARCH_COUNT_CAP = 100_000;
+
+/** Selects runs. Empty fields match everything. Search sends it as query parameters, bulk as JSON. */
+export interface RunFilter {
+  /** Any of these; may include BLOCKED. */
+  status?: string[];
+  type?: string[];
+  queue?: string;
+  id_prefix?: string;
+  run_id?: string;
+  /** Runs whose tags have all of these values. Keys may contain dots (sutra.backfill). */
+  tags?: Record<string, string>;
+  created_after?: Timestamp;
+  created_before?: Timestamp;
+  closed_after?: Timestamp;
+  closed_before?: Timestamp;
+  schedule_id?: string;
+  parent_run_id?: string;
+  concurrency_key?: string;
+  has_task_error?: boolean;
+}
+
+export interface SearchRunsResponse {
+  runs: Run[];
+  /** Cursor for the next page; empty on the last page. */
+  next?: string;
+  /** Set when count=true: total matches, at most SEARCH_COUNT_CAP. */
+  count?: number;
+  count_capped?: boolean;
+}
+
+export type BulkAction = "cancel" | "terminate" | "signal";
+export type BulkStatus = "PENDING" | "RUNNING" | "COMPLETED" | "CANCELED" | "FAILED";
+export type BulkItemStatus = "PENDING" | "SUCCEEDED" | "SKIPPED" | "FAILED";
+
+export const BULK_LIMITS = {
+  maxRunIds: 1000,
+  defaultMaxRuns: 10_000,
+  hardMaxRuns: 100_000,
+  defaultRate: 50,
+  maxRate: 1000,
+  minRate: 0.1,
+} as const;
+
+export interface BulkPreviewRequest {
+  action: BulkAction;
+  filter?: RunFilter;
+  run_ids?: string[];
+}
+
+/** With a filter only open runs count; with run_ids every listed run counts (closed ones are SKIPPED). */
+export interface BulkPreviewResponse {
+  count: number;
+  count_capped?: boolean;
+  /** The first 20. */
+  runs: Run[];
+}
+
+export interface CreateBulkOperationRequest {
+  action: BulkAction;
+  filter?: RunFilter;
+  run_ids?: string[];
+  reason: string;
+  signal?: { name: string; payload?: unknown };
+  request_id: string;
+  /** Required with a filter; a different live count answers 409. */
+  expected_count?: number;
+  max_runs?: number;
+  rate?: number;
+}
+
+export interface BulkOperation {
+  id: string;
+  namespace: string;
+  action: BulkAction | (string & {});
+  filter?: RunFilter;
+  run_ids?: string[];
+  reason: string;
+  signal_name?: string;
+  status: BulkStatus | (string & {});
+  total: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  pending: number;
+  rate: number;
+  max_runs: number;
+  created_by: string;
+  canceled_by?: string;
+  request_id: string;
+  created_at: Timestamp;
+  started_at?: Timestamp;
+  finished_at?: Timestamp;
+}
+
+export interface CreateBulkOperationResponse {
+  operation: BulkOperation;
+  /** False when an earlier call with the same request_id created it. */
+  created: boolean;
+}
+
+export interface BulkOperationsResponse {
+  operations: BulkOperation[];
+  next?: string;
+}
+
+export interface BulkItem {
+  seq: number;
+  run_id: string;
+  workflow_id: string;
+  status: BulkItemStatus | (string & {});
+  error?: string;
+  done_at?: Timestamp;
+}
+
+export interface BulkItemsResponse {
+  items: BulkItem[];
+  next?: string;
 }

@@ -13,6 +13,7 @@ import {
   Rows3,
   Tag,
   Timer,
+  TimerOff,
   Workflow,
   Zap,
   type LucideIcon,
@@ -238,8 +239,11 @@ export function EventHistory({
   );
 }
 
-function CategoryIcon({ category, failed }: { category: EventCategory; failed?: boolean }) {
-  const Icon = CATEGORY_ICON[category];
+/** Event types that get their own icon instead of the category's. */
+const TYPE_ICON: Record<string, LucideIcon> = { WorkflowTimedOut: TimerOff };
+
+function CategoryIcon({ category, failed, type }: { category: EventCategory; failed?: boolean; type?: string }) {
+  const Icon = (type && TYPE_ICON[type]) || CATEGORY_ICON[category];
   return (
     <span
       className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-md", failed ? "bg-destructive/12 text-destructive" : CATEGORY_TINT[category])}
@@ -290,7 +294,7 @@ function EventRow({
             <span className="ml-1.5 text-muted-foreground md:block md:ml-0 md:text-[11px]">{sinceStart(e.at, runStart)}</span>
           </span>
           <span className="flex min-w-0 basis-full items-center gap-2 md:basis-auto">
-            <CategoryIcon category={category} failed={outcome === "failure"} />
+            <CategoryIcon category={category} failed={outcome === "failure"} type={e.type} />
             <span className={cn("min-w-0 truncate text-[13px] font-medium", outcome === "failure" && "text-destructive")} title={e.type}>
               {eventLabel(e.type)}
             </span>
@@ -460,7 +464,7 @@ function CompactView({ run, steps, pending, stepLink }: { run: Run; steps: Step[
           );
         })}
         <li className="flex items-center gap-2 px-4 py-2.5 text-sm">
-          <CategoryIcon category="workflow" failed={run.status === "FAILED"} />
+          <CategoryIcon category="workflow" failed={run.status === "FAILED" || run.status === "TIMED_OUT"} type={run.status === "TIMED_OUT" ? "WorkflowTimedOut" : undefined} />
           {runOpen ? (
             <span className="text-muted-foreground">Still running · {formatDuration(durationBetween(run.created_at, null, now))} so far</span>
           ) : (

@@ -66,6 +66,11 @@ type WorkflowInfo struct {
 	Queue        string
 	TaskAttempt  int
 	TaskNumber   int
+	// ScheduledFor is the schedule fire time this run stands for (schedule and backfill runs).
+	// Use it, not the clock, to decide which day/period to process.
+	ScheduledFor *time.Time
+	// Deadline is when this run closes as TIMED_OUT if still open (nil = no timeout).
+	Deadline *time.Time
 }
 
 func GetWorkflowInfo(ctx Context) WorkflowInfo { return ctx.env.info }
@@ -218,7 +223,8 @@ type wfEnv struct {
 func newEnv(t *api.WorkflowTask) *wfEnv {
 	e := &wfEnv{
 		info: WorkflowInfo{WorkflowID: t.Run.WorkflowID, RunID: t.Run.RunID, WorkflowType: t.Run.WorkflowType,
-			Queue: t.Run.Queue, TaskAttempt: t.Attempt, TaskNumber: t.TaskNumber},
+			Queue: t.Run.Queue, TaskAttempt: t.Attempt, TaskNumber: t.TaskNumber,
+			ScheduledFor: t.Run.ScheduledFor, Deadline: t.Run.Deadline},
 		journal:  make(map[int]api.Step, len(t.Steps)),
 		signals:  t.Signals,
 		taken:    map[int64]bool{},
@@ -507,6 +513,10 @@ type ChildOptions struct {
 	// api.ParentCloseTerminate (default), api.ParentCloseRequestCancel or api.ParentCloseAbandon.
 	ParentClosePolicy string
 	Tags              map[string]any
+	// ExecutionTimeout limits the child's whole workflow (across continue-as-new); RunTimeout one run.
+	// A child that passes it closes as TIMED_OUT and this future fails. 0 = none.
+	ExecutionTimeout time.Duration
+	RunTimeout       time.Duration
 }
 
 // ExecuteChildWorkflow starts a child workflow and returns a Future for its result.
@@ -526,7 +536,8 @@ func ExecuteChildWorkflow[T any](ctx Context, opts ChildOptions, workflowType st
 			panic(fmt.Errorf("sutra: encode child input: %w", err))
 		}
 		e.commands = append(e.commands, api.Command{Kind: api.CmdStartChild, Seq: seq, Name: workflowType, Input: in,
-			Child: &api.ChildOptions{WorkflowID: opts.ID, Queue: opts.Queue, ParentClosePolicy: opts.ParentClosePolicy, Tags: opts.Tags}})
+			Child: &api.ChildOptions{WorkflowID: opts.ID, Queue: opts.Queue, ParentClosePolicy: opts.ParentClosePolicy, Tags: opts.Tags,
+				ExecutionTimeout: api.Duration(opts.ExecutionTimeout), RunTimeout: api.Duration(opts.RunTimeout)}})
 	}
 	f := e.pending(seq, s)
 	e.cancelPending(ctx.sc, seq, f, api.CmdCancelChild)

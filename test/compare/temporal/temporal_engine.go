@@ -113,6 +113,55 @@ func tCancelWF(ctx workflow.Context, in Input) (string, error) {
 	return out, err
 }
 
+func tSigWF(ctx workflow.Context, in Input) ([]int, error) {
+	ch := workflow.GetSignalChannel(ctx, "item")
+	var got []int
+	for range in.Count {
+		var v int
+		ch.Receive(ctx, &v)
+		got = append(got, v)
+	}
+	return got, nil
+}
+
+func tSleepWF(ctx workflow.Context, in Input) (string, error) {
+	if err := workflow.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	return "slept", nil
+}
+
+func tLoopWF(ctx workflow.Context, in Input) (string, error) {
+	if err := workflow.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	return "", workflow.NewContinueAsNewError(ctx, "LoopWF", in)
+}
+
+// tTimeoutParentWF runs a child with a run timeout and returns how the child failed.
+func tTimeoutParentWF(ctx workflow.Context, in Input) (string, error) {
+	cc := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{WorkflowID: in.ChildID, WorkflowRunTimeout: ms(in.ChildRunTimeoutMS)})
+	err := workflow.ExecuteChildWorkflow(cc, "SleepWF", Input{SleepMS: in.ChildSleepMS}).Get(cc, nil)
+	var te *temporal.TimeoutError
+	if errors.As(err, &te) {
+		return "timeout:" + te.TimeoutType().String(), nil
+	}
+	return fmt.Sprintf("other:%v", err), nil
+}
+
+var scheduledStartKey = temporal.NewSearchAttributeKeyTime("TemporalScheduledStartTime")
+
+// tReportWF sleeps and returns the schedule fire time (TemporalScheduledStartTime search attribute).
+func tReportWF(ctx workflow.Context, in Input) (string, error) {
+	if err := workflow.Sleep(ctx, ms(in.SleepMS)); err != nil {
+		return "", err
+	}
+	if t, ok := workflow.GetTypedSearchAttributes(ctx).GetTime(scheduledStartKey); ok {
+		return t.UTC().Format(time.RFC3339), nil
+	}
+	return "none", nil
+}
+
 func registerTemporalActivities(w worker.Worker) {
 	for name, fn := range map[string]any{"InitWebhook": tStep, "Step": tStep, "PostWebhookData": tFail, "Fail": tFail, "Long": tLong} {
 		w.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: name})
@@ -121,7 +170,8 @@ func registerTemporalActivities(w worker.Worker) {
 
 func registerTemporalWorkflows(w worker.Worker) {
 	for name, fn := range map[string]any{"WebhookWF": tWebhookWF, "LongWF": tLongWF, "FailWF": tFailWF, "FlowWF": tFlowWF,
-		"ChildWF": tChildWF, "CancelWF": tCancelWF} {
+		"ChildWF": tChildWF, "CancelWF": tCancelWF, "SigWF": tSigWF, "SleepWF": tSleepWF, "LoopWF": tLoopWF,
+		"TimeoutParentWF": tTimeoutParentWF, "ReportWF": tReportWF} {
 		w.RegisterWorkflowWithOptions(fn, workflow.RegisterOptions{Name: name})
 	}
 }
@@ -346,6 +396,8 @@ var temporalCanon = map[enumspb.EventType]struct{ canon, drop string }{
 	enumspb.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED:         {"", "ED5"},
 	enumspb.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_COMPLETED:       {api.EventChildWorkflowCompleted, ""},
 	enumspb.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_FAILED:          {api.EventChildWorkflowFailed, ""},
+	enumspb.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_TIMED_OUT:       {api.EventChildWorkflowFailed, ""}, // ED15
+	enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_TIMED_OUT:             {api.EventWorkflowTimedOut, ""},
 	enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED:      {api.EventWorkflowCancelRequested, ""},
 	enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED:             {api.EventWorkflowCompleted, ""},
 	enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_FAILED:                {api.EventWorkflowFailed, ""},

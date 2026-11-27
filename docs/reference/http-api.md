@@ -49,6 +49,8 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `GET .../concurrency-groups`, `GET .../queues`, `GET .../queues/{queue}` | read |
 | `PUT .../concurrency-groups/{key}`, `PUT .../queues/{queue}`, `PATCH .../queues/{queue}` | admin |
 | `GET .../api-keys`, `POST .../api-keys`, `DELETE .../api-keys/{id}` | admin |
+| `POST .../bulk-operations/preview`, `POST .../bulk-operations`, `POST .../bulk-operations/{id}/cancel` | admin |
+| `GET .../bulk-operations`, `GET .../bulk-operations/{id}`, `GET .../bulk-operations/{id}/items` | read |
 | Worker routes (`.../poll`, `.../complete`, `.../fail`, `.../heartbeat`, `.../release`) | worker (admin also works) |
 
 ### Durations
@@ -103,6 +105,8 @@ Request (`StartWorkflowRequest`):
 | `tags` | object | no | Search labels, for example `{"customer": "acme"}`. See list route. |
 | `concurrency_key` | string | no | Puts the run in a concurrency group. If the group is full, the run is `QUEUED`. |
 | `priority` | int | no | Higher starts first among `QUEUED` runs of the same group. Default 0. |
+| `execution_timeout` | duration | no | Limit for the whole workflow, across continue-as-new. The deadline is fixed at the first start. `0` or missing = no limit. Negative = `400`. See [Timeouts and deadlines](../concepts/timeouts-and-deadlines.md). |
+| `run_timeout` | duration | no | Limit for this run. A continue-as-new run gets a fresh one. `0` or missing = no limit. Negative = `400`. |
 
 Example:
 
@@ -127,25 +131,45 @@ Reuse policies, which apply when a **closed** run with the same ID exists:
 
 Errors: `400` for missing fields or an unknown reuse policy, `409 ALREADY_STARTED` when an open run has the same ID.
 
-### 2. List workflows
+### 2. List and search workflows
 
 `GET /api/v1/namespaces/{ns}/workflows`
 
-Query parameters (all optional):
+Query parameters (all optional; filters combine with AND):
 
 | Name | Meaning |
 |---|---|
-| `status` | Only runs with this status: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED`, `CONTINUED_AS_NEW` |
-| `type` | Only runs of this workflow type |
-| `tag.<key>=<value>` | Only runs whose tag `<key>` equals `<value>`. Repeat the parameter for more tags. All must match. |
-| `limit` | Max runs. Default 100. Max 1000. |
+| `status` | Comma list, any of: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED`, `CONTINUED_AS_NEW`, `TIMED_OUT`, `BLOCKED` (open runs whose code no longer matches their journal). The parameter may also be repeated. |
+| `type` | Comma list of workflow types |
+| `queue` | Task queue |
+| `id_prefix` | Workflow IDs starting with this |
+| `run_id` | One run |
+| `tag.<key>=<value>` | Tag `<key>` equals `<value>` (string). Keys may contain dots, e.g. `tag.sutra.backfill=<id>`. Repeat for more tags. |
+| `created_after`, `created_before` | RFC3339 times. `created_at >= after` and `< before`. |
+| `closed_after`, `closed_before` | RFC3339 times, on `closed_at` (open runs never match) |
+| `schedule_id`, `parent_run_id`, `concurrency_key` | Runs started by this schedule / children of this run / in this concurrency group |
+| `has_task_error` | `true`: runs whose last workflow task failed (includes BLOCKED); `false`: the others |
+| `order` | `created_desc` (default, newest first), `created_asc`, `closed_desc` (most recently closed first; lists closed runs only) |
+| `limit` | 1–1000. Default 100. |
+| `cursor` | The `next` value of the previous page (must be used with the same `order` and filters) |
+| `count` | `true` also returns the total number of matching runs, counted up to 100,000 |
 
-Response, `200` (`ListRunsResponse`). Newest first. The `input` is left out to keep the list small.
+Response, `200`. `input` and `result` are left out to keep the list small.
 
 ```json
 {"runs": [{"run_id": "...", "workflow_id": "order-42", "workflow_type": "OrderWorkflow",
-           "queue": "orders", "status": "RUNNING", "created_at": "2026-11-17T10:00:00Z"}]}
+           "queue": "orders", "status": "RUNNING", "created_at": "2026-11-17T10:00:00Z"}],
+ "next": "eyJvIjoiY3JlYXRlZF9kZXNjIiwidCI6...",
+ "count": 100000, "count_capped": true}
 ```
+
+- `next` is empty on the last page. Paging is by key (sort time + run ID), not by offset: each run is returned once even while runs are created or closed, and page 500 is as fast as page 1. Runs created after you started paging show up only in `created_asc` (at the end).
+- `count_capped: true` means "at least 100,000" (show it as `100000+`). `count` is left out unless `count=true`.
+- Errors: `400 BAD_REQUEST` for an unknown status, a bad time, `limit` out of range, or a cursor from another order.
+- SDK: `client.SearchWorkflows(ctx, sutra.ListOptions{...})` for one page; `for run, err := range client.Workflows(ctx, opts)` for all pages.
+
+Example: failed runs of two types in the last hour, with a total:
+`GET .../workflows?status=FAILED&type=Charge,Refund&created_after=2026-11-27T09:00:00Z&count=true`
 
 ### 3. Get a workflow run
 
@@ -176,7 +200,13 @@ Response, `200` (`Run`):
 ```
 
 Fields:
-- `status`: `QUEUED` (waiting for a concurrency slot), `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED` or `CONTINUED_AS_NEW`.
+- `status`: `QUEUED` (waiting for a concurrency slot), `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED`, `CONTINUED_AS_NEW` or `TIMED_OUT` (passed its execution or run timeout; the error type is `WorkflowExecutionTimeout` or `WorkflowRunTimeout`).
+- `deadline` (time, optional): when this run closes as `TIMED_OUT` if still open. It is the earlier of `execution_deadline` and the run timeout.
+- `execution_deadline` (time, optional): the deadline for the whole workflow. It is kept across continue-as-new.
+- `run_timeout` (duration, optional): the run timeout this run was started with.
+- `scheduled_for` (time, optional): for schedule and backfill runs, the fire time this run stands for. Use it instead of the clock.
+- `schedule_id` (string, optional): the schedule that started the run.
+- `backfill_id` (string, optional): the backfill that started the run.
 - `result`: the value the workflow returned, when `COMPLETED`.
 - `error` (`Error`): why the run ended, when it is not `COMPLETED`. An `Error` has `type`, `message` and `non_retryable`.
 - `task_error` (`Error`): the last workflow-task error. The run stays `RUNNING` while this is set. Example: `NonDeterminism` or `Panic`. It clears when the next task succeeds.
@@ -811,3 +841,179 @@ The range can be at most 366 days. The `previous_*` fields cover the same number
 - `flush_interval_ms` is how late the newest counts can be.
 
 Errors: `400 BAD_REQUEST` if a date is not `YYYY-MM-DD`, `to` is before `from`, or the range is over 366 days.
+
+### 33. Signal-with-start
+
+`POST /api/v1/namespaces/{ns}/workflows/{wid}/signal-with-start` (role: client)
+
+Sends a signal to the open run of `{wid}`. If no run is open, it starts one (the reuse policy applies) and sends the signal to it, in one transaction. See [Signal-with-start](../concepts/signal-with-start.md).
+
+Request (`SignalWithStartRequest`):
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `workflow_type` | string | yes | Used only if a run starts |
+| `queue` | string | yes | Used only if a run starts |
+| `input` | any JSON | no | Used only if a run starts |
+| `signal_name` | string | yes | Cannot be `sutra.cancel` (reserved) |
+| `signal_payload` | any JSON | no | The value passed to `Receive` |
+| `request_id` | string | no | Same `request_id` = same result, even after the run closed. Use it for safe retries. |
+| `reuse_policy` | string | no | As in route 1 |
+| `tags`, `concurrency_key`, `priority` | | no | As in route 1 |
+| `execution_timeout`, `run_timeout` | duration | no | As in route 1. Used only if a run starts. |
+
+```bash
+curl -s -X POST http://localhost:7233/api/v1/namespaces/default/workflows/order-42/signal-with-start \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"workflow_type":"OrderWorkflow","queue":"orders","input":{"id":"42"},
+       "signal_name":"approve","signal_payload":"alice","request_id":"approve-42-1"}'
+```
+
+Response, `200` (`SignalWithStartResponse`):
+
+```json
+{"run_id": "6f1d5c2e-8a3b-4f7e-9c10-2b7a1e0d4c55", "started": true}
+```
+
+`started` is `true` when this call started the run.
+
+Errors: `400 BAD_REQUEST` for a missing `workflow_type`, `queue` or `signal_name`, a reserved `signal_name`, or a negative timeout. `409 ALREADY_STARTED` when the reuse policy blocks a new start.
+
+### 34. Preview a schedule backfill
+
+`POST /api/v1/namespaces/{ns}/schedules/{id}/backfill-preview` (role: client)
+
+Lists the fire times a backfill would cover, with `START` or `SKIP` for each. Nothing is written. See [Schedules: Backfill](../concepts/schedules.md#backfill).
+
+Request (`BackfillRequest`): `start_at`, `end_at` (both required, inclusive, `end_at` not in the future), `max_concurrent` (1 to 100, default 1), `skip_existing` (default `true`), `request_id`, `expected_count`, `note` (up to 500 characters). The preview ignores `request_id` and `expected_count`.
+
+Response, `200` (`BackfillPreview`):
+
+```json
+{"fires": [{"scheduled_for": "2026-11-20T02:00:00Z", "workflow_id": "daily-invoices-2026-11-20T02:00:00Z",
+            "action": "START"}],
+ "total": 4, "will_start": 3, "will_skip": 1}
+```
+
+`overlapping_backfill` (string, optional) is set when a `RUNNING` backfill of this schedule covers part of the range. It is the ID of that backfill. Left out otherwise. A create call for this range returns `409`.
+
+Errors: `400 BAD_REQUEST` for a bad range, more than 1000 fire times, or a bad `max_concurrent`. `404 NOT_FOUND` if the schedule does not exist.
+
+### 35. Create a schedule backfill
+
+`POST /api/v1/namespaces/{ns}/schedules/{id}/backfills` (role: client)
+
+Records a backfill. The scheduler loop starts its runs in the background. The same `request_id` returns the same backfill.
+
+Request: the same `BackfillRequest` as route 34.
+
+Response, `200` (`Backfill`):
+
+```json
+{"id": "b3c1...", "schedule_id": "daily-invoices", "start_at": "2026-11-20T02:00:00Z",
+ "end_at": "2026-11-23T02:00:00Z", "max_concurrent": 5, "skip_existing": true,
+ "status": "RUNNING", "total": 4, "started": 0, "skipped": 0, "open": 0,
+ "note": "vendor outage, rerun", "created_by": "alice", "created_at": "2026-11-26T09:00:00Z"}
+```
+
+- `status`: `RUNNING`, `COMPLETED` or `CANCELED`.
+- `total`: fire times in the range. `started` and `skipped` count what was handled so far. `open`: backfill runs still open.
+- `cursor_at` (time, optional): fire times up to here are handled.
+- `finished_at` (time, optional): set when the backfill ends.
+
+Errors: `400 BAD_REQUEST` (as route 34). `409 CONFLICT` when either of these is true, and nothing is created:
+- `expected_count` differs from the number of runs the backfill would start now. Preview again.
+- A `RUNNING` backfill of this schedule overlaps the range (see `overlapping_backfill` in route 34). Wait for it to finish or cancel it.
+
+### 36. List schedule backfills
+
+`GET /api/v1/namespaces/{ns}/schedules/{id}/backfills` (role: read)
+
+Returns the newest backfills of the schedule (up to 100).
+
+Response, `200`: `{"backfills": [Backfill]}`
+
+### 37. Get one schedule backfill
+
+`GET /api/v1/namespaces/{ns}/schedules/{id}/backfills/{bid}` (role: read)
+
+Response, `200`: `Backfill`. `404 NOT_FOUND` if the backfill is not in this schedule.
+
+### 38. Cancel a schedule backfill
+
+`POST /api/v1/namespaces/{ns}/schedules/{id}/backfills/{bid}/cancel` (role: client)
+
+Stops the backfill from starting more runs. Runs it already started keep running. Find them with the tag `sutra.backfill`. Canceling a backfill that is already finished changes nothing.
+
+Response, `200`: `Backfill` (status `CANCELED`).
+
+Errors: `404 NOT_FOUND` if the backfill does not exist.
+
+## Bulk operations
+
+Cancel, terminate or signal many runs at once, like Temporal batch operations (`temporal workflow terminate --query ...`). The server keeps track of the operation, so it survives restarts and runs on every replica; each run is acted on at most once.
+
+How it works:
+1. **Preview** with a filter to see how many runs match.
+2. **Create** the operation with the number you confirmed (`expected_count`). In one transaction the server copies the matching **open** runs into the operation's items (a snapshot). Runs started later are never touched. If the live count differs from `expected_count`, nothing is created (`409`).
+3. Every replica works through the items in the background, at most `rate` per second in total. Each item calls the normal cancel / terminate / signal for **that exact run ID**, so a newer run with the same workflow ID is never hit.
+4. Each item ends as `SUCCEEDED`, `SKIPPED` (run already closed, not found, or the operation was canceled) or `FAILED` (another error, after 3 tries; see `error`). The operation is `COMPLETED` when no item is `PENDING`.
+
+The run's history shows who did it: the close or cancel reason is `bulk op <id> by <key name>: <reason>`, the `WorkflowTerminated` event has `bulk_operation_id` and `operator`, and a bulk signal has request ID `bulk:<id>`.
+
+### Preview
+
+`POST /api/v1/namespaces/{ns}/bulk-operations/preview` (admin). Writes nothing.
+
+```json
+{"action": "terminate", "filter": {"status": ["RUNNING"], "type": ["Charge"], "created_before": "2026-11-27T09:00:00Z"}}
+```
+
+`filter` takes the same fields as search, as JSON: `status` (list), `type` (list), `queue`, `id_prefix`, `run_id`, `tags` (object), `created_after`, `created_before`, `closed_after`, `closed_before`, `schedule_id`, `parent_run_id`, `concurrency_key`, `has_task_error`. Use `"filter": {}` for every open run. Instead of a filter you can send `"run_ids": [...]` (up to 1000).
+
+Response, `200`: `{"count": 1234, "count_capped": false, "runs": [ ...first 20, oldest first... ]}`. With a filter only open runs count. With `run_ids` every listed ID counts (closed or unknown ones will be SKIPPED).
+
+### Create
+
+`POST /api/v1/namespaces/{ns}/bulk-operations` (admin)
+
+```json
+{"action": "terminate", "filter": {"status": ["RUNNING"], "type": ["Charge"]},
+ "expected_count": 1234, "reason": "incident 4411: bad deploy",
+ "request_id": "8c1f...", "max_runs": 10000, "rate": 50}
+```
+
+| Field | Meaning |
+|---|---|
+| `action` | `cancel`, `terminate` or `signal` |
+| `filter` or `run_ids` | Exactly one of them |
+| `expected_count` | Required with a filter: the count you confirmed. Different now → `409`. |
+| `reason` | Free text (max 1000 characters) |
+| `signal` | For `signal`: `{"name": "pause", "payload": {...}}` |
+| `request_id` | Same ID again returns the same operation (`created: false`) instead of a new one |
+| `max_runs` | Refuse (`409`) if more runs match. Default 10,000; at most 100,000. |
+| `rate` | Max runs per second, all replicas together. Default 50; at most 1000. |
+
+Response, `200`: `{"operation": BulkOperation, "created": true}`.
+
+Errors: `400` for a bad action, both or neither of filter/run_ids, a missing `expected_count`, a missing signal name, out-of-range `max_runs` or `rate`; `409 CONFLICT` when the count differs from `expected_count` or is over `max_runs`; `403` for client and worker keys.
+
+### Get, list, items, cancel
+
+- `GET .../bulk-operations/{id}` (read): the operation with live progress.
+- `GET .../bulk-operations?limit=50&cursor=...` (read): newest first; `{"operations": [...], "next": "..."}`.
+- `GET .../bulk-operations/{id}/items?status=SKIPPED&limit=100&cursor=...` (read): items in snapshot order; `{"items": [{"seq": 1, "run_id": "...", "workflow_id": "...", "status": "SKIPPED", "error": "run already closed (COMPLETED)", "done_at": "..."}], "next": "101"}`.
+- `POST .../bulk-operations/{id}/cancel` (admin): stops the operation. Items not done yet become `SKIPPED` with error `operation canceled`; items being processed at that moment finish first. Canceling an operation that already ended changes nothing.
+
+`BulkOperation`:
+
+```json
+{"id": "...", "namespace": "payments", "action": "terminate", "filter": {"type": ["Charge"]},
+ "reason": "incident 4411", "status": "RUNNING", "total": 1234, "succeeded": 600, "skipped": 3,
+ "failed": 0, "pending": 631, "rate": 50, "max_runs": 10000, "created_by": "ops-admin",
+ "request_id": "8c1f...", "created_at": "...", "started_at": "...", "finished_at": null}
+```
+
+`status`: `PENDING` (not started yet), `RUNNING`, `COMPLETED`, `CANCELED`. (`FAILED` is reserved; today an operation always completes and reports failed items in `failed`.)
+
+Metric: `sutra_bulk_items_total{action, result}` counts items finished on each replica (`succeeded`, `skipped`, `failed`).

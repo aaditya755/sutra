@@ -111,6 +111,10 @@ If you call the HTTP API yourself and you want safe retries, send the same `requ
 - There is no signal-with-start yet. Start the run first, then signal it.
 - A signal sent to a `QUEUED` run waits in the mailbox until the run starts.
 
+## Send and start in one step
+
+If the workflow might not exist yet, use signal-with-start. It starts the run if needed and sends the signal, in one step. See [Signal-with-start](signal-with-start.md).
+
 ## See also
 
 - [Workflows and the step journal](workflows-and-journal.md)

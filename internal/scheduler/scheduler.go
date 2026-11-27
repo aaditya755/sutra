@@ -29,6 +29,10 @@ func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slo
 				break
 			}
 		}
+		// Backfills start their next runs when there is room under max_concurrent.
+		if _, err := e.ProcessBackfills(ctx, 10); err != nil && ctx.Err() == nil {
+			log.Warn("process backfills failed", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

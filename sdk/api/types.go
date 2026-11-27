@@ -17,6 +17,7 @@ const (
 	StatusCanceled       = "CANCELED"
 	StatusTerminated     = "TERMINATED"
 	StatusContinuedAsNew = "CONTINUED_AS_NEW"
+	StatusTimedOut       = "TIMED_OUT" // passed its execution or run timeout
 )
 
 // Parent-close policies: what happens to a child when its parent closes.
@@ -89,6 +90,10 @@ type StartWorkflowRequest struct {
 	// ConcurrencyKey puts the run in a concurrency group; if the group is full the run waits as QUEUED.
 	ConcurrencyKey string `json:"concurrency_key,omitempty"`
 	Priority       int    `json:"priority,omitempty"` // higher starts first among QUEUED runs
+	// ExecutionTimeout limits the whole workflow, across continue-as-new. 0 = none.
+	ExecutionTimeout Duration `json:"execution_timeout,omitempty"`
+	// RunTimeout limits one run; each continue-as-new run gets a fresh one. 0 = none.
+	RunTimeout Duration `json:"run_timeout,omitempty"`
 }
 
 type StartWorkflowResponse struct {
@@ -130,10 +135,17 @@ type Run struct {
 	ParentRunID    string          `json:"parent_run_id,omitempty"`
 	ContinuedFrom  string          `json:"continued_from,omitempty"`
 	ScheduleID     string          `json:"schedule_id,omitempty"`
-	TaskCount      int             `json:"task_count"`
-	Versions       map[string]int  `json:"versions,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	ClosedAt       *time.Time      `json:"closed_at,omitempty"`
+	// ScheduledFor is the schedule fire time this run stands for (schedule and backfill runs).
+	ScheduledFor *time.Time `json:"scheduled_for,omitempty"`
+	BackfillID   string     `json:"backfill_id,omitempty"`
+	// Deadline: the run closes as TIMED_OUT at this time if still open.
+	Deadline          *time.Time     `json:"deadline,omitempty"`
+	ExecutionDeadline *time.Time     `json:"execution_deadline,omitempty"`
+	RunTimeout        Duration       `json:"run_timeout,omitempty"`
+	TaskCount         int            `json:"task_count"`
+	Versions          map[string]int `json:"versions,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	ClosedAt          *time.Time     `json:"closed_at,omitempty"`
 }
 
 type ListRunsResponse struct {
@@ -237,6 +249,8 @@ type ChildOptions struct {
 	Queue             string         `json:"queue"`
 	ParentClosePolicy string         `json:"parent_close_policy,omitempty"`
 	Tags              map[string]any `json:"tags,omitempty"`
+	ExecutionTimeout  Duration       `json:"execution_timeout,omitempty"`
+	RunTimeout        Duration       `json:"run_timeout,omitempty"`
 }
 
 type Command struct {
@@ -424,12 +438,14 @@ type ScheduleSpec struct {
 
 // ScheduleAction is the workflow each fire starts.
 type ScheduleAction struct {
-	WorkflowType   string          `json:"workflow_type"`
-	Queue          string          `json:"queue"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	Tags           map[string]any  `json:"tags,omitempty"`
-	ConcurrencyKey string          `json:"concurrency_key,omitempty"`
-	Priority       int             `json:"priority,omitempty"`
+	WorkflowType     string          `json:"workflow_type"`
+	Queue            string          `json:"queue"`
+	Input            json.RawMessage `json:"input,omitempty"`
+	Tags             map[string]any  `json:"tags,omitempty"`
+	ConcurrencyKey   string          `json:"concurrency_key,omitempty"`
+	Priority         int             `json:"priority,omitempty"`
+	ExecutionTimeout Duration        `json:"execution_timeout,omitempty"`
+	RunTimeout       Duration        `json:"run_timeout,omitempty"`
 }
 
 type Schedule struct {

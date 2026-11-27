@@ -77,6 +77,7 @@ The parent and child change state in the same transaction when the parent closes
 - The child's ID must be unique among open runs. Use a name that includes the parent's ID or a unique key.
 - `ExecuteChildWorkflow` does not start a new child if the parent is already canceled. It returns `ErrCanceled`.
 - Keep the child's input and output small. They are stored as JSON. Large data goes in GCS (see [Payloads and GCS](payloads-and-gcs.md)).
+- **Timeouts.** Set `ExecutionTimeout` (the child's whole workflow, across continue-as-new) and `RunTimeout` (one run) in `ChildOptions`. If the child passes one, it closes as `TIMED_OUT`, and the parent's child step fails. See [Timeouts and deadlines](timeouts-and-deadlines.md).
 
 ## See also
 

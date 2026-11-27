@@ -49,6 +49,7 @@ func collect(ctx context.Context, db *store.DB) error {
 	}
 	TimerLag.Set(g.TimerLag)
 	ScheduleLag.Set(g.ScheduleLag)
+	DeadlineLag.Set(g.DeadlineLag)
 	ArchiveLag.Set(g.ArchiveLag)
 	return nil
 }

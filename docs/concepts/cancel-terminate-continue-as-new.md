@@ -110,6 +110,7 @@ The old run ends as `CONTINUED_AS_NEW`. `run.Get` on the old run follows the cha
 - A cancel only gets through if the workflow code runs. A workflow that is `BLOCKED` will not see it until its code is fixed. See [Versioning and BLOCKED runs](versioning-and-blocked.md).
 - Terminate skips cleanup. Use it only when you must.
 - Continue-as-new does not tell the parent that the run closed. The parent waits for the final run, through the chain.
+- **Timeouts are not cancel.** A run that passes its timeout closes as `TIMED_OUT`, not `CANCELED`. Continue-as-new keeps the workflow's execution deadline, but gives the new run a fresh run timeout. See [Timeouts and deadlines](timeouts-and-deadlines.md).
 
 ## See also
 

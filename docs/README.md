@@ -29,6 +29,9 @@ Written as each feature is built. Status shows the build phase.
 | [Retention and archive](concepts/retention-and-archive.md) | Done (Phase 3) |
 | [Event history](concepts/event-history.md) | Done |
 | [Usage](concepts/usage.md) | Done |
+| [Signal-with-start](concepts/signal-with-start.md) | Done |
+| [Timeouts and deadlines](concepts/timeouts-and-deadlines.md) | Done |
+| [Search and bulk operations](concepts/search-and-bulk-operations.md) | Done |
 
 ## Guides (how to do things)
 | Page | Status |

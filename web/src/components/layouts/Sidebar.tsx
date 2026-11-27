@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Gauge,
   LayoutDashboard,
+  Layers,
   LogOut,
   Moon,
   PanelLeftClose,
@@ -49,6 +50,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Workflows", to: "/console/workflows", icon: Workflow },
       { label: "Schedules", to: "/console/schedules", icon: CalendarClock },
+      { label: "Bulk operations", to: "/console/bulk", icon: Layers },
     ],
   },
   { title: "Capacity", items: [{ label: "Queues & limits", to: "/console/queues", icon: Gauge }, {label: "Workers", to: "/console/workers", icon: Cpu}, { label: "Usage", to: "/console/usage", icon: BarChart3 }] },

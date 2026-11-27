@@ -3,7 +3,9 @@ import { ChevronRight } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { RelativeTime } from "@/components/RelativeTime";
 import { useNow } from "@/hooks/useNow";
-import { durationBetween, formatDuration } from "@/lib/format";
+import { durationBetween, formatDateTime, formatDuration } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
+import { shortDateTime } from "./RunSummaryPanel";
 import { cn } from "@/lib/utils";
 import type { Run } from "@/types/sutra.types";
 import { workflowLink } from "../status";
@@ -19,6 +21,7 @@ export function RunsTable({
   showType = true,
   highlightRunId,
   dimmed,
+  showScheduledFor,
 }: {
   runs: Run[];
   showRunId?: boolean;
@@ -26,9 +29,19 @@ export function RunsTable({
   /** Marks the run currently on screen. */
   highlightRunId?: string;
   dimmed?: boolean;
+  /**
+   * Adds the schedule fire time each run stands for (schedule and backfill runs).
+   * `true` shows it in the viewer's timezone; a timezone name shows it in that zone.
+   */
+  showScheduledFor?: boolean | string;
 }) {
   const navigate = useNavigate();
   const now = useNow(5_000);
+  const sfZone = typeof showScheduledFor === "string" ? showScheduledFor : undefined;
+  const scheduledText = (iso: string) =>
+    sfZone
+      ? new Date(iso).toLocaleString(undefined, { timeZone: sfZone, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      : shortDateTime(iso);
   return (
     <>
     {/* Phones: one compact card per run. */}
@@ -59,6 +72,7 @@ export function RunsTable({
       <TableHeader className="bg-muted/40">
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Workflow ID</TableHead>
+          {showScheduledFor && <TableHead>Scheduled for{sfZone ? ` (${sfZone})` : ""}</TableHead>}
           {showRunId && <TableHead>Run ID</TableHead>}
           {showType && <TableHead>Type</TableHead>}
           <TableHead>Status</TableHead>
@@ -84,6 +98,16 @@ export function RunsTable({
                   {run.workflow_id}
                 </Link>
               </TableCell>
+              {showScheduledFor && (
+                <TableCell className="whitespace-nowrap text-xs tabular-nums" title={formatDateTime(run.scheduled_for)}>
+                  {run.scheduled_for ? scheduledText(run.scheduled_for) : <span className="text-muted-foreground">—</span>}
+                  {run.backfill_id && (
+                    <Badge variant="thread" className="ml-1.5" title={`Backfill ${run.backfill_id}`}>
+                      backfill
+                    </Badge>
+                  )}
+                </TableCell>
+              )}
               {showRunId && (
                 <TableCell className="max-w-[12rem]">
                   <span className="block truncate font-mono text-xs text-muted-foreground" title={run.run_id}>

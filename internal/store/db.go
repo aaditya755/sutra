@@ -90,7 +90,10 @@ func (db *DB) inTxOnce(ctx context.Context, fn func(*Tx) error) error {
 	if err := t.flushEvents(ctx); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	// Once the work is done, commit even if the caller has gone away (a worker that
+	// disconnected mid-claim). A cancel during COMMIT would leave the outcome unknown:
+	// Postgres may commit while we report an error, and the usage counts below would be lost.
+	if err := tx.Commit(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	// Count only what really committed. A retried transaction starts with a fresh Tx.

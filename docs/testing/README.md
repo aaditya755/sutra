@@ -89,6 +89,10 @@ More load scenarios:
 | L7 | Rolling deploy under load: each replica gets a graceful SIGTERM (stop signal) one at a time, 2 rounds, while starts continue | No lost, stuck or duplicate runs |
 | L8 | Postgres restarts twice under load (like a Cloud SQL failover, a switch to a standby copy) | No lost or stuck runs; no duplicate runs |
 | L10 | Retry storm: 1,000 runs retry one failing activity forever | The event cap holds on every step, usage counts match the expected numbers, and reads stay fast during the storm |
+| L11 | Signal-with-start storm: 500 workflow IDs, 20 concurrent callers each (10,000 calls) | Exactly one run per ID (500 runs); 0 lost or repeated signals; 0 errors. See [signal-with-start](../concepts/signal-with-start.md). |
+| L12 | 5,000 runs time out together (run timeout 8s) | Every run closes as `TIMED_OUT`; closing lag stays small (p99 under 1s after the deadline). See [timeouts](../concepts/timeouts-and-deadlines.md). |
+| L13 | Backfill of 1,000 fire times, 50 at a time | Every fire time runs exactly once, each run sees its own fire time, and at most 50 runs are open at once. See [schedules: backfill](../concepts/schedules.md#backfill). |
+| L14 | Bulk terminate of 20,000 open runs, one server killed mid-way; then search latency on 200,000 runs | Every run terminated once: 0 acted on twice, 0 missed. Search p99 under 1s (measured under 15 ms). See [search and bulk operations](../concepts/search-and-bulk-operations.md). |
 
 Every load scenario also checks each run's event history: 0 runs with wrong start or close events, and 0 activity steps with wrong events.
 
@@ -113,4 +117,5 @@ Each run is saved in `results/` as `YYYY-MM-DD-<suite>.md` with the version, mac
 
 `make compare-temporal` runs the same workflows on a real Temporal dev server (Docker, port 17233) and on the running Sutra e2e stack, and compares pending activities, event history and action counts. It fails on any difference not in its fixed list of expected differences.
 Code is in test/compare/temporal, results in results/2026-11-26-temporal-diagnostics-compare.md.
+Scenarios h–j (Signal-With-Start, workflow timeouts, schedule backfill): results/2026-11-27-temporal-workflow-ops-compare.md.
 Start the Sutra e2e stack first, and stop Temporal with `make compare-temporal-down`.

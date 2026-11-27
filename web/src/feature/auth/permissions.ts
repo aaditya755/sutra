@@ -14,10 +14,11 @@ export type Action =
   | "workflows.retry" // retry a blocked run now (admin)
   | "schedules.manage"
   | "queues.manage"
-  | "settings.manage";
+  | "settings.manage"
+  | "workflows.bulk"; // bulk cancel / terminate / signal (admin)
 
 const ROLE_ACTIONS: Record<Role, readonly Action[]> = {
-  admin: ["workflows.start", "workflows.signal", "workflows.operate", "workflows.retry", "schedules.manage", "queues.manage", "settings.manage"],
+  admin: ["workflows.start", "workflows.signal", "workflows.operate", "workflows.retry", "workflows.bulk", "schedules.manage", "queues.manage", "settings.manage"],
   client: ["workflows.start", "workflows.signal", "workflows.operate", "schedules.manage"],
   worker: [],
 };

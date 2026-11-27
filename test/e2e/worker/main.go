@@ -228,6 +228,44 @@ func PanicTwiceWF(ctx sutra.Context, _ struct{}) (string, error) {
 	return "survived", nil
 }
 
+// ReportWF is a scheduled report: it records which fire time it processes
+// (GetWorkflowInfo.ScheduledFor), works for SleepMS, and returns the time.
+func ReportWF(ctx sutra.Context, in SleepIn) (string, error) {
+	info := sutra.GetWorkflowInfo(ctx)
+	if info.ScheduledFor == nil {
+		return "", sutra.NewNonRetryableError("NoScheduledFor", "run has no scheduled_for")
+	}
+	day := info.ScheduledFor.UTC().Format(time.RFC3339)
+	if _, err := sutra.ExecuteActivity[string](ctx, "Step", StepIn{Step: "report " + day, SleepMS: in.SleepMS},
+		sutra.ActivityOptions{StartToClose: time.Minute}).Get(ctx); err != nil {
+		return "", err
+	}
+	return day, nil
+}
+
+// LoopWF continues as new forever: each run sleeps SleepMS, then continues.
+// Used to test that the execution timeout spans continue-as-new runs.
+func LoopWF(ctx sutra.Context, in SleepIn) (string, error) {
+	sutra.Sleep(ctx, time.Duration(in.SleepMS)*time.Millisecond) //nolint:errcheck
+	return "", sutra.NewContinueAsNewError(ctx, in)
+}
+
+type TimeoutParentIn struct {
+	ChildID      string `json:"child_id"`
+	ChildSleepMS int    `json:"child_sleep_ms"`
+	ChildRunTOms int    `json:"child_run_timeout_ms"`
+}
+
+// TimeoutParentWF starts a sleeping child with a run timeout and reports how the child ended.
+func TimeoutParentWF(ctx sutra.Context, in TimeoutParentIn) (string, error) {
+	_, err := sutra.ExecuteChildWorkflow[string](ctx, sutra.ChildOptions{ID: in.ChildID,
+		RunTimeout: time.Duration(in.ChildRunTOms) * time.Millisecond}, "SleepWF", SleepIn{SleepMS: in.ChildSleepMS}).Get(ctx)
+	if err != nil {
+		return "child failed: " + err.Error(), nil
+	}
+	return "child completed", nil
+}
+
 // VersionWF: variant "b" adds a Sleep before the activity, which does not match runs started by variant "a".
 func VersionWF(ctx sutra.Context, _ struct{}) (string, error) {
 	opts := sutra.ActivityOptions{StartToClose: 10 * time.Second}
@@ -444,6 +482,9 @@ func main() {
 	sutra.RegisterActivity(w, "PostWebhookData", Fail)
 	sutra.RegisterWorkflow(w, "WebhookWF", WebhookWF)
 	sutra.RegisterWorkflow(w, "PanicTwiceWF", PanicTwiceWF)
+	sutra.RegisterWorkflow(w, "ReportWF", ReportWF)
+	sutra.RegisterWorkflow(w, "LoopWF", LoopWF)
+	sutra.RegisterWorkflow(w, "TimeoutParentWF", TimeoutParentWF)
 	fmt.Println("ready")
 	w.Run(sutra.InterruptCh())
 }

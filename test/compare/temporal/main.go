@@ -72,6 +72,9 @@ func main() {
 		{"e", "Max attempts (3) reached", h.scenarioE},
 		{"f", "Activity + timer + signal + child + complete: history and actions", h.scenarioF},
 		{"g", "Cancel while an activity runs", h.scenarioG},
+		{"h", "Signal-With-Start", h.scenarioH},
+		{"i", "Workflow timeouts (run, execution across continue-as-new, child)", h.scenarioI},
+		{"j", "Schedule backfill", h.scenarioJ},
 	}
 	var done []*Scenario
 	bad := 0

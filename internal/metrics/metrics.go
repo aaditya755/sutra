@@ -36,6 +36,12 @@ var (
 	ArchiverLastSuccess = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sutra_archiver_last_success_timestamp_seconds", Help: "When the archiver last finished a pass without errors."})
 
+	BackfillRunsStarted = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_backfill_runs_started_total", Help: "Runs started by schedule backfills."})
+	RunsTimedOut = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_runs_timed_out_total", Help: "Runs closed because they passed their execution or run timeout."})
+	DeadlineLag = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_deadline_lag_seconds", Help: "How late the most overdue open run past its deadline is."})
 	UsageFlushErrors = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "sutra_usage_flush_errors_total", Help: "Failed writes of usage counts (they are kept and retried)."})
 

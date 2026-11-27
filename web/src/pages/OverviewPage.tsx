@@ -49,7 +49,7 @@ function OverviewPage() {
   const s = stats.data;
   const samples = useStatsHistory(ns, s, stats.dataUpdatedAt);
   const spark = (k: "running" | "queued" | "blocked" | "failed24h" | "completed24h") => samples.map((x) => x[k]);
-  const outcomes = ["COMPLETED", "FAILED", "CANCELED", "TERMINATED", "CONTINUED_AS_NEW"] as const;
+  const outcomes = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED", "TERMINATED", "CONTINUED_AS_NEW"] as const;
 
   return (
     <PageContainer width="wide">
@@ -86,7 +86,7 @@ function OverviewPage() {
           </div>
 
           {s && <SectionCard title="Run outcomes · last 24 hours" padded={false}>
-            <dl className="grid grid-cols-2 gap-4 border-t px-5 py-4 sm:grid-cols-5">
+            <dl className="grid grid-cols-2 gap-4 border-t px-5 py-4 sm:grid-cols-3 lg:grid-cols-6">
               {outcomes.map(status => <div key={status}>
                 <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-current", STATUS_TEXT[status])} />

@@ -147,6 +147,12 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 				}
 			}
 			if r, err := tx.LockOpenRun(ctx, ns, req.WorkflowID); err == nil {
+				// The first attempt of this same call may have committed between the request-ID
+				// lookup above and this lock (a retry during a restart): that is our run.
+				if req.RequestID != "" && r.RequestID != nil && *r.RequestID == req.RequestID {
+					resp = api.StartWorkflowResponse{RunID: r.RunID.String(), Started: false}
+					return nil
+				}
 				return errf(CodeAlreadyStarted, "workflow %q is already running (run %s)", req.WorkflowID, r.RunID)
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
@@ -161,6 +167,9 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 			}
 			if req.ConcurrencyKey != "" {
 				run.ConcurrencyKey = &req.ConcurrencyKey
+			}
+			if err := setTimeouts(ctx, tx, run, req.ExecutionTimeout, req.RunTimeout, nil); err != nil {
+				return err
 			}
 			if err := e.createRun(ctx, tx, run); err != nil {
 				return err
@@ -228,6 +237,15 @@ func startedEvent(run *store.RunRow) store.Event {
 	}
 	if len(run.Tags) > 0 {
 		d["tags"] = run.Tags
+	}
+	if run.Deadline != nil {
+		d["deadline"] = *run.Deadline
+	}
+	if run.ScheduledFor != nil {
+		d["scheduled_for"] = *run.ScheduledFor
+	}
+	if run.BackfillID != nil {
+		d["backfill_id"] = run.BackfillID.String()
 	}
 	return store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowStarted, Details: d}
 }
@@ -514,6 +532,7 @@ var closedEventType = map[string]string{
 	api.StatusCanceled:       api.EventWorkflowCanceled,
 	api.StatusTerminated:     api.EventWorkflowTerminated,
 	api.StatusContinuedAsNew: api.EventWorkflowContinuedAsNew,
+	api.StatusTimedOut:       api.EventWorkflowTimedOut,
 }
 
 // ---- small helpers ----

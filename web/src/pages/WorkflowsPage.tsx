@@ -1,138 +1,176 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Play, RefreshCw, Search, Workflow, X } from "lucide-react";
+import { Hash, Layers, Link2, Play, RefreshCw, Workflow, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { DataPagination } from "../components/ui/DataPagination";
 import { EmptyState } from "../components/ui/EmptyState";
-import { Input } from "../components/ui/input";
 import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SelectField } from "../components/ui/select";
 import { TableSkeleton } from "../components/ui/TableSkeleton";
 import { ErrorCard } from "../components/ErrorCard";
-import { RunsTable } from "../feature/workflows/components/RunsTable";
+import { BulkActionDialog, type BulkTarget } from "../feature/bulk/components/BulkActionDialog";
+import { useAccess } from "../feature/auth/permissions";
+import { SearchFilters } from "../feature/workflows/components/SearchFilters";
+import { SearchRunsTable } from "../feature/workflows/components/SearchRunsTable";
 import { StartWorkflowDialog } from "../feature/workflows/components/StartWorkflowDialog";
-import { useWorkflows } from "../feature/workflows/hooks";
-import { STATUS_LABEL, workflowLink } from "../feature/workflows/status";
-import { useClientPagination } from "../hooks/useClientPagination";
+import { useSearchRuns } from "../feature/workflows/hooks";
+import { ORDERS, PAGE_SIZES, countText, hasFilters, parseSearchParams, toRunFilter, toSearchParams, type SearchState } from "../feature/workflows/search";
+import { workflowLink } from "../feature/workflows/status";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { formatNumber } from "../lib/format";
 import { cn } from "../lib/utils";
-import { RUN_STATUSES } from "../types/sutra.types";
-
-const ALL = "ALL";
-const BLOCKED = "BLOCKED";
-const STATUS_OPTIONS = [
-  { value: ALL, label: "All statuses" },
-  ...RUN_STATUSES.map((s) => ({ value: s as string, label: STATUS_LABEL[s] })),
-  { value: BLOCKED, label: "Blocked" },
-];
-const LIMIT_OPTIONS = [50, 100, 200, 500].map((n) => ({ value: n, label: `Latest ${n}` }));
+import { BULK_LIMITS, type Run, type SearchOrder } from "../types/sutra.types";
 
 function WorkflowsPage() {
   useDocumentTitle("Workflows");
   const [params, setParams] = useSearchParams();
   const [starting, setStarting] = useState(false);
+  const canBulk = useAccess("workflows.bulk");
 
-  const requestedStatus = params.get("status");
-  const status = STATUS_OPTIONS.find(o => o.value === requestedStatus)?.value ?? ALL;
-  const requestedLimit = Number(params.get("limit"));
-  const limit = LIMIT_OPTIONS.some(o => o.value === requestedLimit) ? requestedLimit : 100;
-  const type = params.get("type") ?? "";
-  const idPrefix = params.get("id_prefix") ?? "";
-  const tag = params.get("tag") ?? "";
-  const dType = useDebouncedValue(type, 350);
-  const dPrefix = useDebouncedValue(idPrefix, 350);
-  const dTag = useDebouncedValue(tag, 350);
+  // The URL is the source of truth, so a search can be shared or bookmarked.
+  const search = useMemo(() => parseSearchParams(params), [params]);
+  const setSearch = (next: SearchState) => setParams(toSearchParams(next), { replace: true });
 
-  const setParam = (key: string, value: string | null) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
+  // Typing changes the URL at once; the request waits until typing pauses.
+  const urlKey = useDebouncedValue(toSearchParams({ ...search, size: 50, order: "created_desc", count: false }).toString(), 350);
+  const [refreshTick, setRefreshTick] = useState(0);
+  // Moving presets ("last 24h") are fixed to a moment when the filter changes or on Refresh.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const now = useMemo(() => Date.now(), [urlKey, refreshTick]);
+  const filter = useMemo(() => toRunFilter(parseSearchParams(new URLSearchParams(urlKey)), now), [urlKey, now]);
 
-  const tagInvalid = dTag.trim() !== "" && !/^[^=]+=.*$/.test(dTag.trim());
-  // The server understands status=BLOCKED (open runs whose code no longer matches).
-  const filters = {
-    status: status === ALL ? undefined : status,
-    type: dType,
-    idPrefix: dPrefix,
-    tag: tagInvalid ? "" : dTag,
-    limit,
-  };
-  const query = useWorkflows(filters);
-  const runs = query.data ?? [];
-  const { page, pageSize, pageItems, totalCount, setPage, setPageSize, resetPage } = useClientPagination(runs, 25);
-  useEffect(resetPage, [status, dType, dPrefix, dTag, limit]);
+  // Server cursor paging: cursors[i] opens page i.
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const [page, setPage] = useState(0);
+  const pageKey = `${urlKey}|${search.order}|${search.size}`;
+  useEffect(() => {
+    setCursors([""]);
+    setPage(0);
+  }, [pageKey]);
 
-  const filtered = status !== ALL || !!dType.trim() || !!dPrefix.trim() || !!dTag.trim();
-  const clear = () => {
-    setParams(prev => { const next = new URLSearchParams(prev); for (const key of ["status", "type", "id_prefix", "tag"]) next.delete(key); return next; }, { replace: true });
+  const query = useSearchRuns(filter, { order: search.order, limit: search.size, cursor: cursors[page] || undefined, count: search.count && page === 0 });
+  const runs = query.data?.runs ?? [];
+  const next = query.data?.next;
+  // Keep the count from the first page while paging on.
+  const countRef = useRef<{ key: string; count: number; capped?: boolean } | null>(null);
+  if (query.data?.count !== undefined && page === 0 && !query.isPlaceholderData) countRef.current = { key: pageKey, count: query.data.count, capped: query.data.count_capped };
+  const count = search.count && countRef.current?.key === pageKey ? countRef.current : null;
+
+  // Selection for bulk actions survives paging (by run ID).
+  const [selected, setSelected] = useState<Map<string, Run>>(new Map());
+  const [bulkTarget, setBulkTarget] = useState<BulkTarget | null>(null);
+  const toggle = (r: Run) =>
+    setSelected((prev) => {
+      const n = new Map(prev);
+      if (n.has(r.run_id)) n.delete(r.run_id);
+      else n.set(r.run_id, r);
+      return n;
+    });
+  const togglePage = (on: boolean) =>
+    setSelected((prev) => {
+      const n = new Map(prev);
+      for (const r of runs) {
+        if (on) n.set(r.run_id, r);
+        else n.delete(r.run_id);
+      }
+      return n;
+    });
+
+  const filtered = hasFilters(search);
+  const goTo = (p: number) => {
+    if (p > page && next) setCursors((prev) => [...prev.slice(0, page + 1), next]);
+    setPage(p);
   };
 
   return (
-    <PageContainer width="xl">
+    <PageContainer width="wide">
       <PageHeader
         title="Workflows"
-        description="Find a run by ID, type, status or tag."
+        description="Search runs by status, type, queue, tags, time and more. The search is in the page link, so you can share or bookmark it."
         actions={
-          <Button permission="workflows.start" onClick={() => setStarting(true)}>
-            <Play /> Start workflow
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard?.writeText(window.location.href).then(() => toast.success("Link to this search copied"));
+              }}
+            >
+              <Link2 /> Copy link
+            </Button>
+            <Button permission="workflows.start" onClick={() => setStarting(true)}>
+              <Play /> Start workflow
+            </Button>
+          </>
         }
       />
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={idPrefix} onChange={(e) => setParam("id_prefix", e.target.value)} placeholder="Workflow ID starts with…" aria-label="Workflow ID prefix" className="h-9 pl-8 font-mono" />
-          </div>
-          <SelectField label="Run status" value={status} onChange={(v) => setParam("status", v === ALL ? null : v)} options={STATUS_OPTIONS} className="h-9 w-[11rem]" />
-          <Input value={type} onChange={(e) => setParam("type", e.target.value)} placeholder="Workflow type" aria-label="Workflow type" className="h-9 w-[11rem]" />
-          <Input
-            value={tag}
-            onChange={(e) => setParam("tag", e.target.value)}
-            placeholder="Tag key=value"
-            aria-label="Tag filter as key=value"
-            aria-invalid={tagInvalid}
-            className={cn("h-9 w-[11rem] font-mono text-xs", tagInvalid && "border-destructive")}
-            title={tagInvalid ? "Write the tag as key=value" : undefined}
-          />
-          <SelectField label="Maximum results" value={limit} onChange={(v) => setParam("limit", v === 100 ? null : String(v))} options={LIMIT_OPTIONS} className="h-9 w-[8.5rem]" />
-          {filtered && (
-            <Button variant="ghost" size="sm" onClick={clear}>
-              <X /> Clear
+        <div className="space-y-3 border-b px-4 py-3">
+          <SearchFilters value={search} onChange={setSearch} />
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectField label="Order" value={search.order} onChange={(v) => setSearch({ ...search, order: v as SearchOrder })} options={ORDERS} className="h-8 w-[11rem]" />
+            <Button variant={search.count ? "secondary" : "outline"} size="sm" onClick={() => setSearch({ ...search, count: !search.count })} aria-pressed={search.count}>
+              <Hash /> {search.count ? "Counting matches" : "Count matches"}
             </Button>
-          )}
-          {idPrefix.trim() && <Button variant="outline" size="sm" asChild><Link to={workflowLink(idPrefix.trim()) + "?view=archived"}>Look up archive by exact ID</Link></Button>}
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => query.refetch()} disabled={query.isFetching} aria-label="Refresh">
-            <RefreshCw className={cn(query.isFetching && "animate-spin")} />
-          </Button>
+            <span className="text-sm text-muted-foreground" role="status">
+              {search.count ? (count ? <><span className="font-semibold text-foreground">{countText(count.count, count.capped)}</span> runs match</> : "Counting…") : null}
+            </span>
+            {search.idPrefix.trim() && (
+              <Button variant="ghost" size="sm" asChild>
+                <Link to={workflowLink(search.idPrefix.trim()) + "?view=archived"}>Look up archive by exact ID</Link>
+              </Button>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              {canBulk && (
+                <Button variant="outline" size="sm" onClick={() => setBulkTarget({ kind: "filter", filter })} title="Cancel, terminate or signal every open run that matches this search">
+                  <Layers /> Bulk action on all matching…
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => { setRefreshTick((t) => t + 1); void query.refetch(); }} disabled={query.isFetching} aria-label="Refresh">
+                <RefreshCw className={cn(query.isFetching && "animate-spin")} />
+              </Button>
+            </div>
+          </div>
         </div>
 
-        {tagInvalid ? <p role="status" className="px-4 py-6 text-sm">Enter a tag as key=value to search.</p> : query.isLoading ? (
-          <div className="p-4">
-            <TableSkeleton rows={6} />
+        {canBulk && selected.size > 0 && (
+          <div className="flex flex-wrap items-center gap-3 border-b bg-primary/[0.06] px-4 py-2 text-sm">
+            <span>
+              <span className="font-semibold">{formatNumber(selected.size)}</span> run{selected.size === 1 ? "" : "s"} selected
+            </span>
+            <Button size="sm" onClick={() => setBulkTarget({ kind: "selected", runs: [...selected.values()] })} disabled={selected.size > BULK_LIMITS.maxRunIds}>
+              <Layers /> Bulk action on selected…
+            </Button>
+            {selected.size > BULK_LIMITS.maxRunIds && <span className="text-xs text-destructive">At most {BULK_LIMITS.maxRunIds} selected runs; use "all matching" instead.</span>}
+            <Button variant="link" size="sm" onClick={() => setBulkTarget({ kind: "filter", filter })}>
+              or act on all {count ? countText(count.count, count.capped) : ""} matching this search
+            </Button>
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Map())}>
+              <X /> Clear selection
+            </Button>
           </div>
-        ) : query.isError ? (
+        )}
+
+        {query.isError && !query.data ? (
           <div className="p-4">
             <ErrorCard title="Workflows couldn't be loaded" error={query.error} onRetry={() => query.refetch()} />
+          </div>
+        ) : !query.data ? (
+          <div className="p-4">
+            <TableSkeleton rows={8} />
           </div>
         ) : runs.length === 0 ? (
           <div className="p-6">
             {filtered ? (
               <EmptyState
                 title="No workflows match"
-                description="Try another status, type, ID prefix or tag."
+                description="Try another status, type, time range or tag."
                 action={
-                  <Button variant="outline" size="sm" onClick={clear}>
+                  <Button variant="outline" size="sm" onClick={() => setSearch({ ...parseSearchParams(new URLSearchParams()), order: search.order, size: search.size })}>
                     Clear filters
                   </Button>
                 }
@@ -152,20 +190,36 @@ function WorkflowsPage() {
           </div>
         ) : (
           <>
-            <RunsTable runs={pageItems} dimmed={query.isFetching} />
+            <div className="overflow-x-auto">
+              <SearchRunsTable
+                runs={runs}
+                selectable={canBulk}
+                selected={new Set(selected.keys())}
+                onToggle={toggle}
+                onTogglePage={togglePage}
+                dimmed={query.isFetching && query.isPlaceholderData}
+              />
+            </div>
             <div className="border-t px-4 py-2">
-              <DataPagination page={page} pageSize={pageSize} rowsOnPage={pageItems.length} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={setPageSize} />
+              <DataPagination
+                page={page}
+                pageSize={search.size}
+                rowsOnPage={runs.length}
+                totalCount={count && !count.capped ? count.count : undefined}
+                hasNext={!!next}
+                sizes={PAGE_SIZES}
+                isFetching={query.isFetching && query.isPlaceholderData}
+                onPageChange={goTo}
+                onPageSizeChange={(n) => setSearch({ ...search, size: n })}
+              />
             </div>
           </>
         )}
       </Card>
-      {runs.length >= limit && (
-        <p className="text-center text-xs text-muted-foreground">
-          Showing the latest {limit}. Narrow the filters or raise the limit to see older runs.
-        </p>
-      )}
+      {query.isError && query.data && <ErrorCard title="Refresh failed. Showing the last results." error={query.error} onRetry={() => query.refetch()} />}
 
       <StartWorkflowDialog open={starting} onOpenChange={setStarting} />
+      <BulkActionDialog target={bulkTarget} open={!!bulkTarget} onOpenChange={(o) => !o && setBulkTarget(null)} />
     </PageContainer>
   );
 }

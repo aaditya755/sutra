@@ -19,6 +19,8 @@ const ScheduleDetailPage = lazy(() => import("../../pages/ScheduleDetailPage"));
 const WorkersPage = lazy(() => import("../../pages/WorkersPage"));
 const QueuesPage = lazy(() => import("../../pages/QueuesPage"));
 const UsagePage = lazy(() => import("../../pages/UsagePage"));
+const BulkOperationsPage = lazy(() => import("../../pages/BulkOperationsPage"));
+const BulkOperationPage = lazy(() => import("../../pages/BulkOperationPage"));
 const SettingsPage = lazy(() => import("../../pages/SettingsPage"));
 const NotFoundPage = lazy(() => import("../../pages/NotFoundPage"));
 
@@ -76,6 +78,14 @@ export const router = createBrowserRouter(
                     { path: "edit", handle: handle("Edit"), element: <ScheduleFormPage /> },
                   ],
                 },
+              ],
+            },
+            {
+              path: "bulk",
+              handle: handle("Bulk operations"),
+              children: [
+                { index: true, element: <BulkOperationsPage /> },
+                { path: ":id", handle: handle((p) => (p.id ?? "Operation").slice(0, 8)), element: <BulkOperationPage /> },
               ],
             },
             { path: "workers", handle: handle("Workers"), element: <WorkersPage /> },

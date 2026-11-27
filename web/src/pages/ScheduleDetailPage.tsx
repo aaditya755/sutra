@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { Inbox, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { History, Inbox, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
@@ -18,6 +18,8 @@ import { RelativeTime } from "../components/RelativeTime";
 import { SectionCard } from "../components/SectionCard";
 import { describeSpec, overlapLabel } from "../feature/schedules/labels";
 import { useSchedule, useScheduleActions } from "../feature/schedules/hooks";
+import { BackfillDialog } from "../feature/schedules/components/BackfillDialog";
+import { BackfillsList } from "../feature/schedules/components/BackfillsList";
 import { RunsTable } from "../feature/workflows/components/RunsTable";
 import { workflowLink } from "../feature/workflows/status";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -30,7 +32,9 @@ function ScheduleDetailPage() {
   const navigate = useNavigate();
   const query = useSchedule(id);
   const actions = useScheduleActions(id);
-  const [dialog, setDialog] = useState<"pause" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"pause" | "delete" | "backfill" | null>(null);
+  const [params] = useSearchParams();
+  const highlightBackfill = params.get("backfill") ?? undefined;
   const [note, setNote] = useState("");
   const s = query.data;
 
@@ -42,7 +46,7 @@ function ScheduleDetailPage() {
   if (query.isError || !s) {
     const notFound = query.error instanceof ApiError && query.error.status === 404;
     return (
-      <PageContainer width="xl">
+      <PageContainer width="wide">
         {notFound ? (
           <EmptyState
             icon={<Inbox />}
@@ -65,7 +69,7 @@ function ScheduleDetailPage() {
   const tags = Object.entries(s.action.tags ?? {});
 
   return (
-    <PageContainer width="xl">
+    <PageContainer width="wide">
       <DetailHeader
         pid="Schedule"
         title={<span className="break-all font-mono">{s.id}</span>}
@@ -80,6 +84,9 @@ function ScheduleDetailPage() {
           <>
             <Button permission="schedules.manage" variant="outline" onClick={() => actions.trigger.mutate()} loading={actions.trigger.isPending}>
               <Zap /> Trigger now
+            </Button>
+            <Button permission="schedules.manage" variant="outline" onClick={() => setDialog("backfill")}>
+              <History /> Backfill
             </Button>
             {s.paused ? (
               <Button permission="schedules.manage" variant="outline" onClick={() => setDialog("pause")}>
@@ -103,7 +110,7 @@ function ScheduleDetailPage() {
       />
 
       <Card>
-        <CardContent className="grid grid-cols-2 gap-x-6 gap-y-4 p-5 sm:grid-cols-3 sm:p-6 lg:grid-cols-4">
+        <CardContent className="grid grid-cols-2 gap-x-6 gap-y-4 p-5 sm:grid-cols-3 sm:p-6 lg:grid-cols-4 @[100rem]:grid-cols-6">
           <Stat label={s.spec.cron ? "Cron" : "Interval"} value={when} mono />
           <Stat label="Timezone" value={tz} />
           <Stat label="Jitter" value={isZeroDuration(s.spec.jitter) ? "None" : s.spec.jitter!} mono />
@@ -167,16 +174,29 @@ function ScheduleDetailPage() {
         </SectionCard>
       </div>
 
+      <SectionCard
+        title="Backfills"
+        padded={false}
+        actions={
+          <Button permission="schedules.manage" size="xs" variant="outline" onClick={() => setDialog("backfill")}>
+            <History /> New backfill
+          </Button>
+        }
+      >
+        <BackfillsList scheduleId={s.id} tz={tz} highlight={highlightBackfill} />
+      </SectionCard>
+
       <SectionCard title="Recent runs" padded={false}>
         {(s.recent_runs ?? []).length === 0 ? (
           <div className="p-4">
             <EmptyState title="No runs yet" description="Runs this schedule starts show up here." />
           </div>
         ) : (
-          <RunsTable runs={s.recent_runs} showRunId showType={false} />
+          <RunsTable runs={s.recent_runs} showRunId showType={false} showScheduledFor={tz} />
         )}
       </SectionCard>
 
+      <BackfillDialog schedule={s} open={dialog === "backfill"} onOpenChange={(o) => setDialog(o ? "backfill" : null)} />
       <ConfirmDialog
         open={dialog === "pause"}
         title={s.paused ? "Resume this schedule?" : "Pause this schedule?"}
