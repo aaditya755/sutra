@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- 2026-11-27: Bursts: activities started in one workflow task are saved in one batch; reaper handles 8 runs at a time; raising a concurrency limit starts all runs that fit in one batch. Dev GKE before: 600 expired leases took 9.2s to recover, a 1,000-activity fan-out took 3.9s (p50), a limit raise releasing 3,000 runs took 14.2s. Laptop after: 3.8s, 0.28s, 0.19s. See docs/testing/results/2026-11-27-bursts.md.
+- 2026-11-27: Fix: a delayed retry could wake 5ms before it was ready, miss its task and wait for the 1s recheck. Wake-ups now fire 10ms after the (rounded-up) ready time.
 - 2026-11-27: Timers: when many timers are due at once, the server writes them in one INSERT and sends one NOTIFY per queue per batch. Local L2 timer lag p99 went from 8.18s to 2.56s. See docs/testing/results/2026-11-27-dev-gke-load.md.
 - 2026-11-27: Startup: if the database is not ready at start, the server keeps retrying for `SUTRA_STARTUP_DB_WAIT` (default `2m`) before it exits.
 - 2026-11-27: Migrations: a file that starts with `-- sutra:no-transaction` runs one statement at a time outside a transaction (needed for `CREATE INDEX CONCURRENTLY`). Its statements must be safe to rerun, and an `INVALID` index left by an interrupted build is dropped and built again. Migration 0011 builds the runs search indexes (moved out of 0010) and a new `signals_by_run` index, without blocking writes. See docs/reference/database.md.

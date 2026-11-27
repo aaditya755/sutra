@@ -240,6 +240,10 @@ From Go, the SDK has `client.PendingActivities(ctx, workflowID, runID)` and `cli
 
 The run's event history shows the past: every failed attempt, with its error and wait. See [Event history](event-history.md).
 
+## Many activities at once
+
+When one workflow task starts many activities (a fan-out), they are saved in one batch. So a fan-out of 1,000 activities commits quickly, not one write at a time.
+
 ## Limits
 
 - Activities run at least once. Make them idempotent.

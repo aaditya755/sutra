@@ -83,6 +83,8 @@ The **reaper** is a background loop in every server. It runs every `SUTRA_REAPER
 - **Workflow task:** queued again for another worker. It counts as a failed attempt, so the next try waits with backoff.
 - **Activity task:** counts as a failed attempt, with type `HeartbeatTimeout` or `StartToCloseTimeout`. The retry policy decides what happens next.
 
+When many leases expire at once (for example, a crashed worker held 600 tasks), the reaper handles 8 runs at a time. Tasks of the same run are still handled one after another.
+
 ## Workflow task heartbeats
 
 Workflow code runs on a worker. If it is slow, the 30-second lease could run out. So while the code runs, the worker sends a heartbeat every `WorkflowTaskHeartbeat` (5 seconds). Each heartbeat renews the lease.
@@ -132,7 +134,7 @@ A retry with backoff, or a failed workflow task, waits until its ready time. Sut
 - The 1s recheck still runs. If the list is full or a notice is lost, the task starts late, but it is never lost.
 - During a rolling deploy, old servers ignore the timed notice. Their 1s recheck still starts the task.
 
-Example: a retry due at 10:00:05.000 starts at 10:00:05.000, not at the next 1s check.
+Example: a retry due at 10:00:05.000 starts at about 10:00:05.010 (wake-ups fire 10ms after the ready time, rounded up), not at the next 1s check.
 
 ## Limits
 

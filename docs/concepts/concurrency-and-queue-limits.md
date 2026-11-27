@@ -37,7 +37,7 @@ How it works:
 - If the group has a free slot, the run starts (`RUNNING`).
 - If the group is full, the run is created as `QUEUED`. It is not running yet.
 - When a run closes, its slot goes to the next `QUEUED` run. The highest priority goes first. Ties go to the oldest run. This happens in the same transaction as the close.
-- Raising the limit starts more queued runs at once.
+- Raising the limit starts all runs that now fit, in one batch, highest priority first.
 - A group with **no** limit set has no limit.
 
 ### On failure

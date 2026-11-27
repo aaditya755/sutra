@@ -94,6 +94,22 @@ More load scenarios:
 | L13 | Backfill of 1,000 fire times, 50 at a time | Every fire time runs exactly once, each run sees its own fire time, and at most 50 runs are open at once. See [schedules: backfill](../concepts/schedules.md#backfill). |
 | L14 | Bulk terminate of 20,000 open runs, one server killed mid-way; then search latency on 200,000 runs | Every run terminated once: 0 acted on twice, 0 missed. Search p99 under 1s (measured under 15 ms). See [search and bulk operations](../concepts/search-and-bulk-operations.md). |
 
+| B1 | Worker crash: 600 leases expire together (all workers killed at once) | 0 lost, 0 stuck; all work back on a worker within a few seconds |
+| B2 | Fan-out: 20 runs x 1,000 activities scheduled in one workflow task | 0 lost, 0 stuck; each fan-out task commits quickly |
+| B3 | Schedule storm: 300 schedules fire in the same minute | One run per schedule, started close to its fire time |
+| B4 | Concurrency release: 3,000 queued runs, limit raised from 0 to 3,000 | 0 lost, 0 stuck; the limit call returns quickly |
+
+B1 to B4 run only when named, for example `-scenario B1,B2,B3,B4`. Results: [2026-11-27-bursts.md](results/2026-11-27-bursts.md).
+
+Burst end-to-end cases (`test/e2e/bursts_test.go`):
+
+| # | Case | Expected |
+|---|---|---|
+| BU1 | Fan-out over two queues, plus a timer | All activities and the timer run; nothing lost |
+| BU2 | Fan-out with a duplicate step number in one batch | The batch is rejected as a whole; nothing written |
+| BU3 | Two leases of one run expire together | Both handled; no lost or stuck work |
+| BU4 | Concurrency release with a limit and priorities | Runs start in priority order, within the limit |
+
 Every load scenario also checks each run's event history: 0 runs with wrong start or close events, and 0 activity steps with wrong events.
 
 ## Capacity tests
