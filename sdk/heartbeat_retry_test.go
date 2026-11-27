@@ -3,6 +3,7 @@ package sutra
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -66,5 +67,49 @@ func TestHeartbeatLoopRetriesSameCheckpoint(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("checkpoint was lost after first temporary failure")
+	}
+}
+
+// A server that answers heartbeats slowly (longer than the send interval, but well
+// within the heartbeat timeout) must still receive them: each request may run until
+// the lease would expire, not only until the next tick.
+func TestHeartbeatSlowServerStillCounts(t *testing.T) {
+	var got atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body) // lets the server notice if the client gives up
+		time.Sleep(300 * time.Millisecond) // timeout 600ms → ticks every 200ms; replies take 300ms (in time for the lease)
+		if r.Context().Err() != nil {
+			return // the client gave up: this heartbeat never kept the lease
+		}
+		got.Add(1)
+		json.NewEncoder(w).Encode(api.HeartbeatResponse{})
+	}))
+	defer server.Close()
+	client, err := NewClient(ClientOptions{URL: server.URL, RetryFor: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(client, "q", WorkerOptions{})
+	s := &activityState{}
+	ctx, cancel := context.WithCancelCause(context.WithValue(context.Background(), activityKey{}, s))
+	done := make(chan struct{})
+	go w.heartbeatLoop(ctx, cancel, &api.ActivityTask{TaskID: 1}, s, 600*time.Millisecond, done)
+	stop := time.After(1500 * time.Millisecond)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-stop:
+			break loop
+		case <-tick.C:
+			RecordHeartbeat(ctx, "progress")
+		}
+	}
+	cancel(nil)
+	<-done
+	t.Logf("heartbeats that reached the slow server in time: %d", got.Load())
+	if n := got.Load(); n < 2 {
+		t.Fatalf("only %d heartbeats reached the slow server in 1.5s", n)
 	}
 }

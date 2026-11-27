@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- 2026-11-27: SDK fix (found by load test B1 on dev GKE): each activity heartbeat request was cut off after the send interval (timeout/3), so a briefly slow server made live workers lose their lease ("HeartbeatTimeout" on a healthy worker). A heartbeat request may now run until the lease would really expire. On dev, B1 went from 105 false second expiries to 0. Workers get it by updating the SDK; no server change.
 - 2026-11-27: Bursts: activities started in one workflow task are saved in one batch; reaper handles 8 runs at a time; raising a concurrency limit starts all runs that fit in one batch. Dev GKE before: 600 expired leases took 9.2s to recover, a 1,000-activity fan-out took 3.9s (p50), a limit raise releasing 3,000 runs took 14.2s. Laptop after: 3.8s, 0.28s, 0.19s. See docs/testing/results/2026-11-27-bursts.md.
 - 2026-11-27: Fix: a delayed retry could wake 5ms before it was ready, miss its task and wait for the 1s recheck. Wake-ups now fire 10ms after the (rounded-up) ready time.
 - 2026-11-27: Timers: when many timers are due at once, the server writes them in one INSERT and sends one NOTIFY per queue per batch. Local L2 timer lag p99 went from 8.18s to 2.56s. See docs/testing/results/2026-11-27-dev-gke-load.md.

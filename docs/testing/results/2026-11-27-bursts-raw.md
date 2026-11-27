@@ -192,3 +192,80 @@ workers=4 processes, stack: 2 server replicas + nginx + Postgres 17 (Docker on a
 
 - the limit change call took 191ms; all runs left QUEUED within 193ms (still queued: 0)
 
+
+## Dev GKE after the fixes (c522d15)
+
+## Load run 2026-11-27 13:06
+
+workers=4 processes, stack: dev GKE c522d15 (after burst fixes): Sutra pods 0.5 CPU (HPA 2-3), Cloud SQL N-8 HA
+
+### B1 worker crash with 600 leases (all workers killed at once) — PASS
+
+- runs: 20 started, 20 completed, 0 failed, **0 stuck**, **0 lost**
+- throughput: 1 workflows/s over 31s
+- latency start→done: p50 30.17s, p95 31.03s, p99 31.22s
+- activity steps re-run (attempt > 1): 600 of 1305 attempts
+- event history: 2301 events (115.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**
+
+- all 600 activities back on a worker 5.9s after the crash (heartbeat timeout 3s); recovered=true
+- expired lease handled after the crash: p50 3.30s, p99 5.70s, max 5.73s (floor = 3s heartbeat timeout); activities retried more than once **105**
+
+### B2 fan-out: 20 workflows x 1000 activities scheduled in one workflow task — PASS
+
+- runs: 20 started, 20 completed, 0 failed, **0 stuck**, **0 lost**
+- throughput: 0 workflows/s (~116 tasks/s) over 172s
+- latency start→done: p50 91.30s, p95 164.38s, p99 170.69s
+- activity steps re-run (attempt > 1): 0 of 20000 attempts
+- event history: 40257 events (2012.8 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**
+
+- fan-out workflow task (start → commit of 1000 commands): p50 0.23s, max 0.34s; runs with a wrong result **0**
+
+### B3 schedule storm: 300 schedules firing in the same minute — PASS
+
+- runs for that minute 300 (want 300, one per schedule: 300 distinct)
+- run started after its fire time: p50 0.76s, p99 0.81s, max 0.81s
+
+### B4 concurrency release: 3000 QUEUED runs, limit 0 → 3000 — PASS
+
+- runs: 3000 started, 3000 completed, 0 failed, **0 stuck**, **0 lost**
+- throughput: 62 workflows/s (~246 tasks/s) over 49s
+- latency start→done: p50 30.31s, p95 43.19s, p99 46.63s
+- activity steps re-run (attempt > 1): 0 of 3000 attempts
+- event history: 30000 events (10.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**
+
+- the limit change call took 315ms; all runs left QUEUED within 323ms (still queued: 0)
+
+
+## Dev GKE, B1 again with the SDK heartbeat fix in the test worker only (server c522d15)
+
+## Load run 2026-11-27 13:13
+
+workers=4 processes, stack: dev GKE c522d15 + SDK heartbeat fix (worker only)
+
+### B1 worker crash with 600 leases (all workers killed at once) — PASS
+
+- runs: 20 started, 20 completed, 0 failed, **0 stuck**, **0 lost**
+- throughput: 1 workflows/s over 25s
+- latency start→done: p50 24.97s, p95 25.22s, p99 25.23s
+- activity steps re-run (attempt > 1): 600 of 1200 attempts
+- event history: 2086 events (104.3 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**
+
+- all 600 activities back on a worker 3.9s after the crash (heartbeat timeout 3s); recovered=true
+- expired lease handled after the crash: p50 2.94s, p99 3.68s, max 3.71s (floor = 3s heartbeat timeout); activities retried more than once **0**
+
+
+## Load run 2026-11-27 13:14
+
+workers=4 processes, stack: dev GKE c522d15 + SDK heartbeat fix (worker only)
+
+### B1 worker crash with 600 leases (all workers killed at once) — PASS
+
+- runs: 20 started, 20 completed, 0 failed, **0 stuck**, **0 lost**
+- throughput: 1 workflows/s over 26s
+- latency start→done: p50 24.83s, p95 25.52s, p99 25.53s
+- activity steps re-run (attempt > 1): 600 of 1200 attempts
+- event history: 2076 events (103.8 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**
+
+- all 600 activities back on a worker 4.5s after the crash (heartbeat timeout 3s); recovered=true
+- expired lease handled after the crash: p50 3.23s, p99 4.20s, max 4.21s (floor = 3s heartbeat timeout); activities retried more than once **0**
+

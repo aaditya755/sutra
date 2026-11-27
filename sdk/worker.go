@@ -456,6 +456,11 @@ func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFu
 	interval := min(max(timeout/3, time.Millisecond), 30*time.Second)
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	// The lease runs out `timeout` after the last heartbeat the server accepted. A
+	// heartbeat that is slow but arrives before then still keeps the lease, so give
+	// each request until then instead of cutting it off at the next tick (which, with
+	// a briefly slow server, turned live workers into "timed out" ones).
+	lastOK := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -466,7 +471,8 @@ func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFu
 		if !ok || time.Since(recordedAt) >= timeout {
 			continue // no fresh progress to report
 		}
-		hctx, hcancel := context.WithTimeout(ctx, interval)
+		wait := max(time.Until(lastOK.Add(timeout)), interval)
+		hctx, hcancel := context.WithTimeout(ctx, wait)
 		var resp api.HeartbeatResponse
 		status, err := w.c.t.do(hctx, http.MethodPost, w.c.path("/activity-tasks/%d/heartbeat", t.TaskID),
 			api.HeartbeatRequest{LeaseToken: t.LeaseToken, Details: details}, &resp)
@@ -477,6 +483,9 @@ func (w *Worker) heartbeatLoop(ctx context.Context, cancel context.CancelCauseFu
 		}
 		if err != nil && ctx.Err() == nil && (temporary(status, err) || errors.Is(err, context.DeadlineExceeded)) {
 			s.retryHeartbeat(details, recordedAt, timeout)
+		}
+		if err == nil {
+			lastOK = time.Now()
 		}
 		if err == nil && resp.CancelRequested {
 			cancel(errCancelRequested)
