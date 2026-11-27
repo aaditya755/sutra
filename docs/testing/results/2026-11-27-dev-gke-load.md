@@ -57,6 +57,15 @@ Result of the chaos run: 20,000 completed, 0 lost, 0 stuck, 0 failed. 268 steps 
 
 **(b) Startup database retry.** If the database is not ready when the server starts, it now keeps retrying. The setting is `SUTRA_STARTUP_DB_WAIT`, default `2m`. Without this, the pod started during the failover exited at once.
 
-## Still to re-check after the next dev deploy
+## Re-checked after the deploy (see the end of this page)
 
 - L2 timers on dev GKE, with the same 2 pods of 0.5 CPU. The laptop numbers are better, but the dev numbers have not been measured since the batching fix.
+
+## Re-check after deploying 304167c (same day)
+
+| Check | Before the fix | After the fix (dev GKE, same 0.5 CPU pods) |
+|---|---|---|
+| L2: 20,000 timers due in the same second, lag p50 | 4.86s | **0.54s** |
+| L2: lag p99 | 36.41s | **2.42s** |
+| L2: runs | 20,000 completed | 20,000 completed, 0 lost, 0 stuck |
+| Pod starting during a Cloud SQL failover (rolling restart + failover started together) | exited once, restarted by Kubernetes | 0 restarts on every pod |
