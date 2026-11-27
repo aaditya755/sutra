@@ -357,3 +357,10 @@ func (t *Tx) FindSignalByRequestID(ctx context.Context, ns, workflowID, requestI
 		WHERE r.ns = $1 AND r.workflow_id = $2 ORDER BY r.created_at DESC LIMIT 1`, ns, workflowID, requestID).Scan(&id, &started)
 	return id, started, notFound(err)
 }
+
+// RunExists reports whether a run row exists (without locking it).
+func (t *Tx) RunExists(ctx context.Context, runID uuid.UUID) (bool, error) {
+	var ok bool
+	err := t.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE run_id = $1)`, runID).Scan(&ok)
+	return ok, err
+}

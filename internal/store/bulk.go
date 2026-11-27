@@ -399,3 +399,16 @@ func openFilter(f *api.RunFilter) *api.RunFilter {
 	g.Statuses = keep
 	return &g
 }
+
+// PostponeBulkItem makes a PENDING item wait a moment before it is claimed again,
+// without counting a failed try (its run was busy).
+func (t *Tx) PostponeBulkItem(ctx context.Context, opID uuid.UUID, seq int, d time.Duration) error {
+	_, err := t.tx.Exec(ctx, `UPDATE bulk_operation_items SET retry_at = now() + ($3 * interval '1 millisecond')
+		WHERE op_id = $1 AND seq = $2 AND status = 'PENDING'`, opID, seq, d.Milliseconds())
+	return err
+}
+
+// FindBulkOpByRequestID finds an operation outside a transaction (before uploading payloads).
+func (db *DB) FindBulkOpByRequestID(ctx context.Context, ns, requestID string) (*BulkOp, error) {
+	return scanBulkOp(db.Pool.QueryRow(ctx, `SELECT `+bulkCols+` FROM bulk_operations WHERE ns = $1 AND request_id = $2`, ns, requestID))
+}

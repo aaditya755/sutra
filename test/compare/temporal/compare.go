@@ -27,7 +27,7 @@ var expectedDiffs = []struct{ ID, Text string }{
 	{"ED7", "Timeout failures have different message text. Both report the same kind (Temporal TimeoutFailureInfo.timeout_type HEARTBEAT = Sutra type HeartbeatTimeout)."},
 	{"ED8", "When a workflow fails because an activity failed, Temporal wraps the cause in an ActivityFailure (\"activity error\"). Sutra stores the activity's error as the workflow error. The root cause is the same."},
 	{"ED9", "Heartbeats reach the server at different times: the Temporal SDK throttles them to 80% of the heartbeat timeout, the Sutra SDK sends the latest one every timeout/3. So last heartbeat time and details can differ by a few ticks."},
-	{"ED10", "Temporal Cloud bills a child workflow start as 2 actions. This harness counts it as 1 on both sides (the brief's rule), like Sutra's child_workflows_started."},
+	{"ED10", "Child starts are listed as a count on both sides; in action totals each counts as 2, as Temporal Cloud bills it (Sutra's api.ActionWeight)."},
 	{"ED11", "Temporal records retry_state (e.g. RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED) on the final ActivityTaskFailed. Sutra's ActivityFailed has no retry_state; the attempt number (= max attempts) tells the same story."},
 	{"ED13", "When an attempt times out (no worker reported back), Temporal leaves last_attempt_complete_time empty. Sutra sets last_attempt_failed_at to the moment the timeout was noticed."},
 	{"ED14", "Temporal clears last_started_time once an attempt ends, so it is empty while the activity waits to retry. Sutra keeps the last attempt's start time."},

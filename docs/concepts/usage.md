@@ -56,7 +56,7 @@ From Go, use the SDK: `client.Usage(ctx, "2026-11-20", "2026-11-26")`.
 | Metric | Counts as an action? | What it counts |
 |---|---|---|
 | `workflows_started` | Yes | Runs started by a client or a schedule |
-| `child_workflows_started` | Yes | Child workflows started by a parent |
+| `child_workflows_started` | Yes, 2 each | Child workflows started by a parent. Each start counts as 2 actions (recording the intent, then starting it), like Temporal Cloud. |
 | `continue_as_new` | Yes | Continue-as-new restarts |
 | `activity_attempts` | Yes | Every attempt handed to a worker. This includes retries, and attempts handed out again after a worker gave one back during shutdown. |
 | `activity_heartbeats` | Yes | Heartbeat calls from activities |
@@ -66,6 +66,8 @@ From Go, use the SDK: `client.Usage(ctx, "2026-11-20", "2026-11-26")`.
 | `workflow_tasks` | No | Workflow-code runs. This is engine work, not an action. |
 | `events` | No | History events written (see [Event history](event-history.md)) |
 | `payload_bytes_offloaded` | No | Bytes of big payloads sent to GCS |
+| `storage_active_byte_hours` | No | Storage used by open runs, over time (see Storage below). Shown as MB-h. |
+| `storage_retained_byte_hours` | No | Storage used by closed runs still in Postgres, over time. Shown as MB-h. |
 
 Example: a run with 2 retries of one activity, and 1 signal, adds `activity_attempts` 3 and `signals` 1. That is 4 actions, plus the 1 action for its start (`workflows_started`).
 
@@ -101,7 +103,15 @@ Storage is measured by a background job, every `SUTRA_STORAGE_INTERVAL` (default
 - `retained_bytes` is the space used by closed runs that are still in Postgres. They leave Postgres when they are archived (see [Retention and archive](retention-and-archive.md)).
 - `events` is the number of history events for the namespace.
 
-The measurement reads every run, step, signal and event in the namespace. On a big database this is slow. Keep the interval long (hourly or more) when there is a lot of data.
+The measurement walks all runs in chunks of 1,000 (by run ID). It reads each run's steps, signals and events through their run ID indexes. It pauses 20 ms between chunks, so it does not hold the database with one big query. The next measurement starts a full `SUTRA_STORAGE_INTERVAL` after the previous one ends.
+
+**Storage over time.** Each measurement also adds to usage for the day:
+- `storage_active_byte_hours` and `storage_retained_byte_hours` are the storage over time. Each one is the average of the last measurement and this one, times the hours between them. If the gap is longer than 2 hours, it is capped at 2 hours.
+- These are not actions. To get MB-hours, divide by 1,048,576 (1 MB). The Console Usage table shows them as MB-h.
+
+Example: 100 MB of open runs for 2 hours gives 200 MB-h of `storage_active_byte_hours`.
+
+On a big database each measurement still takes a while. Keep the interval long (hourly or more) when there is a lot of data.
 
 When a namespace is deleted, its usage and storage rows are deleted too. Counts still waiting in memory for a deleted namespace are dropped.
 

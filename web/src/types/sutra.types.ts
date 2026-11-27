@@ -559,6 +559,8 @@ export const USAGE_METRICS = [
   "workflow_tasks",
   "events",
   "payload_bytes_offloaded",
+  "storage_active_byte_hours",
+  "storage_retained_byte_hours",
 ] as const;
 export type UsageMetric = (typeof USAGE_METRICS)[number];
 

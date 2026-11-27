@@ -81,7 +81,7 @@ test('gantt places a 200-day retrying step and its retry ticks', () => {
 });
 
 test('usage helpers group actions and build ranges', () => {
-  assert.deepEqual(groupValues({ workflows_started: 3, child_workflows_started: 1, continue_as_new: 1, activity_attempts: 7, timers: 2 }), [5, 7, 0, 0, 2, 0]);
+  assert.deepEqual(groupValues({ workflows_started: 3, child_workflows_started: 1, continue_as_new: 1, activity_attempts: 7, timers: 2 }), [6, 7, 0, 0, 2, 0]); // a child start is 2 actions
   assert.deepEqual(thisMonth(new Date('2026-11-26T10:00:00Z')), { from: '2026-11-01', to: '2026-11-26' });
   assert.deepEqual(previousMonth(new Date('2026-03-05T10:00:00Z')), { from: '2026-02-01', to: '2026-02-28' });
   assert.equal(daySpan('2026-11-01', '2026-11-30'), 30);

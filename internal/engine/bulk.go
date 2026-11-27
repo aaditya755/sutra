@@ -167,6 +167,13 @@ func (e *Engine) CreateBulk(ctx context.Context, ns, by string, req api.CreateBu
 			return nil, false, errf(CodeBadRequest, "signal.name is required for a signal operation (and %q is reserved)", api.CancelSignal)
 		}
 		op.SignalName = &req.Signal.Name
+		// A retried call returns the existing operation before its payload is uploaded
+		// again (which would leave an unused object in GCS).
+		if old, err := e.DB.FindBulkOpByRequestID(ctx, ns, req.RequestID); err == nil {
+			return old, false, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, false, err
+		}
 		if op.SignalPayload, err = e.put(ctx, ns, req.Signal.Payload); err != nil {
 			return nil, false, err
 		}
@@ -332,6 +339,11 @@ func (e *Engine) bulkBatch(ctx context.Context, op *store.BulkOp) (time.Duration
 	return 0, firstErr
 }
 
+// bulkBusy means the item's run is locked by another transaction right now.
+const bulkBusy = "BUSY"
+
+const bulkBusyDelay = 200 * time.Millisecond
+
 // errBulkAction wraps an error from acting on a run, so the item's try can be counted.
 type errBulkAction struct {
 	seq int
@@ -360,6 +372,9 @@ func (e *Engine) processBulkItem(ctx context.Context, op *store.BulkOp) (got boo
 		if err != nil {
 			return &errBulkAction{seq: it.Seq, err: err}
 		}
+		if status == bulkBusy {
+			return tx.PostponeBulkItem(ctx, op.ID, it.Seq, bulkBusyDelay) // not a failed try
+		}
 		result = status
 		return tx.FinishBulkItem(ctx, op.ID, it.Seq, status, msg)
 	})
@@ -384,12 +399,24 @@ func (e *Engine) processBulkItem(ctx context.Context, op *store.BulkOp) (got boo
 // bulkAct applies the operation to one run (already claimed). It touches only that
 // exact run ID, so a newer run with the same workflow ID is never affected.
 func (e *Engine) bulkAct(ctx context.Context, tx *store.Tx, op *store.BulkOp, it *store.BulkItemRow) (status, msg string, err error) {
-	run, err := tx.LockRun(ctx, it.RunID)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && run.NS != op.NS) {
-		return api.BulkItemSkipped, "run not found", nil
-	}
+	// Never wait for a run another transaction holds (e.g. a long API call): put the
+	// item back for a moment instead, so this replica's bulk loop keeps moving.
+	locked, err := tx.TryLockRuns(ctx, []uuid.UUID{it.RunID})
 	if err != nil {
 		return "", "", err
+	}
+	run := locked[it.RunID]
+	if run == nil {
+		exists, err := tx.RunExists(ctx, it.RunID)
+		if err != nil {
+			return "", "", err
+		}
+		if exists {
+			return bulkBusy, "", nil
+		}
+	}
+	if run == nil || run.NS != op.NS {
+		return api.BulkItemSkipped, "run not found", nil
 	}
 	if !run.Open() {
 		return api.BulkItemSkipped, "run already closed (" + run.Status + ")", nil

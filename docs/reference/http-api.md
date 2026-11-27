@@ -750,7 +750,7 @@ The header of a run page. For a closed run, `blockers` and `pending_activities` 
 
 - `blockers.kind` is one of `activity`, `timer`, `child`, `workflow_task`, `concurrency` or `idle`.
 - `detail` is one plain sentence. Show it to people as-is. It has no relative times such as "in 42s". For times, use `until` (when the wait ends) or `since` (when it began). A timer's `detail` says "fires at 2026-11-29 12:00:00 UTC".
-- `actions.total` is the same kind of count as in [Usage](../concepts/usage.md).
+- `actions.total` is the same kind of count as in [Usage](../concepts/usage.md). A child workflow start counts as 2 actions in `total`, but `child_workflows` is still a plain count of starts.
 - `attempt_event_cap` (int): the same cap as in the events route (route 28). `0` means all attempts are kept.
 - `workflow_task` appears only when the run has a workflow task right now.
 
@@ -836,7 +836,8 @@ The range can be at most 366 days. The `previous_*` fields cover the same number
 
 - `days` has one entry per day in the range, with zero counts for days with no usage.
 - `previous_totals` (object): a map of each metric to its total for the previous period (the same number of days just before `from`).
-- `actions` is the sum of the action metrics. The list is in [Usage](../concepts/usage.md#actions-and-other-metrics).
+- `actions` is the sum of the action metrics. A child workflow start counts as 2. The list is in [Usage](../concepts/usage.md#actions-and-other-metrics).
+- `totals` and `metrics` can include `storage_active_byte_hours` and `storage_retained_byte_hours`. These are storage over time, not actions. Divide by 1,048,576 for MB-hours.
 - `storage` is the latest measurement. It is missing (`null`) until the first one runs. See [Settings](settings.md#history-and-usage-settings).
 - `flush_interval_ms` is how late the newest counts can be.
 

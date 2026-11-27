@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- 2026-11-27: Migrations: a file that starts with `-- sutra:no-transaction` runs one statement at a time outside a transaction (needed for `CREATE INDEX CONCURRENTLY`). Its statements must be safe to rerun, and an `INVALID` index left by an interrupted build is dropped and built again. Migration 0011 builds the runs search indexes (moved out of 0010) and a new `signals_by_run` index, without blocking writes. See docs/reference/database.md.
+- 2026-11-27: Fix: every workflow task and run summary did a full scan of the `signals` table. `signals_by_run` (migration 0011) fixes the full scan.
+- 2026-11-27: Usage: storage is measured in chunks of 1,000 runs (20 ms pause between chunks), one replica at a time. Storage over time is added as `storage_active_byte_hours` and `storage_retained_byte_hours` (MB-h = divide by 1,048,576). A child workflow start counts as 2 actions. See docs/concepts/usage.md.
+- 2026-11-27: Bulk operations: a run locked by another transaction puts its item back for 200 ms, without a failed try. A retried create with the same `request_id` returns the existing operation before it uploads the signal payload again (no orphan GCS objects).
 - 2026-11-27: Fix (found by load test L10): a worker that disconnected while its claim was committing could make the server report an error although Postgres had committed, so that activity attempt was not counted in usage. Transactions now commit with a context the caller cannot cancel once their work is done.
 - 2026-11-27: Search: list and search workflows by filters (status, type, queue, tags, times, schedule, parent, concurrency key), with cursor paging and a count up to 100,000. Bulk operations: cancel, terminate or signal many runs at once (preview first, snapshot, each run acted on once, rate limit, progress and items). Migration 0010, metric `sutra_bulk_items_total`, load test L14. See docs/concepts/search-and-bulk-operations.md.
 - 2026-11-27: Fix: a retried start whose first attempt committed at the same moment (for example during a restart) could get `ALREADY_STARTED`. Now the open run with the same request ID is returned.

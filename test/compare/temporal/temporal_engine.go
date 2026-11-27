@@ -514,6 +514,8 @@ func temporalActions(raw []*historypb.HistoryEvent, countStart bool) map[string]
 	for _, k := range []string{"workflow", "activity_attempts", "timers", "signals", "child_workflows"} {
 		a["total"] += a[k]
 	}
+	a["total"] += a["child_workflows"] // Temporal Cloud bills a child start as 2 actions
+
 	return a
 }
 

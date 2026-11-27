@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/debrajrout/sutra/migrations"
 )
@@ -53,6 +57,16 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return applied, err
 		}
+		if strings.HasPrefix(string(body), noTransaction) {
+			if err := applyWithoutTransaction(ctx, conn, name, string(body)); err != nil {
+				return applied, err
+			}
+			if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
+				return applied, err
+			}
+			applied = append(applied, version)
+			continue
+		}
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return applied, err
@@ -71,4 +85,57 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 		applied = append(applied, version)
 	}
 	return applied, nil
+}
+
+// noTransaction marks a migration whose statements must run outside a transaction
+// (CREATE INDEX CONCURRENTLY). Its statements run one by one and must be safe to rerun:
+// if the process stops half way, the next start runs the whole file again.
+const noTransaction = "-- sutra:no-transaction"
+
+var concurrentIndex = regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+(\w+)`)
+
+func applyWithoutTransaction(ctx context.Context, conn *pgxpool.Conn, name, body string) error {
+	for _, stmt := range splitStatements(body) {
+		// An interrupted concurrent build leaves an INVALID index that IF NOT EXISTS
+		// would keep forever. Drop it so the build runs again.
+		if m := concurrentIndex.FindStringSubmatch(stmt); m != nil {
+			var invalid bool
+			if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+				WHERE c.relname = $1 AND NOT i.indisvalid)`, m[1]).Scan(&invalid); err != nil {
+				return fmt.Errorf("migration %s: %w", name, err)
+			}
+			if invalid {
+				if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+pgx.Identifier{m[1]}.Sanitize()); err != nil {
+					return fmt.Errorf("migration %s: drop invalid index %s: %w", name, m[1], err)
+				}
+			}
+		}
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("migration %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// splitStatements splits a no-transaction migration into statements. These files
+// hold simple statements only (no function bodies), each ending with ";" at line end.
+func splitStatements(body string) []string {
+	var out []string
+	var cur strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "--") {
+			continue
+		}
+		cur.WriteString(line)
+		cur.WriteString("\n")
+		if strings.HasSuffix(t, ";") {
+			out = append(out, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		}
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		out = append(out, s)
+	}
+	return out
 }

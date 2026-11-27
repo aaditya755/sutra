@@ -145,6 +145,7 @@ Indexes:
 | Index | Columns | Rule | Used for |
 |---|---|---|---|
 | `signals_unconsumed` | `(run_id, id)` | Only where `consumed_seq IS NULL` | Finding unread signals in order |
+| `signals_by_run` | `(run_id, id)` | | All signals of a run, in order. Added in migration 0011. Every workflow task and run summary reads them this way, so without it each read scanned the whole table. |
 | `signals_request_id` | `(run_id, request_id)` | **Unique**, only where `request_id IS NOT NULL` | Dropping duplicate sends |
 
 When a workflow receives a signal, `consumed_seq` is set in the same transaction that writes the journal step. The update only happens if `consumed_seq` is still null. So a signal is received only once.
@@ -356,7 +357,7 @@ See [Timeouts and deadlines](../concepts/timeouts-and-deadlines.md) and [Schedul
 
 File: `migrations/0010_search_bulk.sql`. It adds indexes for [search](../concepts/search-and-bulk-operations.md) and two tables for [bulk operations](../concepts/search-and-bulk-operations.md#bulk-operations).
 
-Search indexes on `runs`. Each list is sorted by `(time, run_id)`, so a cursor can resume exactly where the last page ended.
+Search indexes on `runs`. Each list is sorted by `(time, run_id)`, so a cursor can resume exactly where the last page ended. The runs search indexes are built by migration 0011 (see below), not here, so they do not block writes on a big database.
 
 | Index | Columns | Rule | Used for |
 |---|---|---|---|
@@ -423,6 +424,14 @@ Keys and indexes on `bulk_operation_items`:
 
 See [Search and bulk operations](../concepts/search-and-bulk-operations.md) and [HTTP API: Bulk operations](http-api.md#bulk-operations).
 
+### Migration 0011: concurrent indexes
+
+File: `migrations/0011_concurrent_indexes.sql`. It builds the indexes on big tables without blocking writes. It holds the runs search indexes (moved out of 0010) and `signals_by_run` (see the `signals` table above).
+
+It starts with the line `-- sutra:no-transaction`, so its statements run one by one, outside a transaction. `CREATE INDEX CONCURRENTLY` cannot run inside a transaction. Every statement uses `IF [NOT] EXISTS`, so the file can run again safely if the process stops half way.
+
+If an earlier build was interrupted, Postgres leaves the index marked `INVALID`. The runner drops such an index and builds it again. A unit test checks that a no-transaction file only uses the statements that are allowed.
+
 ## `schema_migrations`
 
 Made by the migration runner (`internal/store/migrate.go`), not by a migration file.
@@ -432,7 +441,7 @@ Made by the migration runner (`internal/store/migrate.go`), not by a migration f
 | `version` | text, primary key | Migration file name without `.sql`, for example `0001_init` |
 | `applied_at` | timestamptz | When it ran |
 
-The runner takes a Postgres advisory lock (ID `7233_0001`), so only one process migrates at a time. Each file runs in its own transaction. Old migration files must not change. Add a new numbered file instead.
+The runner takes a Postgres advisory lock (ID `7233_0001`), so only one process migrates at a time. Each file runs in its own transaction, except a file that starts with `-- sutra:no-transaction`. Those run one statement at a time, outside a transaction (needed for `CREATE INDEX CONCURRENTLY`). Their statements must be safe to run again (`IF [NOT] EXISTS`). An `INVALID` index left by an interrupted build is dropped and built again. Old migration files must not change. Add a new numbered file instead.
 
 ## Notes
 

@@ -404,7 +404,7 @@ func (db *DB) RunFacts(ctx context.Context, run *RunRow) (*RunFacts, error) {
 	}
 	f.Actions.Workflow = 1
 	f.Actions.Total = f.Actions.Workflow + f.Actions.ActivityAttempts + f.Actions.Timers + f.Actions.Signals +
-		f.Actions.ChildWorkflows + f.Actions.LocalSteps
+		f.Actions.ChildWorkflows*int(api.ActionWeight(api.UsageChildWorkflowsStarted)) + f.Actions.LocalSteps
 
 	var wt api.WorkflowTaskInfo
 	var leased bool

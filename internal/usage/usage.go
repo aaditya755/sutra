@@ -47,19 +47,19 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 		return
 	case <-first.C:
 	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
 	for {
 		start := time.Now()
-		if err := db.MeasureStorage(ctx); err != nil && ctx.Err() == nil {
+		if err := db.MeasureStorage(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
 			log.Warn("storage measurement failed", "error", err)
 		} else if ctx.Err() == nil {
 			log.Debug("storage measured", "took", time.Since(start))
 		}
+		// The next pass starts a full interval after this one ended, so a slow pass on a
+		// big database never runs back to back.
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(interval):
 		}
 	}
 }

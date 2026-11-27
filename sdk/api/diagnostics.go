@@ -162,7 +162,7 @@ type RunActions struct {
 	ActivityAttempts int `json:"activity_attempts"`
 	Timers           int `json:"timers"`
 	Signals          int `json:"signals"`
-	ChildWorkflows   int `json:"child_workflows"`
+	ChildWorkflows   int `json:"child_workflows"` // child starts; each is 2 actions in Total
 	LocalSteps       int `json:"local_steps"`
 	Total            int `json:"total"`
 }
@@ -193,7 +193,20 @@ const (
 	UsageWorkflowTasks         = "workflow_tasks" // engine work, not an action
 	UsageEvents                = "events"         // history events written
 	UsagePayloadBytesOffloaded = "payload_bytes_offloaded"
+	// Storage over time, from the periodic storage measurement (byte-hours per UTC day).
+	// Divide by 1,048,576 for MB-hours. Not actions.
+	UsageStorageActiveByteHours   = "storage_active_byte_hours"
+	UsageStorageRetainedByteHours = "storage_retained_byte_hours"
 )
+
+// ActionWeight is how many actions one unit of a metric counts as. Like Temporal Cloud,
+// starting a child workflow is 2 actions (recording the intent, then starting it).
+func ActionWeight(metric string) int64 {
+	if metric == UsageChildWorkflowsStarted {
+		return 2
+	}
+	return 1
+}
 
 // ActionMetrics are the usage metrics that count as "actions" (comparable to Temporal Cloud actions).
 var ActionMetrics = []string{UsageWorkflowsStarted, UsageChildWorkflowsStarted, UsageContinueAsNew,

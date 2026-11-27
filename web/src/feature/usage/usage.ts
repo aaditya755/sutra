@@ -24,10 +24,11 @@ export const ACTION_GROUPS: ActionGroup[] = [
 
 /** One value per ACTION_GROUPS entry for a day's metrics. */
 export function groupValues(metrics: Partial<Record<string, number>>): number[] {
-  return ACTION_GROUPS.map((g) => g.metrics.reduce((sum, m) => sum + (metrics[m] ?? 0), 0));
+  // Like the server (api.ActionWeight) and Temporal Cloud: a child workflow start is 2 actions.
+  return ACTION_GROUPS.map((g) => g.metrics.reduce((sum, m) => sum + (metrics[m] ?? 0) * (m === "child_workflows_started" ? 2 : 1), 0));
 }
 
-export const METRIC_INFO: Record<UsageMetric, { label: string; description: string; bytes?: boolean }> = {
+export const METRIC_INFO: Record<UsageMetric, { label: string; description: string; bytes?: boolean; mbHours?: boolean }> = {
   workflows_started: { label: "Workflows started", description: "Started by a client or a schedule." },
   child_workflows_started: { label: "Child workflows started", description: "Started by a parent workflow." },
   continue_as_new: { label: "Continue-as-new", description: "Runs that continued as a fresh run." },
@@ -39,7 +40,15 @@ export const METRIC_INFO: Record<UsageMetric, { label: string; description: stri
   workflow_tasks: { label: "Workflow tasks", description: "Times workflow code ran. Engine work, not an action." },
   events: { label: "History events", description: "Events written to run histories." },
   payload_bytes_offloaded: { label: "Payload bytes offloaded", description: "Large payloads moved to object storage.", bytes: true },
+  storage_active_byte_hours: { label: "Active storage", description: "Storage of open runs over time, in MB-hours.", mbHours: true },
+  storage_retained_byte_hours: { label: "Retained storage", description: "Storage of closed runs kept for retention, over time, in MB-hours.", mbHours: true },
 };
+
+/** Byte-hours as MB-hours, e.g. "19.21 MB-h". */
+export function formatMBHours(byteHours: number): string {
+  const mb = byteHours / 1048576;
+  return `${mb.toLocaleString(undefined, { maximumFractionDigits: mb < 10 ? 2 : 1 })} MB-h`;
+}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** YYYY-MM-DD in UTC. */

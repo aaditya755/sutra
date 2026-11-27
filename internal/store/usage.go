@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/debrajrout/sutra/sdk/api"
@@ -100,43 +101,135 @@ func (db *DB) FlushUsage(ctx context.Context) (int, error) {
 	return len(m), nil
 }
 
-// MeasureStorage refreshes namespace_storage for every namespace. It reads every
-// open and retained run, so it runs rarely (default hourly) on one replica at a time.
-func (db *DB) MeasureStorage(ctx context.Context) error {
-	return db.InTx(ctx, func(t *Tx) error {
-		var got bool
-		if err := t.tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7233008)`).Scan(&got); err != nil || !got {
-			return err // another replica is measuring
-		}
-		if _, err := t.tx.Exec(ctx, `SET LOCAL statement_timeout = '10min'`); err != nil {
+// storageChunk is how many runs one measuring statement reads.
+const storageChunk = 1000
+
+// MeasureStorage refreshes namespace_storage for every namespace and adds storage
+// byte-hours to usage_daily. It walks all runs in chunks of storageChunk (by run_id),
+// reading each run's steps, signals and events through their run_id indexes, and
+// sleeps `pause` between chunks, so it never holds the database with one big query.
+// Only one replica measures at a time (advisory lock). Sizes are approximate: a run
+// that changes during the walk is counted as it was when its chunk was read.
+func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	var got bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(7233008)`).Scan(&got); err != nil || !got {
+		return err // another replica is measuring
+	}
+	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(7233008)`) //nolint:errcheck
+
+	type acc struct{ openRuns, closedRuns, active, retained, events int64 }
+	totals := map[string]*acc{}
+	var after uuid.UUID
+	for {
+		rows, err := conn.Query(ctx, `SELECT r.run_id, r.ns, r.closed_at IS NULL,
+				coalesce(octet_length(r.input), 0) + coalesce(octet_length(r.result), 0) + coalesce(octet_length(r.state), 0)
+					+ coalesce(pg_column_size(r.error), 0) + coalesce(pg_column_size(r.task_error), 0) + 200
+				+ coalesce((SELECT sum(coalesce(octet_length(s.input), 0) + coalesce(octet_length(s.output), 0)
+					+ coalesce(octet_length(s.heartbeat), 0) + coalesce(pg_column_size(s.error), 0)
+					+ coalesce(pg_column_size(s.options), 0) + 100) FROM steps s WHERE s.run_id = r.run_id), 0)
+				+ coalesce((SELECT sum(coalesce(octet_length(g.payload), 0) + 60) FROM signals g WHERE g.run_id = r.run_id), 0)
+				+ coalesce(e.bytes, 0),
+				coalesce(e.n, 0)
+			FROM (SELECT * FROM runs WHERE run_id > $1 ORDER BY run_id LIMIT $2) r
+			LEFT JOIN LATERAL (SELECT count(*) AS n, sum(coalesce(pg_column_size(details), 0) + 60) AS bytes
+				FROM run_events ev WHERE ev.run_id = r.run_id) e ON true
+			ORDER BY r.run_id`, after, storageChunk)
+		if err != nil {
 			return err
 		}
-		_, err := t.tx.Exec(ctx, `WITH per_run AS (
-				SELECT r.ns, r.closed_at IS NULL AS open,
-					coalesce(octet_length(r.input), 0) + coalesce(octet_length(r.result), 0) + coalesce(octet_length(r.state), 0)
-					+ coalesce(pg_column_size(r.error), 0) + coalesce(pg_column_size(r.task_error), 0) + 200 AS run_bytes,
-					r.run_id
-				FROM runs r),
-			steps_b AS (SELECT run_id, sum(coalesce(octet_length(input), 0) + coalesce(octet_length(output), 0)
-					+ coalesce(octet_length(heartbeat), 0) + coalesce(pg_column_size(error), 0) + coalesce(pg_column_size(options), 0) + 100) AS b
-				FROM steps GROUP BY run_id),
-			sig_b AS (SELECT run_id, sum(coalesce(octet_length(payload), 0) + 60) AS b FROM signals GROUP BY run_id),
-			ev_b AS (SELECT run_id, count(*) AS n, sum(coalesce(pg_column_size(details), 0) + 60) AS b FROM run_events GROUP BY run_id),
-			totals AS (
-				SELECT p.ns,
-					count(*) FILTER (WHERE p.open) AS open_runs, count(*) FILTER (WHERE NOT p.open) AS closed_runs,
-					coalesce(sum(p.run_bytes + coalesce(s.b, 0) + coalesce(g.b, 0) + coalesce(e.b, 0)) FILTER (WHERE p.open), 0) AS active,
-					coalesce(sum(p.run_bytes + coalesce(s.b, 0) + coalesce(g.b, 0) + coalesce(e.b, 0)) FILTER (WHERE NOT p.open), 0) AS retained,
-					coalesce(sum(e.n), 0) AS events
-				FROM per_run p LEFT JOIN steps_b s USING (run_id) LEFT JOIN sig_b g USING (run_id) LEFT JOIN ev_b e USING (run_id)
-				GROUP BY p.ns)
-			INSERT INTO namespace_storage (ns, measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events)
-			SELECT n.name, now(), coalesce(t.open_runs, 0), coalesce(t.closed_runs, 0), coalesce(t.active, 0), coalesce(t.retained, 0), coalesce(t.events, 0)
-			FROM namespaces n LEFT JOIN totals t ON t.ns = n.name WHERE n.deleting_at IS NULL AND n.deleted_at IS NULL
-			ON CONFLICT (ns) DO UPDATE SET measured_at = EXCLUDED.measured_at, open_runs = EXCLUDED.open_runs,
-				closed_runs = EXCLUDED.closed_runs, active_bytes = EXCLUDED.active_bytes,
-				retained_bytes = EXCLUDED.retained_bytes, events = EXCLUDED.events`)
-		return err
+		n := 0
+		for rows.Next() {
+			var ns string
+			var open bool
+			var bytes, events int64
+			if err := rows.Scan(&after, &ns, &open, &bytes, &events); err != nil {
+				rows.Close()
+				return err
+			}
+			a := totals[ns]
+			if a == nil {
+				a = &acc{}
+				totals[ns] = a
+			}
+			if open {
+				a.openRuns++
+				a.active += bytes
+			} else {
+				a.closedRuns++
+				a.retained += bytes
+			}
+			a.events += events
+			n++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if n < storageChunk {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+
+	return db.InTx(ctx, func(t *Tx) error {
+		names, err := t.tx.Query(ctx, `SELECT n.name, s.measured_at, coalesce(s.active_bytes, 0), coalesce(s.retained_bytes, 0), now()
+			FROM namespaces n LEFT JOIN namespace_storage s ON s.ns = n.name
+			WHERE n.deleting_at IS NULL AND n.deleted_at IS NULL`)
+		if err != nil {
+			return err
+		}
+		type prev struct {
+			at               *time.Time
+			active, retained int64
+			now              time.Time
+		}
+		prevs := map[string]prev{}
+		for names.Next() {
+			var ns string
+			var p prev
+			if err := names.Scan(&ns, &p.at, &p.active, &p.retained, &p.now); err != nil {
+				names.Close()
+				return err
+			}
+			prevs[ns] = p
+		}
+		names.Close()
+		if err := names.Err(); err != nil {
+			return err
+		}
+		for ns, p := range prevs {
+			a := totals[ns]
+			if a == nil {
+				a = &acc{}
+			}
+			if _, err := t.tx.Exec(ctx, `INSERT INTO namespace_storage (ns, measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events)
+				VALUES ($1, now(), $2, $3, $4, $5, $6)
+				ON CONFLICT (ns) DO UPDATE SET measured_at = EXCLUDED.measured_at, open_runs = EXCLUDED.open_runs,
+					closed_runs = EXCLUDED.closed_runs, active_bytes = EXCLUDED.active_bytes,
+					retained_bytes = EXCLUDED.retained_bytes, events = EXCLUDED.events`,
+				ns, a.openRuns, a.closedRuns, a.active, a.retained, a.events); err != nil {
+				return err
+			}
+			// Storage over time: the average of the last and this measurement, times the
+			// hours between them. A gap over 2 hours (server down) counts as 2 hours.
+			if p.at != nil {
+				hours := min(p.now.Sub(*p.at).Hours(), 2)
+				if hours > 0 {
+					t.Count(ns, api.UsageStorageActiveByteHours, int64(float64(p.active+a.active)/2*hours))
+					t.Count(ns, api.UsageStorageRetainedByteHours, int64(float64(p.retained+a.retained)/2*hours))
+				}
+			}
+		}
+		return nil
 	})
 }
 
@@ -173,7 +266,7 @@ func (db *DB) ReadUsage(ctx context.Context, ns string, from, to time.Time) ([]a
 		}
 		day := api.UsageDay{Day: key, Metrics: m}
 		for _, a := range api.ActionMetrics {
-			day.Actions += m[a]
+			day.Actions += m[a] * api.ActionWeight(a)
 		}
 		days = append(days, day)
 	}

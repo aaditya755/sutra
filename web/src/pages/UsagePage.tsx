@@ -18,7 +18,7 @@ import { ACTION_METRICS, USAGE_METRICS, type UsageResponse } from "@/types/sutra
 import { useNamespace } from "@/feature/namespace/namespaceStore";
 import { useUsage } from "@/feature/usage/hooks";
 import { ActionsChart } from "@/feature/usage/components/ActionsChart";
-import { ACTION_GROUPS, METRIC_INFO, daySpan, fillDays, groupValues, percentChange, previousMonth, thisMonth } from "@/feature/usage/usage";
+import { ACTION_GROUPS, METRIC_INFO, daySpan, fillDays, formatMBHours, groupValues, percentChange, previousMonth, thisMonth } from "@/feature/usage/usage";
 
 type Period = "this" | "previous" | "custom";
 
@@ -158,7 +158,7 @@ function UsageBody({ data }: { data: UsageResponse }) {
             {USAGE_METRICS.map((m) => {
               const info = METRIC_INFO[m];
               const total = data.totals?.[m] ?? 0;
-              const fmt = info.bytes ? formatBytes : formatNumber;
+              const fmt = info.mbHours ? formatMBHours : info.bytes ? formatBytes : formatNumber;
               return (
                 <TableRow key={m}>
                   <TableCell className="whitespace-normal">

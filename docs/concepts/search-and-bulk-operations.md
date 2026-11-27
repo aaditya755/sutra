@@ -101,7 +101,8 @@ A bulk operation works in four steps.
 - **Exactly once.** Each item is claimed and finished in one database transaction. If a server dies in the middle, the item is not done twice and not missed.
 - **Skipped and failed items.** A `SKIPPED` item was already closed, was not found, or the operation was canceled. A `FAILED` item had another error three times in a row.
 - **Cancel.** Canceling the operation makes every item not yet done `SKIPPED` with the error `operation canceled`. Items being worked on at that moment finish first.
-- **Same request ID, same operation.** Sending the same `request_id` again returns the existing operation with `created: false`. It does not start a second one.
+- **Same request ID, same operation.** Sending the same `request_id` again returns the existing operation with `created: false`. It does not start a second one. The server also checks this before it uploads a signal payload, so a retry does not upload the payload again and leave an unused copy in GCS.
+- **Busy run.** If another transaction is holding a run (for example a slow API call on that run), the item is put back and tried again after 200 ms. That wait is not counted as a failed try. The loop never waits on a busy run, so other items keep moving.
 - **Audit trail.** The run's history shows who did it. The close or cancel reason reads `bulk op <id> by <key>: <reason>`.
 
 ### Examples
