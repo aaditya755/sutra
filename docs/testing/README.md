@@ -105,9 +105,9 @@ Burst end-to-end cases (`test/e2e/bursts_test.go`):
 
 | # | Case | Expected |
 |---|---|---|
-| BU1 | Fan-out over two queues, plus a timer | All activities and the timer run; nothing lost |
+| BU1 | Fan-out of 300 activities over two queues, plus a timer, in one workflow task | Each activity runs once on its own queue (200 + 100) and returns its own result; the first task has 301 commands |
 | BU2 | Fan-out with a duplicate step number in one batch | The batch is rejected as a whole; nothing written |
-| BU3 | Two leases of one run expire together | Both handled; no lost or stuck work |
+| BU3 | Three leases of one run expire together (worker killed) | Each activity retried exactly once (attempt 2); 3 ActivityAttemptFailed events; run completes |
 | BU4 | Concurrency release with a limit and priorities | Runs start in priority order, within the limit |
 
 Every load scenario also checks each run's event history: 0 runs with wrong start or close events, and 0 activity steps with wrong events.
