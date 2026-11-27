@@ -51,6 +51,24 @@ Settings shows the namespace's retention and its API keys.
 
 A healthy system has no BLOCKED runs, no old waiting tasks, and no queue with work but no workers.
 
+## Health probes and unhealthy loops
+
+Kubernetes uses two probes on each pod:
+
+- **Liveness** uses `/healthz`. It returns `503` when a background loop is stuck or keeps crashing. Kubernetes restarts the pod after repeated failures.
+- **Readiness** uses `/readyz`. It returns `503` while the pod is starting or shutting down, or when the database does not answer. Kubernetes stops sending traffic to that pod, but does not restart it.
+
+`/healthz` returns the list of loops in its body. Each loop shows `healthy`, `state`, `restarts` and a `reason`.
+
+When a loop is unhealthy:
+
+1. Read the `reason` in the `/healthz` body. "no progress" means the loop is stuck. "crashing and restarting" means it panics or returns over and over.
+2. Search the logs for `background loop`. `background loop failed; restarting` shows the panic and its stack. `background loop unhealthy` shows when it went bad.
+3. Check `sutra_loop_restarts_total{loop=...}` and `sutra_loop_healthy{loop=...}` in Prometheus. Check `sutra_panics_total` for panics in other goroutines.
+4. If the loop stays unhealthy past `SUTRA_LOOP_FATAL_AFTER`, the process exits and the pod restarts. If the restarts keep happening, the fault is in the code or in the database, not the pod. Fix that first.
+
+A database outage alone does not make `/healthz` fail. Check `/readyz` and the database for that.
+
 ## Alerts and what to do
 
 ### SutraQueueHasNoWorkers (critical)

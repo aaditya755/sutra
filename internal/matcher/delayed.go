@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 // Delayed wake-ups. A task requeued with a backoff (an activity retry, a failed
@@ -105,17 +107,22 @@ func (m *Matcher) due(now time.Time) (keys []string, next time.Time) {
 	return keys, next
 }
 
-func (m *Matcher) runDelayed(ctx context.Context) {
+// RunDelayed fires scheduled wake-ups at their time. The server runs it as a
+// supervised loop; it wakes at least every 30s to report a heartbeat.
+func (m *Matcher) RunDelayed(ctx context.Context) {
 	t := time.NewTimer(time.Hour)
 	defer t.Stop()
 	for {
+		supervisor.Beat(ctx)
 		keys, next := m.due(m.now())
 		for _, k := range keys {
 			m.wake(k)
 		}
-		wait := time.Hour
-		if !next.IsZero() {
-			wait = max(next.Sub(m.now()), 0)
+		wait := 30 * time.Second
+		if next.IsZero() {
+			supervisor.Idle(ctx) // nothing scheduled: waiting is not a stall
+		} else {
+			wait = min(max(next.Sub(m.now()), 0), wait)
 		}
 		t.Reset(wait)
 		select {

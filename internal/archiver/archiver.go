@@ -12,6 +12,7 @@ import (
 
 	"github.com/debrajrout/sutra/internal/engine"
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 const (
@@ -21,14 +22,20 @@ const (
 
 func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slog.Logger) {
 	if !e.Payloads.HasBucket() {
+		supervisor.Idle(ctx) // switched off: no bucket configured
+		<-ctx.Done()
 		return
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		supervisor.Beat(ctx)
 		if err := pass(ctx, e, log); err != nil && ctx.Err() == nil {
 			log.Warn("archiver pass failed", "error", err)
 		}
+		// Waiting for the next pass (SUTRA_ARCHIVE_INTERVAL, possibly long) is not a stall;
+		// stall detection covers the passes themselves (a heartbeat per archived run).
+		supervisor.Idle(ctx)
 		select {
 		case <-ctx.Done():
 			return

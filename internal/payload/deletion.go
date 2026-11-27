@@ -9,6 +9,7 @@ import (
 
 	"cloud.google.com/go/storage"
 	"github.com/google/uuid"
+	"github.com/debrajrout/sutra/internal/supervisor"
 	"google.golang.org/api/iterator"
 )
 
@@ -31,6 +32,7 @@ func (s *Store) DeleteNamespace(ctx context.Context, ns string, archiveObjects [
 		return err
 	}
 	for _, object := range archiveObjects {
+		supervisor.Beat(ctx)
 		if err := deleteMatching(ctx, bucket, object, func(name string) bool { return name == object }); err != nil {
 			return err
 		}
@@ -41,6 +43,7 @@ func (s *Store) DeleteNamespace(ctx context.Context, ns string, archiveObjects [
 func deleteMatching(ctx context.Context, bucket *storage.BucketHandle, prefix string, match func(string) bool) error {
 	it := bucket.Objects(ctx, &storage.Query{Prefix: prefix, Versions: true})
 	for {
+		supervisor.Beat(ctx)
 		attr, err := it.Next()
 		if errors.Is(err, iterator.Done) {
 			return nil

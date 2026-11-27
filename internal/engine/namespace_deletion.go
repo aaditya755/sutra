@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"github.com/debrajrout/sutra/internal/supervisor"
 	"time"
 )
 
@@ -10,6 +11,7 @@ func (e *Engine) RunNamespaceDeletions(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for {
+		supervisor.Beat(ctx)
 		if err := e.deleteNamespaces(ctx); err != nil && ctx.Err() == nil {
 			e.Log.Error("namespace deletion pass failed", "error", err)
 		}
@@ -28,6 +30,7 @@ func (e *Engine) deleteNamespaces(ctx context.Context) error {
 	}
 	var failures error
 	for _, ns := range names {
+		supervisor.Beat(ctx)
 		failures = errors.Join(failures, e.deleteNamespace(ctx, ns))
 	}
 	return failures

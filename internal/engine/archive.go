@@ -13,6 +13,7 @@ import (
 
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/supervisor"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -48,6 +49,7 @@ func (e *Engine) ArchiveExpired(ctx context.Context, batchSize int) (int, error)
 			if err := ctx.Err(); err != nil {
 				return done, err
 			}
+			supervisor.Beat(ctx)
 			after, afterID = *r.ClosedAt, r.RunID
 			skipped, err := e.withArchiveNamespace(ctx, r.NS, func() error {
 				object, err := e.archiveOne(ctx, r)
@@ -128,6 +130,7 @@ func (e *Engine) PublishArchives(ctx context.Context, batchSize int) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			supervisor.Beat(ctx)
 			after = row.RunID
 			if _, err := e.withArchiveNamespace(ctx, row.Namespace, func() error { return e.publishArchive(ctx, row) }); err != nil {
 				e.Log.Warn("publish archive failed", "run_id", row.RunID, "error", err)

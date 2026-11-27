@@ -58,6 +58,16 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 |---|---|---|---|
 | `sutra_usage_flush_errors_total` | counter | none | Failed writes of usage counts to Postgres. The counts are kept and tried again on the next flush. See [Usage](../concepts/usage.md#how-counts-are-saved). |
 
+### Supervision and panics
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_panics_total` | counter | `where` | Panics recovered in the server. The process kept running. `where` names the goroutine that panicked. |
+| `sutra_loop_restarts_total` | counter | `loop` | Background loops restarted after a panic or an unexpected return. |
+| `sutra_loop_healthy` | gauge | `loop` | `1` if the background loop is healthy, `0` if it is stuck or keeps crashing. Refreshed every 5 seconds. |
+
+See [Health and supervision](../concepts/health-and-supervision.md).
+
 ### Queues and runs (from the database, same on every replica)
 
 | Name | Type | Labels | Meaning |

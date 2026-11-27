@@ -24,6 +24,7 @@ import (
 
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 type Matcher struct {
@@ -162,7 +163,9 @@ func (m *Matcher) recheckQueues() {
 	}
 }
 
-func (m *Matcher) runRechecks(ctx context.Context) {
+// RunRechecks wakes one poll per active queue every second, so a missed NOTIFY costs
+// latency, never a task. The server runs it as a supervised loop.
+func (m *Matcher) RunRechecks(ctx context.Context) {
 	tick := time.NewTicker(m.recheck)
 	defer tick.Stop()
 	for {
@@ -170,16 +173,16 @@ func (m *Matcher) runRechecks(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			supervisor.Beat(ctx)
 			m.recheckQueues()
 		}
 	}
 }
 
 // Listen keeps a LISTEN connection open and wakes waiters on each NOTIFY.
-// It reconnects on errors until ctx ends.
+// It reconnects on errors until ctx ends. The server also runs RunRechecks and
+// RunDelayed as their own supervised loops.
 func (m *Matcher) Listen(ctx context.Context) {
-	go m.runRechecks(ctx)
-	go m.runDelayed(ctx)
 	for ctx.Err() == nil {
 		if err := m.listenOnce(ctx); err != nil && ctx.Err() == nil {
 			m.log.Warn("task listener lost; reconnecting", "error", err)

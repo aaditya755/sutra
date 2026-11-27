@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -88,7 +89,9 @@ func (e *Engine) ReapExpiredLeases(ctx context.Context, batch int) (int, error) 
 	)
 	for range min(reapParallel, len(order)) {
 		wg.Add(1)
-		go func() {
+		// A panic while handling one run is recorded as this pass's error (the run is
+		// picked up again next pass); it never takes the server down.
+		safego.GoWith("reaper-worker", func() {
 			defer wg.Done()
 			for {
 				i := int(next.Add(1) - 1)
@@ -110,7 +113,13 @@ func (e *Engine) ReapExpiredLeases(ctx context.Context, batch int) (int, error) 
 					}
 				}
 			}
-		}()
+		}, func(pe *safego.PanicError) {
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = pe
+			}
+			mu.Unlock()
+		})
 	}
 	wg.Wait()
 	return n, firstErr

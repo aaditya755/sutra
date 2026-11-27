@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -559,6 +560,12 @@ func main() {
 	sutra.RegisterWorkflow(w, "TimeoutParentWF", TimeoutParentWF)
 	sutra.RegisterWorkflow(w, "FanOutWF", FanOutWF)
 	sutra.RegisterWorkflow(w, "ParallelLongWF", ParallelLongWF)
+	// HEALTH_ADDR: serve the worker's health (what a service would mount at /health/sutra).
+	if addr := env("HEALTH_ADDR", ""); addr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("/health", w.HealthHandler())
+		go http.ListenAndServe(addr, mux) //nolint:errcheck // test helper
+	}
 	fmt.Println("ready")
 	w.Run(sutra.InterruptCh())
 }

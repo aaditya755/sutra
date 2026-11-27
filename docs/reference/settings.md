@@ -22,6 +22,16 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 
 Durations use Go format: `500ms`, `30s`, `5m`, `1h`.
 
+## Background loop settings
+
+These control when a stuck or crashing background loop counts as unhealthy, and when the process exits. See [Health and supervision](../concepts/health-and-supervision.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_LOOP_DOWN_AFTER` | `5m` | A loop that keeps crashing with no stable run for this long counts as unhealthy (`/healthz` returns 503) |
+| `SUTRA_LOOP_FATAL_AFTER` | `5m` | A loop that stays unhealthy for this long is reported as fatal |
+| `SUTRA_LOOP_FATAL_EXIT` | `true` | `true`: the process exits after a fatal loop, so Kubernetes restarts it. `false`: the process keeps running and only reports it |
+
 ## Payload settings (Phase 2)
 
 Big payloads go to Google Cloud Storage (GCS). See [Payloads and GCS](../concepts/payloads-and-gcs.md).

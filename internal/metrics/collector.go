@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 // RunCollector refreshes the database gauges every interval until ctx ends.
@@ -13,6 +14,7 @@ func RunCollector(ctx context.Context, db *store.DB, interval time.Duration, log
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		supervisor.Beat(ctx)
 		if err := collect(ctx, db); err != nil && ctx.Err() == nil {
 			log.Warn("metrics collect failed", "error", err)
 		}

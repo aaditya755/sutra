@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/debrajrout/sutra/internal/engine"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 const batchSize = 500
@@ -19,8 +20,12 @@ func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slo
 	defer t.Stop()
 	for {
 		// Keep firing while full batches come back (a burst of timers), then wait.
+		supervisor.Beat(ctx)
 		for ctx.Err() == nil {
-			n, err := e.FireDueTimers(ctx, batchSize)
+			ictx, cancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+			n, err := e.FireDueTimers(ictx, batchSize)
+			cancel()
+			supervisor.Beat(ctx)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("fire timers failed", "error", err)
@@ -33,7 +38,10 @@ func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slo
 		}
 		// Runs past their execution or run timeout close as TIMED_OUT.
 		for ctx.Err() == nil {
-			n, err := e.FireDeadlines(ctx, batchSize)
+			ictx, cancel := context.WithTimeout(ctx, time.Minute)
+			n, err := e.FireDeadlines(ictx, batchSize)
+			cancel()
+			supervisor.Beat(ctx)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("fire workflow deadlines failed", "error", err)

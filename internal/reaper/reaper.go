@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/debrajrout/sutra/internal/engine"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 const batchSize = 500
@@ -17,7 +18,10 @@ func Run(ctx context.Context, e *engine.Engine, interval time.Duration, log *slo
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		n, err := e.ReapExpiredLeases(ctx, batchSize)
+		supervisor.Beat(ctx)
+		ictx, cancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+		n, err := e.ReapExpiredLeases(ictx, batchSize)
+		cancel()
 		if err == nil && n == batchSize && ctx.Err() == nil {
 			continue
 		}

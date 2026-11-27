@@ -42,6 +42,12 @@ var (
 		Name: "sutra_runs_timed_out_total", Help: "Runs closed because they passed their execution or run timeout."})
 	DeadlineLag = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sutra_deadline_lag_seconds", Help: "How late the most overdue open run past its deadline is."})
+	Panics = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_panics_total", Help: "Panics recovered (the process kept running), by where they happened."}, []string{"where"})
+	LoopRestarts = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_loop_restarts_total", Help: "Background loops restarted after a panic or an unexpected return."}, []string{"loop"})
+	LoopHealthy = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_loop_healthy", Help: "1 if the background loop is healthy, 0 if it is stuck or crash-looping."}, []string{"loop"})
 	UsageFlushErrors = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "sutra_usage_flush_errors_total", Help: "Failed writes of usage counts (they are kept and retried)."})
 

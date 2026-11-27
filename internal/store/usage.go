@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/debrajrout/sutra/internal/supervisor"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -170,6 +171,7 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		supervisor.Beat(ctx) // the storage loop is making progress through a long pass
 		if n < storageChunk {
 			break
 		}

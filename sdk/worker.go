@@ -17,6 +17,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/sdk/api"
+	"runtime/debug"
+	"sync/atomic"
 )
 
 // WorkerOptions configure a Worker. Zero values get sensible defaults.
@@ -36,7 +38,10 @@ type WorkerOptions struct {
 	MaxWorkflowTaskTime time.Duration
 	// Identity shows up as the task's owner. Default hostname:pid:random.
 	Identity string
-	Logger   *slog.Logger
+	// HealthStallAfter: a poll loop with a free slot that finishes no poll attempt for
+	// this long makes Health report unhealthy. Default 3m (a long poll lasts up to 60s).
+	HealthStallAfter time.Duration
+	Logger           *slog.Logger
 }
 
 type workflowDef struct {
@@ -66,7 +71,10 @@ type Worker struct {
 	wfSlots    chan struct{}
 	actSlots   chan struct{}
 	shutdownMu sync.Mutex
+	started    bool
 	stopped    bool
+	pollStates []*pollerState // read by Health
+	pollErr    atomic.Value   // string: the latest poll error, for Health
 }
 
 // NewWorker creates a worker for queue. Register workflows and activities, then call Run or Start.
@@ -85,6 +93,9 @@ func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
 	}
 	if opts.ShutdownGrace <= 0 {
 		opts.ShutdownGrace = 10 * time.Second
+	}
+	if opts.HealthStallAfter <= 0 {
+		opts.HealthStallAfter = 3 * time.Minute
 	}
 	if opts.Identity == "" {
 		host, _ := os.Hostname()
@@ -137,17 +148,26 @@ func RegisterActivity[In, Out any](w *Worker, name string, fn func(context.Conte
 
 // Start begins polling in the background. Call Stop to shut down.
 func (w *Worker) Start() {
-	if len(w.workflows) > 0 {
-		for range 2 {
+	w.shutdownMu.Lock()
+	if w.started {
+		w.shutdownMu.Unlock()
+		return
+	}
+	w.started = true
+	w.shutdownMu.Unlock()
+	start := func(kind string, slots chan struct{}, poll func() bool) {
+		for i := range 2 {
+			p := &pollerState{kind: fmt.Sprintf("%s-%d", kind, i+1), startedAt: time.Now()}
+			w.pollStates = append(w.pollStates, p)
 			w.pollers.Add(1)
-			go w.pollLoop("workflow", w.wfSlots, w.pollWorkflowTask)
+			go w.pollLoop(p, slots, poll)
 		}
 	}
+	if len(w.workflows) > 0 {
+		start("workflow", w.wfSlots, w.pollWorkflowTask)
+	}
 	if len(w.activities) > 0 {
-		for range 2 {
-			w.pollers.Add(1)
-			go w.pollLoop("activity", w.actSlots, w.pollActivityTask)
-		}
+		start("activity", w.actSlots, w.pollActivityTask)
 	}
 }
 
@@ -195,16 +215,22 @@ func (w *Worker) Stop() {
 	w.stopActs()
 }
 
-func (w *Worker) pollLoop(kind string, slots chan struct{}, poll func() bool) {
+func (w *Worker) pollLoop(p *pollerState, slots chan struct{}, poll func() bool) {
 	defer w.pollers.Done()
+	defer func() { p.mu.Lock(); p.stopped = true; p.mu.Unlock() }()
 	backoff := 100 * time.Millisecond
 	for w.pollCtx.Err() == nil {
+		p.waitingForSlot(true)
 		select { // wait for a free slot before asking for work
 		case slots <- struct{}{}:
 		case <-w.pollCtx.Done():
 			return
 		}
-		if poll() {
+		p.waitingForSlot(false)
+		// A panic in the poll itself (an SDK bug) must not end the loop or the process:
+		// it counts as a failed poll and the loop goes on after a back-off.
+		got, _ := w.safePoll(p, poll)
+		if got {
 			backoff = 100 * time.Millisecond
 			continue
 		}
@@ -220,6 +246,31 @@ func (w *Worker) pollLoop(kind string, slots chan struct{}, poll func() bool) {
 	}
 }
 
+// safePoll runs one poll, recording the outcome for Health. A poll returns true when
+// the server answered (a task or an empty queue) and false on an error.
+func (w *Worker) safePoll(p *pollerState, poll func() bool) (got, panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			w.log.Error("panic in the Sutra SDK poll loop; continuing", "poller", p.kind, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			got, panicked = false, true
+		}
+		errText := ""
+		if !got {
+			errText = w.lastPollError()
+			if panicked {
+				errText = "panic in poll"
+			}
+		}
+		p.finished(got, errText, panicked)
+	}()
+	return poll(), false
+}
+
+func (w *Worker) lastPollError() string {
+	s, _ := w.pollErr.Load().(string)
+	return s
+}
+
 // ---- workflow tasks ----
 
 // pollWorkflowTask returns true if it got a task (and took ownership of the slot), or if the
@@ -232,6 +283,7 @@ func (w *Worker) pollWorkflowTask() bool {
 		if w.pollCtx.Err() == nil {
 			w.log.Warn("poll workflow task failed", "error", err)
 		}
+		w.pollErr.Store(err.Error())
 		return false
 	}
 	if status == http.StatusNoContent {
@@ -242,6 +294,11 @@ func (w *Worker) pollWorkflowTask() bool {
 	go func() {
 		defer w.running.Done()
 		defer func() { <-w.wfSlots }()
+		// A panic in the SDK's own code (workflow code is already protected) fails the
+		// workflow task so it is retried, instead of crashing the service.
+		defer w.recoverTask("running a workflow task", func(msg string) {
+			w.failWorkflowTask(context.Background(), &t, &api.Error{Type: "WorkerPanic", Message: msg})
+		})
 		w.runWorkflowTask(&t)
 	}()
 	return true
@@ -257,7 +314,10 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 	}
 	// Keep the lease alive while the workflow code runs (up to MaxWorkflowTaskTime).
 	hbCtx, stopHB := context.WithTimeout(ctx, w.opts.MaxWorkflowTaskTime)
-	go w.workflowTaskHeartbeats(hbCtx, t)
+	go func() {
+		defer w.recoverTask("renewing a workflow task lease", nil)
+		w.workflowTaskHeartbeats(hbCtx, t)
+	}()
 	req, failure := replay(def, t)
 	stopHB()
 	if failure != nil {
@@ -361,6 +421,7 @@ func (w *Worker) pollActivityTask() bool {
 		if w.pollCtx.Err() == nil {
 			w.log.Warn("poll activity task failed", "error", err)
 		}
+		w.pollErr.Store(err.Error())
 		return false
 	}
 	if status == http.StatusNoContent {
@@ -371,6 +432,11 @@ func (w *Worker) pollActivityTask() bool {
 	go func() {
 		defer w.running.Done()
 		defer func() { <-w.actSlots }()
+		// A panic in the SDK's own code (activity code is already protected) fails this
+		// attempt so the retry policy applies, instead of crashing the service.
+		defer w.recoverTask("running an activity", func(msg string) {
+			w.finishActivity(context.Background(), &t, nil, &api.Error{Type: "WorkerPanic", Message: msg})
+		})
 		w.runActivityTask(&t)
 	}()
 	return true
@@ -404,7 +470,11 @@ func (w *Worker) runActivityTask(t *api.ActivityTask) {
 	// Background heartbeats: send the latest details, never block the activity.
 	hbDone := make(chan struct{})
 	if hb := t.Options.HeartbeatTimeout.D(); hb > 0 {
-		go w.heartbeatLoop(ctx, cancel, t, state, hb, hbDone)
+		go func() {
+			// heartbeatLoop closes hbDone itself (deferred), also when it panics.
+			defer w.recoverTask("sending activity heartbeats", nil)
+			w.heartbeatLoop(ctx, cancel, t, state, hb, hbDone)
+		}()
 	} else {
 		close(hbDone)
 	}

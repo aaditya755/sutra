@@ -10,6 +10,7 @@ import (
 
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/supervisor"
 )
 
 // RunFlusher writes collected usage counts every interval. The server does one
@@ -21,12 +22,16 @@ func RunFlusher(ctx context.Context, db *store.DB, interval time.Duration, log *
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		supervisor.Beat(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		if _, err := db.FlushUsage(ctx); err != nil && ctx.Err() == nil {
+		fctx, cancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+		_, err := db.FlushUsage(fctx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			metrics.UsageFlushErrors.Inc()
 			log.Warn("usage flush failed; will retry", "error", err)
 		}
@@ -37,8 +42,11 @@ func RunFlusher(ctx context.Context, db *store.DB, interval time.Duration, log *
 // Only one replica measures at a time (advisory lock).
 func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *slog.Logger) {
 	if interval <= 0 {
+		supervisor.Idle(ctx) // switched off by SUTRA_STORAGE_INTERVAL=0
+		<-ctx.Done()
 		return
 	}
+	supervisor.Idle(ctx) // waiting for the first measurement is not a stall
 	// First measurement shortly after start, so a fresh install shows numbers.
 	first := time.NewTimer(min(30*time.Second, interval))
 	defer first.Stop()
@@ -48,6 +56,7 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 	case <-first.C:
 	}
 	for {
+		supervisor.Beat(ctx)
 		start := time.Now()
 		if err := db.MeasureStorage(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
 			log.Warn("storage measurement failed", "error", err)
@@ -55,7 +64,8 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 			log.Debug("storage measured", "took", time.Since(start))
 		}
 		// The next pass starts a full interval after this one ended, so a slow pass on a
-		// big database never runs back to back.
+		// big database never runs back to back. Waiting (up to an hour) is not a stall.
+		supervisor.Idle(ctx)
 		select {
 		case <-ctx.Done():
 			return

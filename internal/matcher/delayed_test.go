@@ -26,7 +26,7 @@ func TestDelayedWakeIsOnTime(t *testing.T) {
 	m.recheck = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go m.runDelayed(ctx)
+	go m.RunDelayed(ctx)
 	key := Key("ns", "q", "activity")
 	w := m.register(key)
 	ready := time.Now().Add(150 * time.Millisecond)
@@ -83,7 +83,7 @@ func TestDelayedNeverWakesEarly(t *testing.T) {
 	m.recheck = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go m.runDelayed(ctx)
+	go m.RunDelayed(ctx)
 	for _, ahead := range []time.Duration{time.Millisecond, 3 * time.Millisecond, 20 * time.Millisecond} {
 		key := Key("ns", "q-"+ahead.String(), "activity")
 		w := m.register(key)

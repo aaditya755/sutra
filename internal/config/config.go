@@ -35,6 +35,11 @@ type Config struct {
 	UsageFlushInterval      time.Duration // how often in-memory usage counts are written
 	StorageInterval         time.Duration // how often per-namespace storage is measured (0 = never)
 	StartupDBWait           time.Duration // how long the server keeps retrying the database at start
+
+	// Background loop supervision (docs/concepts/health-and-supervision.md).
+	LoopDownAfter  time.Duration // a loop that keeps crashing this long counts as unhealthy
+	LoopFatalAfter time.Duration // unhealthy this long: the process exits (if LoopFatalExit)
+	LoopFatalExit  bool          // SUTRA_LOOP_FATAL_EXIT (default true)
 }
 
 func Load() (Config, error) {
@@ -83,6 +88,9 @@ func Load() (Config, error) {
 	if c.HistoryMaxAttemptEvents, err = envInt("SUTRA_HISTORY_MAX_ATTEMPT_EVENTS", 50); err != nil {
 		return c, err
 	}
+	if c.LoopFatalExit, err = strconv.ParseBool(env("SUTRA_LOOP_FATAL_EXIT", "true")); err != nil {
+		return c, fmt.Errorf("SUTRA_LOOP_FATAL_EXIT: %w", err)
+	}
 	if c.HistoryMaxAttemptEvents < 0 {
 		return c, fmt.Errorf("SUTRA_HISTORY_MAX_ATTEMPT_EVENTS must be >= 0")
 	}
@@ -103,6 +111,8 @@ func Load() (Config, error) {
 		{"SUTRA_USAGE_FLUSH_INTERVAL", 10 * time.Second, &c.UsageFlushInterval},
 		{"SUTRA_STORAGE_INTERVAL", time.Hour, &c.StorageInterval},
 		{"SUTRA_STARTUP_DB_WAIT", 2 * time.Minute, &c.StartupDBWait},
+		{"SUTRA_LOOP_DOWN_AFTER", 5 * time.Minute, &c.LoopDownAfter},
+		{"SUTRA_LOOP_FATAL_AFTER", 5 * time.Minute, &c.LoopFatalAfter},
 	} {
 		if *d.dest, err = envDuration(d.key, d.def); err != nil {
 			return c, err

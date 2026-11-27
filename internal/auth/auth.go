@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -129,7 +130,8 @@ func (c *Checker) Identify(r *http.Request) (*Identity, error) {
 	c.cache[key] = cached{id: id, err: err, at: time.Now()}
 	c.mu.Unlock()
 	if err == nil {
-		go c.DB.TouchAPIKey(context.WithoutCancel(r.Context()), id.KeyID) //nolint:errcheck // best effort, once per cache period
+		touchCtx := context.WithoutCancel(r.Context())
+		safego.Go("auth-touch-key", func() { _ = c.DB.TouchAPIKey(touchCtx, id.KeyID) }) // best effort, once per cache period
 	}
 	return id, err
 }

@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/supervisor"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -267,13 +269,17 @@ const (
 // active bulk operations until ctx ends.
 func (e *Engine) RunBulkOperations(ctx context.Context, interval time.Duration) {
 	for ctx.Err() == nil {
+		supervisor.Beat(ctx)
 		sleep := interval
 		ops, err := e.DB.ActiveBulkOps(ctx, 20)
 		if err != nil && ctx.Err() == nil {
 			e.Log.Warn("bulk operations: list failed", "error", err)
 		}
 		for i := range ops {
-			wait, err := e.bulkBatch(ctx, &ops[i])
+			supervisor.Beat(ctx)
+			bctx, bcancel := context.WithTimeout(ctx, time.Minute) // a hung call becomes an error, not a stall
+			wait, err := e.bulkBatch(bctx, &ops[i])
+			bcancel()
 			if err != nil && ctx.Err() == nil {
 				e.Log.Warn("bulk operation batch failed", "op", ops[i].ID, "error", err)
 				continue
@@ -310,7 +316,7 @@ func (e *Engine) bulkBatch(ctx context.Context, op *store.BulkOp) (time.Duration
 	var wg sync.WaitGroup
 	for range min(n, bulkParallel) {
 		wg.Add(1)
-		go func() {
+		safego.GoWith("bulk-worker", func() {
 			defer wg.Done()
 			for range claimed {
 				got, err := e.processBulkItem(ctx, op)
@@ -327,7 +333,13 @@ func (e *Engine) bulkBatch(ctx context.Context, op *store.BulkOp) (time.Duration
 					return
 				}
 			}
-		}()
+		}, func(pe *safego.PanicError) {
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = pe
+			}
+			mu.Unlock()
+		})
 	}
 	wg.Wait()
 	if empty {
@@ -368,7 +380,12 @@ func (e *Engine) processBulkItem(ctx context.Context, op *store.BulkOp) (got boo
 			return err
 		}
 		got = true
-		status, msg, err := e.bulkAct(ctx, tx, op, it)
+		var status, msg string
+		// A panic while acting on this run counts as a failed try of the item (after
+		// bulkMaxAttempts it is FAILED), so one bad run never stalls the operation.
+		if pe := safego.Run("bulk-item", func() { status, msg, err = e.bulkAct(ctx, tx, op, it) }); pe != nil {
+			err = pe
+		}
 		if err != nil {
 			return &errBulkAction{seq: it.Seq, err: err}
 		}

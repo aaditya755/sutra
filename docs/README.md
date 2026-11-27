@@ -32,6 +32,7 @@ Written as each feature is built. Status shows the build phase.
 | [Signal-with-start](concepts/signal-with-start.md) | Done |
 | [Timeouts and deadlines](concepts/timeouts-and-deadlines.md) | Done |
 | [Search and bulk operations](concepts/search-and-bulk-operations.md) | Done |
+| [Health and supervision](concepts/health-and-supervision.md) | Done |
 
 ## Guides (how to do things)
 | Page | Status |

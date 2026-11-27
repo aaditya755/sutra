@@ -112,6 +112,28 @@ Burst end-to-end cases (`test/e2e/bursts_test.go`):
 
 Every load scenario also checks each run's event history: 0 runs with wrong start or close events, and 0 activity steps with wrong events.
 
+## Health and supervision cases
+
+These are in `test/e2e/supervision_test.go`. They run against a separate server, `sutra-fault` on port 7239. Start it with `docker compose --profile fault`, with `SUTRA_TEST_FAULTS=on`, so the faults never touch the two replicas the other tests use.
+
+| # | Case | Expected |
+|---|---|---|
+| SV1 | Health reports every loop | `/healthz` lists every loop, and the `sutra_loop_healthy` gauges are 1. |
+| SV2 | A loop panics once | It is restarted after a pause and stays healthy. |
+| SV3 | A loop crashes every time | Unhealthy after `SUTRA_LOOP_DOWN_AFTER` (8s in the test), then the process exits after `SUTRA_LOOP_FATAL_AFTER` (8s more) so it is restarted. |
+| SV4 | A loop hangs (no heartbeat) | Reported as stuck. With `SUTRA_LOOP_FATAL_EXIT=false` the process keeps running and keeps reporting it. |
+| SV5 | A side goroutine panics | Logged and counted in `sutra_panics_total`. The server keeps serving. |
+| SV6 | Start while the database is down | Alive (`/healthz` 200 "starting"), not ready (`/readyz` and the API 503), then ready once the database is back. |
+| SV7 | SDK worker health endpoint | Healthy while polling. Degraded but still healthy while no Sutra server answers. Recovers after. |
+
+SDK unit tests are in `sdk/health_test.go`. They cover:
+
+- normal health and the HTTP handler (`TestWorkerHealthNormalAndHandler`)
+- server down means Degraded, not unhealthy (`TestWorkerHealthServerDown`)
+- a poll loop that panics over and over (`TestWorkerHealthPollPanics`)
+- a stuck poll loop versus a busy one (`TestWorkerHealthStuckVersusBusy`)
+- a recovered SDK panic is reported (`TestRecoverTaskReportsPanic`)
+
 ## Capacity tests
 
 Run with `test/capacity/run.sh dev` or `test/capacity/run.sh prod` (pod values, then e2e, L1 to L8, step load C and L9). Compare setups with `test/capacity/sweep.sh` (a list of `replicas:cpus:mem[:pgcpus]`).

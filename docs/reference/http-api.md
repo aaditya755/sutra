@@ -644,8 +644,8 @@ These are outside `/api/v1`. They need no key.
 
 | Route | Reply |
 |---|---|
-| `GET /healthz` | `200 ok`. The process is up. |
-| `GET /readyz` | `200 ok` when the database answers within 2 seconds. Otherwise `503`. |
+| `GET /healthz` | Liveness. `200` with `"starting"` while the server starts, `200` with `"ok"` when every background loop is healthy, `503` with `"unhealthy"` and the loop list when a loop is stuck or keeps crashing. It never checks the database. |
+| `GET /readyz` | Readiness. `200 ok` when the server is ready, not draining, and the database answers within 2 seconds. Otherwise `503` (starting, draining, or database down). |
 | `GET /metrics` | Prometheus text format. See [Metrics and alerts](metrics.md). Keep it inside your network. |
 | `GET /sutra-con/` | The web console. `/` redirects here. |
 
