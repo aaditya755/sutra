@@ -105,6 +105,73 @@ Run with `test/capacity/run.sh dev` or `test/capacity/run.sh prod` (pod values, 
 | C | Step load: fixed start rate per 30s step, rising until it falls behind twice | Safe = all starts accepted, completions >= 90% of rate, backlog small, p99 < 10s. Afterwards every run must finish with 0 lost, stuck or duplicate runs. |
 | L9 | 200,000 sleeping workflows parked, then the same probe | Pass = same latency as without the parked runs |
 
+## Load tests on GKE
+
+Runs the load tool and test workers inside the dev cluster, next to Sutra. The pod is `test/load/k8s/loadtest-pod.yaml`.
+
+Steps (namespace `develop`):
+
+```sh
+# 1. Build Linux binaries
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/load ./test/load
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/worker ./test/e2e/worker
+
+# 2. Create the secret (namespace admin key)
+kubectl -n develop create secret generic sutra-loadtest --from-literal=SUTRA_TEST_KEY=<namespace admin key>
+
+# 3. Start the pod
+kubectl -n develop apply -f test/load/k8s/loadtest-pod.yaml
+
+# 4. Copy the binaries in
+kubectl -n develop cp bin/load sutra-loadtest:/tmp/load
+kubectl -n develop cp bin/worker sutra-loadtest:/tmp/worker
+
+# 5. Run a scenario (here L1)
+kubectl -n develop exec sutra-loadtest -- sh -c '/tmp/load -url http://sutra.develop.svc.cluster.local -ns test \
+    -key "$SUTRA_TEST_KEY" -db "$SUTRA_DB" -ledger=false -chaos=external -worker-bin /tmp/worker -scenario L1'
+```
+
+Flags used (from `test/load/main.go`):
+
+| Flag | Meaning |
+|---|---|
+| `-url` | Sutra address |
+| `-ns` | Namespace to run in |
+| `-key` | API key |
+| `-db` | Database URL, for read-only checks |
+| `-ledger=false` | Do not write the `e2e_ledger` table |
+| `-chaos=external` | Do not kill anything. An operator injects failures (see below) |
+| `-worker-bin` | Path to the prebuilt worker binary |
+| `-scenario` | Scenario list, such as `L1` or `L1,L2`. Default `all` (L1 to L8) |
+| `-attempt-cap` | L10 only: must match `SUTRA_HISTORY_MAX_ATTEMPT_EVENTS` on the server (default 5) |
+| `-stack` | Optional text that describes the stack in the report |
+
+Chaos with `-chaos=external`: run these from your own terminal while the load runs.
+
+```sh
+# Kill a Sutra pod with no grace period
+kubectl -n develop delete pod <pod-name> --grace-period=0 --force
+
+# Rolling restart of Sutra
+kubectl -n develop rollout restart deploy/sutra
+
+# Cloud SQL failover
+gcloud sql instances failover <instance> --project <project>
+```
+
+Safety notes:
+- The pod has capped resources (3 CPU and 3 GiB memory limits).
+- It is pinned to the `dev-stage-spot-3` node pool (see `nodeSelector` in the pod file).
+- Every check only counts workflows whose ID starts with the scenario's own prefix. It never touches other runs.
+
+Cleanup when done:
+
+```sh
+kubectl -n develop delete pod,secret -l app=sutra-loadtest
+```
+
+Results: [2026-11-27 dev GKE load and chaos](results/2026-11-27-dev-gke-load.md).
+
 ## Results
 Each run is saved in `results/` as `YYYY-MM-DD-<suite>.md` with the version, machine, settings and numbers.
 

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- 2026-11-27: Timers: when many timers are due at once, the server writes them in one INSERT and sends one NOTIFY per queue per batch. Local L2 timer lag p99 went from 8.18s to 2.56s. See docs/testing/results/2026-11-27-dev-gke-load.md.
+- 2026-11-27: Startup: if the database is not ready at start, the server keeps retrying for `SUTRA_STARTUP_DB_WAIT` (default `2m`) before it exits.
 - 2026-11-27: Migrations: a file that starts with `-- sutra:no-transaction` runs one statement at a time outside a transaction (needed for `CREATE INDEX CONCURRENTLY`). Its statements must be safe to rerun, and an `INVALID` index left by an interrupted build is dropped and built again. Migration 0011 builds the runs search indexes (moved out of 0010) and a new `signals_by_run` index, without blocking writes. See docs/reference/database.md.
 - 2026-11-27: Fix: every workflow task and run summary did a full scan of the `signals` table. `signals_by_run` (migration 0011) fixes the full scan.
 - 2026-11-27: Usage: storage is measured in chunks of 1,000 runs (20 ms pause between chunks), one replica at a time. Storage over time is added as `storage_active_byte_hours` and `storage_retained_byte_hours` (MB-h = divide by 1,048,576). A child workflow start counts as 2 actions. See docs/concepts/usage.md.
