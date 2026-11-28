@@ -51,6 +51,18 @@ Settings shows the namespace's retention and its API keys.
 
 A healthy system has no BLOCKED runs, no old waiting tasks, and no queue with work but no workers.
 
+### Read the time axis
+
+Open a run and choose **Timeline → Time axis**. **Elapsed** shows the run's
+duration, including for runs that finish in under a second. Short axes use
+millisecond ticks. Each row is a step. Open its name for details, or focus
+the track to see timestamps and the latest attempt's duration.
+
+A dashed line covers earlier attempts when an activity retries or a worker
+releases it. A red tick marks a recorded failure and a hollow dot marks a
+worker release. The solid bar shows the latest attempt. Open **Event history**
+for the sequence of events, including events outside the visible time window.
+
 ## Health probes and unhealthy loops
 
 Kubernetes uses two probes on each pod:

@@ -167,7 +167,6 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Segmented label="Timeline layout" value={timelineLayout} onChange={setLayout}
               options={[{ value: "list", label: "List", icon: List }, { value: "axis", label: "Time axis", icon: GanttChart }]} />
-            {timelineLayout === "axis" && <span className="text-xs text-muted-foreground">Hover a bar for its times. Click a name to open the step.</span>}
           </div>
           {history.isLoading ? (
             <TableSkeleton rows={4} />

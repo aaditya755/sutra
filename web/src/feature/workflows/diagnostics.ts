@@ -228,10 +228,10 @@ export interface GanttRow {
   started: number | null;
   end: number;
   open: boolean;
-  /** Failed attempts inside the window: [fraction, attempt, time]. */
-  retries: { x: number; attempt: number; at: number }[];
-  /** Failed attempts before the window starts (shown as a count). */
-  retriesBefore: number;
+  /** Failed and released attempts inside the window. */
+  attemptEvents: { number: number; x: number; kind: "failed" | "released" }[];
+  /** Attempt events before the window starts. */
+  earlierAttempts: number;
 }
 
 export interface GanttLayout {
@@ -244,6 +244,7 @@ export interface GanttLayout {
 }
 
 const TICK_STEPS = [
+  1, 2, 5, 10, 20, 50, 100, 200, 500,
   1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000,
   10_800_000, 21_600_000, 43_200_000, 86_400_000, 172_800_000, 604_800_000, 1_209_600_000, 2_592_000_000, 5_184_000_000, 7_776_000_000,
 ];
@@ -272,7 +273,7 @@ const ms = (v?: string | null) => (v ? Date.parse(v) : NaN);
  */
 export function buildGantt(opts: {
   steps: Step[];
-  failures: HistoryEvent[];
+  attemptEvents: HistoryEvent[];
   runStart: string;
   runEnd?: string | null;
   now: number;
@@ -282,24 +283,25 @@ export function buildGantt(opts: {
 }): GanttLayout {
   const runStart = ms(opts.runStart);
   const runEnd = opts.runEnd ? ms(opts.runEnd) : opts.now;
-  const end = Math.max(runEnd, runStart + 1000);
+  const end = Math.max(runEnd, runStart);
   const start = opts.window ? Math.max(runStart, end - opts.window) : runStart;
   const span = Math.max(1, end - start);
   const frac = (t: number) => (t - start) / span;
   const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
-  const bySeq = new Map<number, { x: number; attempt: number; at: number }[]>();
+  const bySeq = new Map<number, GanttRow["attemptEvents"]>();
   const before = new Map<number, number>();
-  for (const f of opts.failures) {
-    if (f.type !== "ActivityAttemptFailed" || f.seq === undefined || f.seq === null) continue;
-    const at = ms(f.at);
+  for (const event of opts.attemptEvents) {
+    if (event.seq == null || (event.type !== "ActivityAttemptFailed" && event.type !== "ActivityReleased")) continue;
+    const at = ms(event.at);
+    if (!Number.isFinite(at) || at > end) continue;
     if (at < start) {
-      before.set(f.seq, (before.get(f.seq) ?? 0) + 1);
+      before.set(event.seq, (before.get(event.seq) ?? 0) + 1);
       continue;
     }
-    const list = bySeq.get(f.seq) ?? [];
-    list.push({ x: clamp(frac(at)), attempt: f.attempt ?? 0, at });
-    bySeq.set(f.seq, list);
+    const list = bySeq.get(event.seq) ?? [];
+    list.push({ number: event.number, x: frac(at), kind: event.type === "ActivityReleased" ? "released" : "failed" });
+    bySeq.set(event.seq, list);
   }
 
   const rows: GanttRow[] = [];
@@ -319,16 +321,18 @@ export function buildGantt(opts: {
       started: Number.isFinite(started) ? clamp(frac(started)) : null,
       end: clamp(frac(stepEnd)),
       open: !Number.isFinite(closed),
-      retries: bySeq.get(s.seq) ?? [],
-      retriesBefore: before.get(s.seq) ?? 0,
+      attemptEvents: bySeq.get(s.seq) ?? [],
+      earlierAttempts: before.get(s.seq) ?? 0,
     });
   }
 
   const step = tickStep(span, opts.maxTicks);
   const ticks: GanttLayout["ticks"] = [];
-  // Align day-or-longer ticks to UTC midnight so dates read cleanly.
-  const first = Math.ceil(start / step) * step;
-  for (let t = first; t <= end; t += step) ticks.push({ x: frac(t), at: t, label: tickLabel(t, step) });
+  const showMilliseconds = step < 1_000;
+  const first = showMilliseconds ? start : Math.ceil(start / step) * step;
+  for (let t = first; t <= end; t += step) {
+    ticks.push({ x: frac(t), at: t, label: showMilliseconds ? `${t - start} ms` : tickLabel(t, step) });
+  }
 
   return { start, end, rows, ticks, now: opts.runEnd ? null : clamp(frac(opts.now)) };
 }

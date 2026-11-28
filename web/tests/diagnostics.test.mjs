@@ -62,22 +62,42 @@ test('gantt places a 200-day retrying step and its retry ticks', () => {
     { seq: 2, kind: 'activity', name: 'PostWebhookData', status: 'SCHEDULED', attempt: 214, scheduled_at: new Date(start + 3000).toISOString(), started_at: new Date(start + 4000).toISOString() },
   ];
   const failures = [1, 100, 199].map((d, i) => ({ id: i, number: i, type: 'ActivityAttemptFailed', seq: 2, attempt: i + 1, at: new Date(start + d * day).toISOString() }));
-  const g = buildGantt({ steps, failures, runStart: steps[0].scheduled_at, now });
+  const g = buildGantt({ steps, attemptEvents: failures, runStart: steps[0].scheduled_at, now });
   assert.equal(g.rows.length, 2);
   assert.equal(g.rows[1].open, true);
   assert.equal(g.rows[1].end, 1);
-  assert.equal(g.rows[1].retries.length, 3);
-  assert.ok(Math.abs(g.rows[1].retries[1].x - 0.5) < 0.001);
+  assert.equal(g.rows[1].attemptEvents.length, 3);
+  assert.ok(Math.abs(g.rows[1].attemptEvents[1].x - 0.5) < 0.001);
   assert.equal(g.now, 1);
   assert.ok(g.ticks.length >= 3 && g.ticks.length <= 8, `ticks ${g.ticks.length}`);
 
   // Zoom to the last day: the finished step drops out, earlier retries are counted.
-  const z = buildGantt({ steps, failures, runStart: steps[0].scheduled_at, now, window: day });
+  const z = buildGantt({ steps, attemptEvents: failures, runStart: steps[0].scheduled_at, now, window: day });
   assert.equal(z.rows.length, 1);
-  assert.equal(z.rows[0].retriesBefore, 2);
+  assert.equal(z.rows[0].earlierAttempts, 2);
   assert.equal(z.rows[0].scheduled, 0);
   assert.equal(tickStep(60_000), 10_000);
   assert.equal(tickStep(200 * day), 30 * day);
+});
+
+test('gantt uses the actual time range for subsecond runs and shows releases', () => {
+  const start = Date.parse('2026-11-28T04:11:01.163Z');
+  const at = (offset) => new Date(start + offset).toISOString();
+  const step = { seq: 1, kind: 'activity', name: 'extract', status: 'COMPLETED', attempt: 1,
+    scheduled_at: at(10), started_at: at(100), closed_at: at(155) };
+  const attemptEvents = [
+    { number: 1, seq: 1, type: 'ActivityAttemptFailed', at: at(40) },
+    { number: 2, seq: 1, type: 'ActivityReleased', at: at(90) },
+  ];
+  const g = buildGantt({ steps: [step], attemptEvents, runStart: at(0), runEnd: at(166), now: start + 200 });
+  assert.equal(g.end - g.start, 166);
+  assert.deepEqual(g.rows[0].attemptEvents.map((e) => e.kind), ['failed', 'released']);
+  assert.equal(g.rows[0].started, 100 / 166);
+  assert.equal(g.rows[0].end, 155 / 166);
+  assert.deepEqual(g.ticks.map((t) => t.label), ['0 ms', '50 ms', '100 ms', '150 ms']);
+  const instant = buildGantt({ steps: [], attemptEvents: [], runStart: at(0), runEnd: at(0), now: start });
+  assert.equal(instant.end, instant.start);
+  assert.equal(instant.ticks[0].x, 0);
 });
 
 test('usage helpers group actions and build ranges', () => {

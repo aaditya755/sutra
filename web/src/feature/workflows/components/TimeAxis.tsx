@@ -24,12 +24,13 @@ const WINDOWS = [
 type WindowKey = (typeof WINDOWS)[number]["value"];
 
 const MAX_ROWS = 300;
-const MAX_FAILURES = 1000;
+const MAX_ATTEMPT_EVENTS = 1000;
 
-type Tone = "done" | "failed" | "canceled" | "running" | "retry" | "waiting";
+type Tone = "queued" | "done" | "failed" | "canceled" | "running" | "retry" | "waiting";
 
 /** Bar fill per tone. Status colours, always paired with the legend's words. */
 const FILL: Record<Tone, string> = {
+  queued: "bg-muted-foreground/40",
   done: "bg-success",
   failed: "bg-destructive",
   canceled: "bg-warning",
@@ -40,19 +41,19 @@ const FILL: Record<Tone, string> = {
 
 function toneOf(r: GanttRow, p?: PendingActivity): Tone {
   if (p?.state === "RETRY_WAIT") return "retry";
-  if (r.status === "COMPLETED") return "done";
   if (r.status === "FAILED") return "failed";
   if (r.status === "CANCELED") return "canceled";
   if (r.kind === "timer" || r.kind === "signal") return "waiting";
-  return "running";
+  if (r.status === "COMPLETED") return "done";
+  return r.started === null ? "queued" : "running";
 }
 
 const pct = (x: number) => `${(x * 100).toFixed(3)}%`;
 
 /**
  * The run's steps on a shared time axis: a thin "queued" bar from scheduled
- * to started, a solid bar while it ran, red ticks for failed attempts and a
- * "now" line for open runs. Long runs can zoom to the last day or hour.
+ * to started, a solid bar for the latest attempt, separate markers for
+ * failures and releases, and a "now" line for open runs. Long runs can zoom to the last day or hour.
  */
 export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: Step[]; pending: PendingActivity[]; stepLink: (seq: number) => string }) {
   const live = isOpen(run.status);
@@ -60,10 +61,10 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
   const [win, setWin] = useState<WindowKey>("all");
   const [hover, setHover] = useState<{ row: number; x: number } | null>(null);
 
-  const failures = useEvents(run.workflow_id, run.run_id, { types: ["ActivityAttemptFailed"], limit: MAX_FAILURES, order: "desc" }, live);
-  const failureEvents = failures.data?.events ?? [];
-  const truncated = !!failures.data?.next;
-  const cap = failures.data?.attempt_event_cap;
+  const history = useEvents(run.workflow_id, run.run_id, { types: ["ActivityAttemptFailed", "ActivityReleased"], limit: MAX_ATTEMPT_EVENTS, order: "desc" }, live);
+  const attemptEvents = history.data?.events;
+  const truncated = !!history.data?.next;
+  const cap = history.data?.attempt_event_cap;
 
   const runSpan = (run.closed_at ? Date.parse(run.closed_at) : now) - Date.parse(run.created_at);
   const windows = WINDOWS.filter((w) => w.ms === null || w.ms < runSpan * 0.9);
@@ -81,23 +82,33 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
   }, []);
   const maxTicks = Math.max(3, Math.min(16, Math.floor(trackWidth / 120)));
   const layout = useMemo(
-    () => buildGantt({ steps, failures: failureEvents, runStart: run.created_at, runEnd: run.closed_at, now, window: active.ms, maxTicks }),
-    [steps, failureEvents, run.created_at, run.closed_at, now, active.ms, maxTicks],
+    () => buildGantt({ steps, attemptEvents: attemptEvents ?? [], runStart: run.created_at, runEnd: run.closed_at, now, window: active.ms, maxTicks }),
+    [steps, attemptEvents, run.created_at, run.closed_at, now, active.ms, maxTicks],
   );
   const pendingBySeq = useMemo(() => new Map(pending.map((p) => [p.seq, p])), [pending]);
   const rows = layout.rows.slice(0, MAX_ROWS);
-  const span = layout.end - layout.start;
+  const visible = new Set<LegendKey>();
   const thinned = rows.some((r) => attemptsThinned(pendingBySeq.get(r.seq)?.attempt ?? r.attempt, cap));
+
+  for (const row of rows) {
+    visible.add(toneOf(row, pendingBySeq.get(row.seq)));
+    if (row.started !== null && row.started > row.scheduled) {
+      visible.add(hadEarlierAttempts(row, pendingBySeq.get(row.seq)) ? "earlier" : "queued");
+    }
+    for (const event of row.attemptEvents) visible.add(event.kind === "failed" ? "failedAttempt" : "released");
+  }
 
   return (
     <Card>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3">
-        {windows.length > 1 ? (
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b px-4 py-3">
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-muted-foreground">Elapsed</span>
+          <span className="text-sm font-semibold tabular-nums">{formatDuration(Math.max(0, runSpan))}</span>
+        </div>
+        {windows.length > 1 && (
           <Segmented label="Time window" value={active.value} onChange={(v) => setWin(v)} options={windows.map((w) => ({ value: w.value, label: w.label }))} />
-        ) : (
-          <span className="text-xs text-muted-foreground">Whole run · {formatDuration(span)}</span>
         )}
-        <Legend />
+        <Legend visible={visible} />
       </div>
 
       <div className="relative px-4 pb-4 pt-2" onMouseLeave={() => setHover(null)}>
@@ -127,10 +138,8 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
             const p = pendingBySeq.get(r.seq);
             const tone = toneOf(r, p);
             const Icon = KIND_ICON[r.kind] ?? Zap;
-            // started_at is the latest attempt's start. For a step that retried, the
-            // whole span since it was scheduled is "trying", so the bar starts there.
-            const retried = (p?.attempt ?? r.attempt) > 1 || r.retries.length > 0 || r.retriesBefore > 0;
-            const barStart = retried ? r.scheduled : (r.started ?? r.scheduled);
+            const earlier = hadEarlierAttempts(r, p);
+            const barStart = r.started ?? r.scheduled;
             const step = steps.find((s) => s.seq === r.seq);
             return (
               <li key={r.seq} className="grid grid-cols-1 items-center gap-x-3 border-b border-dashed border-border/70 py-1.5 last:border-b-0 sm:grid-cols-[13rem_minmax(0,1fr)] @[85rem]:grid-cols-[18rem_minmax(0,1fr)]">
@@ -138,12 +147,9 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
                   <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="font-mono text-[11px] text-muted-foreground">#{r.seq}</span>
                   <span className="min-w-0 truncate font-mono font-medium">{r.name || r.kind}</span>
-                  {(p?.attempt ?? r.attempt) > 1 && (
-                    <span className="shrink-0 font-mono text-[10px] text-warning">×{formatNumber(p?.attempt ?? r.attempt)}</span>
-                  )}
                 </Link>
                 <div
-                  className="relative h-6 rounded-sm bg-muted/40 @[85rem]:h-7 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="relative h-7 rounded-md bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   tabIndex={0}
                   aria-label={`${r.name} ${step ? STEP_LABEL[step.status] : ""}`}
                   onFocus={() => setHover({ row: i, x: (barStart + r.end) / 2 })}
@@ -156,26 +162,24 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
                   {layout.ticks.map((t) => (
                     <span key={t.at} aria-hidden className="absolute inset-y-0 w-px bg-border/60" style={{ left: pct(t.x) }} />
                   ))}
-                  {/* Queued: scheduled -> started. */}
-                  {!retried && r.started !== null && r.started > r.scheduled && (
+                  {r.started !== null && r.started > r.scheduled && (
                     <span
                       aria-hidden
-                      className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-slate/40"
+                      className={cn("absolute top-1/2 -translate-y-1/2", earlier ? "border-t-2 border-dashed border-muted-foreground/50" : "h-1 rounded-full bg-muted-foreground/40")}
                       style={{ left: pct(r.scheduled), width: `max(2px, ${pct(r.started - r.scheduled)})` }}
                     />
                   )}
-                  {/* Ran (or waits): started -> closed/now. */}
                   <span
                     aria-hidden
-                    className={cn("absolute inset-y-1 rounded-[4px]", FILL[tone], r.open && tone === "running" && "animate-pulse motion-reduce:animate-none")}
-                    style={{ left: pct(barStart), width: `max(3px, ${pct(r.end - barStart)})` }}
+                    className={cn("absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full", FILL[tone], tone === "queued" && "h-1")}
+                    style={{ left: `min(${pct(barStart)}, calc(100% - 4px))`, width: `max(4px, ${pct(r.end - barStart)})` }}
                   />
-                  {r.retries.map((f) => (
+                  {r.attemptEvents.map((event) => (
                     <span
-                      key={`${f.attempt}-${f.at}`}
+                      key={event.number}
                       aria-hidden
-                      className="absolute inset-y-0 w-[2px] -translate-x-1/2 rounded-full bg-destructive ring-1 ring-card"
-                      style={{ left: pct(f.x) }}
+                      className={cn("absolute top-0 -translate-x-1/2 rounded-full ring-1 ring-card", event.kind === "failed" ? "h-2.5 w-[2px] bg-destructive" : "size-2 border-2 border-info bg-card")}
+                      style={{ left: pct(event.x) }}
                     />
                   ))}
                   {layout.now !== null && (
@@ -199,8 +203,8 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
             </p>
           )}
           {layout.rows.length > MAX_ROWS && <p>Showing the first {MAX_ROWS} of {formatNumber(layout.rows.length)} steps. Zoom in, or use the list view.</p>}
-          {truncated && <p>Retry ticks show the latest {formatNumber(MAX_FAILURES)} failed attempts.</p>}
-          {thinned && <p>{thinnedAttemptsNote(failures.data?.attempt_event_cap)}</p>}
+          {truncated && <p>Showing the latest {formatNumber(MAX_ATTEMPT_EVENTS)} attempt events.</p>}
+          {thinned && <p>{thinnedAttemptsNote(cap)}</p>}
         </div>
       </div>
     </Card>
@@ -208,7 +212,7 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
 }
 
 function RowTip({ r, step, p, x }: { r: GanttRow; step?: Step; p?: PendingActivity; x: number }) {
-  const multi = (p?.attempt ?? r.attempt) > 1;
+  const earlier = hadEarlierAttempts(r, p);
   return (
     <div
       role="tooltip"
@@ -226,26 +230,28 @@ function RowTip({ r, step, p, x }: { r: GanttRow; step?: Step; p?: PendingActivi
         <dd>{p?.state === "RETRY_WAIT" ? "Waiting to retry" : step ? STEP_LABEL[step.status] : r.status}</dd>
         <dt className="text-muted-foreground">Scheduled</dt>
         <dd className="tabular-nums">{shortDateTime(step?.scheduled_at)}</dd>
-        <dt className="text-muted-foreground">{multi ? "Last started" : "Started"}</dt>
+        <dt className="text-muted-foreground">{earlier ? "Latest start" : "Started"}</dt>
         <dd className="tabular-nums">{shortDateTime(step?.started_at)}</dd>
         <dt className="text-muted-foreground">Closed</dt>
         <dd className="tabular-nums">{step?.closed_at ? shortDateTime(step.closed_at) : "Still open"}</dd>
         {step && (
           <>
-            <dt className="text-muted-foreground">Took</dt>
+            <dt className="text-muted-foreground">{earlier ? "Latest attempt" : "Duration"}</dt>
             <dd className="tabular-nums">
-              {formatDuration((step.closed_at ? Date.parse(step.closed_at) : Date.now()) - Date.parse(multi ? step.scheduled_at : (step.started_at ?? step.scheduled_at)))}
+              {formatDuration((step.closed_at ? Date.parse(step.closed_at) : Date.now()) - Date.parse(step.started_at ?? step.scheduled_at))}
               {step.closed_at ? "" : " so far"}
             </dd>
           </>
         )}
         <dt className="text-muted-foreground">Attempts</dt>
         <dd className="tabular-nums">{p ? formatAttempts(p.attempt, p.max_attempts) : formatNumber(r.attempt || 1)}</dd>
-        {(r.retries.length > 0 || r.retriesBefore > 0) && (
+        {earlier && (
           <>
-            <dt className="text-muted-foreground">Failures recorded</dt>
+            <dt className="text-muted-foreground">Earlier events</dt>
             <dd className="tabular-nums">
-              {formatNumber(r.retries.length)} here{r.retriesBefore ? `, ${formatNumber(r.retriesBefore)} earlier` : ""}
+              {formatNumber(r.attemptEvents.filter((event) => event.kind === "failed").length)} failed,{" "}
+              {formatNumber(r.attemptEvents.filter((event) => event.kind === "released").length)} released
+              {r.earlierAttempts ? `, ${formatNumber(r.earlierAttempts)} outside this window` : ""}
             </dd>
           </>
         )}
@@ -262,28 +268,34 @@ function RowTip({ r, step, p, x }: { r: GanttRow; step?: Step; p?: PendingActivi
   );
 }
 
-function Legend() {
-  const items: { label: string; swatch: string }[] = [
-    { label: "Queued", swatch: "h-1 bg-slate/40" },
-    { label: "Running", swatch: "h-2.5 bg-info" },
-    { label: "Waiting to retry", swatch: `h-2.5 ${FILL.retry}` },
-    { label: "Timer / waiting", swatch: "h-2.5 bg-thread/70" },
-    { label: "Completed", swatch: "h-2.5 bg-success" },
-    { label: "Failed", swatch: "h-2.5 bg-destructive" },
-    { label: "Canceled", swatch: "h-2.5 bg-warning" },
-  ];
+function hadEarlierAttempts(row: GanttRow, pending?: PendingActivity): boolean {
+  return (pending?.attempt ?? row.attempt) > 1 || row.attemptEvents.length > 0 || row.earlierAttempts > 0;
+}
+
+const legend = [
+  { key: "queued", label: "Queued", swatch: "h-1 w-4 bg-muted-foreground/40" },
+  { key: "running", label: "Running", swatch: `h-2 w-4 ${FILL.running}` },
+  { key: "done", label: "Completed", swatch: `h-2 w-4 ${FILL.done}` },
+  { key: "waiting", label: "Waiting", swatch: `h-2 w-4 ${FILL.waiting}` },
+  { key: "retry", label: "Waiting to retry", swatch: `h-2 w-4 ${FILL.retry}` },
+  { key: "failed", label: "Failed", swatch: `h-2 w-4 ${FILL.failed}` },
+  { key: "canceled", label: "Canceled", swatch: `h-2 w-4 ${FILL.canceled}` },
+  { key: "earlier", label: "Earlier attempts", swatch: "w-4 border-t-2 border-dashed border-muted-foreground/50" },
+  { key: "failedAttempt", label: "Failed attempt", swatch: "h-3 w-[2px] bg-destructive" },
+  { key: "released", label: "Released by worker", swatch: "size-2 border-2 border-info" },
+] as const;
+type LegendKey = (typeof legend)[number]["key"];
+
+function Legend({ visible }: { visible: Set<LegendKey> }) {
+  if (visible.size === 0) return null;
   return (
-    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground" aria-label="Legend">
-      {items.map((it) => (
-        <li key={it.label} className="flex items-center gap-1.5">
-          <span className={cn("inline-block w-4 rounded-sm", it.swatch)} aria-hidden />
-          {it.label}
+    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground" aria-label="Timeline legend">
+      {legend.filter((item) => visible.has(item.key)).map((item) => (
+        <li key={item.key} className="flex items-center gap-1.5">
+          <span className={cn("inline-block rounded-full", item.swatch)} aria-hidden />
+          {item.label}
         </li>
       ))}
-      <li className="flex items-center gap-1.5">
-        <span className="inline-block h-3 w-[2px] rounded-full bg-destructive" aria-hidden />
-        Failed attempt
-      </li>
     </ul>
   );
 }
