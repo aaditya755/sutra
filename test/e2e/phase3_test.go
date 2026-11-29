@@ -440,9 +440,26 @@ func TestR1_RetentionArchive(t *testing.T) {
 func TestM1_MetricsAndUI(t *testing.T) {
 	queue := uniq(t)
 	startWorker(t, queue, "metrics-worker")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id := uniq(t)
+	opts := sutra.StartOptions{ID: id, Queue: queue, RequestID: id, ReusePolicy: api.ReuseRejectDuplicate}
+	input := map[string]bool{"no_ledger": true}
+	run, err := client.StartWorkflow(ctx, opts, "ThreeStep", input)
+	if err != nil || !run.Started {
+		t.Fatalf("start: run=%v, err=%v", run, err)
+	}
 	var out []string
-	if err := result(t, start(t, queue, uniq(t), "ThreeStep", map[string]bool{"no_ledger": true}), &out, 30*time.Second); err != nil {
+	if err := result(t, run, &out, 30*time.Second); err != nil {
 		t.Fatal(err)
+	}
+	replay, err := client.StartWorkflow(ctx, opts, "ThreeStep", input)
+	if err != nil || replay.Started || replay.RunID != run.RunID {
+		t.Fatalf("replay: run=%v, err=%v", replay, err)
+	}
+	opts.RequestID += "-conflict"
+	if _, err := client.StartWorkflow(ctx, opts, "ThreeStep", input); !sutra.IsAlreadyStarted(err) {
+		t.Fatalf("reuse conflict: got %v, want already started", err)
 	}
 	// /metrics is per pod and nginx round-robins. A pod restarted by an earlier test
 	// may not have claimed a task yet, so its claim counter does not exist yet. Ask
@@ -457,7 +474,16 @@ func TestM1_MetricsAndUI(t *testing.T) {
 		resp.Body.Close()
 		all.Write(body)
 	}
-	for _, m := range []string{"sutra_tasks_claimed_total", "sutra_http_requests_total", "sutra_timer_lag_seconds", "sutra_archive_lag_seconds", "sutra_runs_closed_total"} {
+	for _, m := range []string{
+		"sutra_tasks_claimed_total", "sutra_http_requests_total", "sutra_timer_lag_seconds",
+		"sutra_archive_lag_seconds", "sutra_runs_closed_total",
+		`sutra_workflow_start_duration_seconds_count{result="started"}`,
+		`sutra_workflow_start_duration_seconds_count{result="replayed"}`,
+		`sutra_workflow_start_duration_seconds_count{result="already_started"}`,
+		"sutra_workflow_start_transaction_duration_seconds_count",
+		`sutra_db_pool_max_connections{pool="primary"}`,
+		`sutra_db_pool_max_connections{pool="namespace_locks"}`,
+	} {
 		if !strings.Contains(all.String(), m) {
 			t.Errorf("metric %s missing on every replica", m)
 		}
