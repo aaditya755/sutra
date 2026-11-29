@@ -30,7 +30,8 @@ export function useWorkflows(filters: WorkflowFilters) {
     queryFn: () => workflowsApi.list(ns, filters),
     select: (d) => d.runs ?? [],
     enabled: !!ns,
-    refetchInterval: REFRESH_MS.list,
+    staleTime: REFRESH_MS.overviewActivity,
+    refetchInterval: REFRESH_MS.overviewActivity,
   });
 }
 
@@ -219,7 +220,8 @@ export function useNamespacePendingActivities(q: NamespacePendingQuery) {
     queryFn: () => workflowsApi.namespacePending(ns, q),
     select: (d) => d.pending_activities ?? [],
     enabled: !!ns,
-    refetchInterval: REFRESH_MS.overview,
+    staleTime: REFRESH_MS.overviewActivity,
+    refetchInterval: REFRESH_MS.overviewActivity,
   });
 }
 

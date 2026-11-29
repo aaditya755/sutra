@@ -270,12 +270,12 @@ func (db *DB) SearchRuns(ctx context.Context, ns string, f *api.RunFilter, order
 		if after != nil {
 			q.add("("+col+", run_id) "+cmp+" (%s, %s)", after.time(), after.ID)
 		}
-		parts = append(parts, `SELECT `+runCols+` FROM runs WHERE `+q.sql()+orderBy+q.arg(limit+1))
+		parts = append(parts, `SELECT `+searchRunCols+` FROM runs WHERE `+q.sql()+orderBy+q.arg(limit+1))
 		all.args = q.args
 	}
 	sql := parts[0]
 	if len(parts) > 1 {
-		sql = `SELECT ` + runCols + ` FROM ((` + strings.Join(parts, `) UNION ALL (`) + `)) u` + orderBy + all.arg(limit+1)
+		sql = `SELECT ` + searchRunCols + ` FROM ((` + strings.Join(parts, `) UNION ALL (`) + `)) u` + orderBy + all.arg(limit+1)
 	}
 	rows, err = scanRuns(db.Pool.Query(ctx, sql, all.args...))
 	if err != nil {

@@ -11,6 +11,8 @@ export const STORAGE_KEYS = {
 /** How often live pages refresh. */
 export const REFRESH_MS = {
   overview: 10_000,
+  overviewStats: 20_000,
+  overviewActivity: 30_000,
   list: 15_000,
   openRun: 5_000,
 } as const;

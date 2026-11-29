@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Reduce overview polling to 20 seconds for stats and 30 seconds for recent activity, and let Refresh update every overview list. Workflow search no longer reads input and result payloads from Postgres when building list responses. See docs/guides/operating.md.
 - Overview ranks queues by oldest wait or backlog and shows the share of closed runs for each outcome. Each 24-hour outcome links to its filtered workflow list.
 - Simplify the console overview and paginate queue health, concurrency groups, and long workflow detail lists. See docs/guides/operating.md.
 - Console time axis shows the actual elapsed time, millisecond ticks on short runs, and separate markers for failed and released attempts. See docs/guides/operating.md.

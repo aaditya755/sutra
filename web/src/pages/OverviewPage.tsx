@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Play, CalendarClock, Hourglass, OctagonPause, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { PageContainer } from "../components/ui/PageContainer";
@@ -10,6 +11,7 @@ import { useState } from "react";
 import { SectionCard } from "../components/SectionCard";
 import { STATUS_LABEL, STATUS_TEXT } from "../feature/workflows/status";
 import { useStats, useStatsHistory, type StatsSample } from "../feature/overview/hooks";
+import { REFRESH_MS } from "../constants/api";
 import { GroupCapacity } from "../feature/overview/components/GroupCapacity";
 import { QueueHealth } from "../feature/overview/components/QueueHealth";
 import { RecentFailures } from "../feature/overview/components/RecentFailures";
@@ -101,6 +103,7 @@ function OverviewPage() {
   useDocumentTitle("Overview");
   const now = useNow(5_000);
   const ns = useNamespace();
+  const queryClient = useQueryClient();
   const stats = useStats();
   const data = stats.data;
   const samples = useStatsHistory(ns, data, stats.dataUpdatedAt);
@@ -111,8 +114,12 @@ function OverviewPage() {
         title="Overview"
         actions={
           <>
-            <span className="text-xs text-muted-foreground">{stats.dataUpdatedAt ? `Updated ${formatRelative(stats.dataUpdatedAt, now)}` : "Refreshes every 10s"}</span>
-            <Button variant="outline" size="sm" onClick={() => stats.refetch()} disabled={stats.isFetching}>
+            <span className="text-xs text-muted-foreground">{stats.dataUpdatedAt ? `Updated ${formatRelative(stats.dataUpdatedAt, now)}` : `Refreshes every ${REFRESH_MS.overviewStats / 1000}s`}</span>
+            <Button variant="outline" size="sm" onClick={() => {
+              void stats.refetch();
+              void queryClient.invalidateQueries({ queryKey: ["workflows", ns, "list"] });
+              void queryClient.invalidateQueries({ queryKey: ["pending-activities", ns] });
+            }} disabled={stats.isFetching}>
               <RefreshCw className={cn(stats.isFetching && "motion-safe:animate-spin")} /> Refresh
             </Button>
           </>

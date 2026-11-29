@@ -65,7 +65,7 @@ the API (`/sutra-con/api/v1`), so no CORS or proxy is needed in production. The 
 | --- | --- |
 | Public landing page (animated thread, crash simulation, name, features, Go sample) | `/sutra-con/` |
 | Public console guide | `/sutra-con/guide` |
-| Overview (stats, queue health, concurrency groups, recent failures; refreshes every 10s) | `/sutra-con/console` |
+| Overview (stats, queue health, concurrency groups, recent failures; stats refresh every 20s) | `/sutra-con/console` |
 | Workflows (filters, start dialog) | `/sutra-con/console/workflows` |
 | Workflow detail (timeline, input/result/state, signals, runs, archived) | `/sutra-con/console/workflows/:id?run_id=` |
 | Schedules list / new / detail / edit | `/sutra-con/console/schedules`, `/sutra-con/console/schedules/new`, `/sutra-con/console/schedules/:id`, `/sutra-con/console/schedules/:id/edit` |

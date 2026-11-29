@@ -11,7 +11,8 @@ export function useStats() {
     queryKey: ["stats", ns],
     queryFn: () => api.get<Stats>(nsPath(ns, "/stats")),
     enabled: !!ns,
-    refetchInterval: REFRESH_MS.overview,
+    staleTime: REFRESH_MS.overviewStats,
+    refetchInterval: REFRESH_MS.overviewStats,
   });
 }
 

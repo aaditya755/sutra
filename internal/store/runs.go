@@ -94,6 +94,13 @@ const runCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_
 	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
 	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms`
 
+// Search responses omit input and result. Avoid reading those potentially large
+// values from Postgres when listing runs; scanRun still sees the same columns.
+const searchRunCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
+	NULL::bytea AS input, NULL::bytea AS result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
+	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms`
+
 func scanRun(row pgx.Row) (*RunRow, error) {
 	var r RunRow
 	var errJSON, taskErrJSON, tagsJSON, versionsJSON []byte

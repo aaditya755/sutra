@@ -45,7 +45,7 @@ Open the console at `https://<your-sutra>/sutra-con/console`. Overview shows:
 
 **Queue backlog** shows ready workflow and activity tasks across the namespace, how many queues have a task waiting over five minutes, and the oldest wait. Browse five queues per page, sorted by longest wait or largest backlog. Select a queue name to inspect its limits. Expand **Concurrency groups** for slot usage and waiting runs.
 
-**Run outcomes** shows counts and shares of runs closed in the last 24 hours. Select a status to open matching runs. **Show all outcomes** includes statuses with zero runs. Overview statistics refresh every 10 seconds. If a refresh fails, the console keeps the last available counts and shows a retry control.
+**Run outcomes** shows counts and shares of runs closed in the last 24 hours. Select a status to open matching runs. **Show all outcomes** includes statuses with zero runs. Overview statistics refresh every 20 seconds, while the five recent failures and retrying activities refresh every 30 seconds. The Refresh button updates all three. Automatic polling pauses when the browser tab is in the background. If a refresh fails, the console keeps the last available counts and shows a retry control.
 
 From **Workflows**, open a run and choose **Pending** to see unfinished steps or **With errors** to find failures and retrying activities. Expand an activity to see its queue, worker, last heartbeat, configured timeouts and available deadlines. The history search also accepts a step number such as `#42`. To inspect a run removed by retention, enter its exact workflow ID and select **Look up archive by exact ID**. The archive lists the recorded history and Parquet object paths.
 
