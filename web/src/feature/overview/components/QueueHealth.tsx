@@ -6,23 +6,24 @@ import { formatNumber, formatSeconds } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { QueueInfo } from "@/types/sutra.types";
 import { SLOW_QUEUE_SECONDS, limitText } from "../../queues/components/QueuesTable";
+import { OverviewList } from "./OverviewList";
 
 /** One row per queue: a backlog bar, what is running, and how long the oldest task has waited. */
 export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
-  if (queues.length === 0) {
-    return <EmptyState icon={<Clock />} title="No queues yet" description="Queues appear when they have tasks or configured limits." />;
-  }
-  const maxBacklog = Math.max(10, ...queues.map((q) => q.workflow_ready + q.activity_ready + q.activity_running));
+  const maxBacklog = queues.reduce((max, q) => Math.max(max, q.workflow_ready + q.activity_ready + q.activity_running), 10);
   return (
-    <ul className="divide-y">
-      {queues.map((q) => {
+    <OverviewList
+      items={queues}
+      label="Queue health"
+      empty={<EmptyState icon={<Clock />} title="No queues yet" description="Queues appear when they have tasks or configured limits." />}
+      renderItem={(q) => {
         const ready = q.workflow_ready + q.activity_ready;
         const slow = ready > 0 && q.oldest_ready_seconds > SLOW_QUEUE_SECONDS;
         const pct = (n: number) => `${Math.min(100, (n / maxBacklog) * 100)}%`;
         return (
-          <li key={q.name} className="px-5 py-3.5">
+          <li key={q.name} className="px-4 py-2 sm:px-5">
             <div className="flex flex-wrap items-center gap-2">
-              <Link to={`/console/queues?queue=${encodeURIComponent(q.name)}`} className="font-mono text-[13px] font-medium hover:text-primary">
+              <Link to={`/console/queues?queue=${encodeURIComponent(q.name)}`} className="min-w-0 max-w-full truncate font-mono text-[13px] font-medium hover:text-primary" title={q.name}>
                 {q.name}
               </Link>
               {q.paused && <Badge variant="warning">Paused</Badge>}
@@ -34,7 +35,7 @@ export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
             </div>
             <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-info" aria-hidden /> {formatNumber(q.activity_running)} running
+                <span className="h-2 w-2 rounded-full bg-info" aria-hidden /> {formatNumber(q.activity_running)} {q.activity_running === 1 ? "activity" : "activities"} running
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className={cn("h-2 w-2 rounded-full", slow ? "bg-warning" : "bg-thread")} aria-hidden /> {formatNumber(ready)} waiting
@@ -48,7 +49,7 @@ export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
             </div>
           </li>
         );
-      })}
-    </ul>
+      }}
+    />
   );
 }

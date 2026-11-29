@@ -10,8 +10,8 @@ import type { Signal } from "@/types/sutra.types";
 export function SignalsTable({ signals }: { signals: Signal[] }) {
   const [open, setOpen] = useState<number | null>(null);
   return (
-    <Table>
-      <TableHeader className="bg-muted/40">
+    <Table scrollLabel="Signals">
+      <TableHeader className="sticky top-0 z-10 bg-card [&_th]:bg-muted/40">
         <TableRow className="hover:bg-transparent">
           <TableHead className="w-8 pl-4" />
           <TableHead>ID</TableHead>

@@ -5,6 +5,7 @@ import { Clock, Plus } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageContainer } from "../components/ui/PageContainer";
+import { PagedList } from "../components/ui/PagedList";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/skeleton";
 import { ErrorCard } from "../components/ErrorCard";
@@ -57,12 +58,21 @@ function QueuesPage() {
           <div className="p-4">
             <EmptyState icon={<Clock />} title="No queues yet" description="Queues appear when they have tasks or configured limits." />
           </div>
+        ) : visible.length === 0 ? (
+          <EmptyState title="No matching queues" description="Try another queue name." />
         ) : (
-          visible.length === 0 ? <EmptyState title="No matching queues" description="Try another queue name." /> : <QueuesTable
-            queues={visible}
-            onEdit={canEdit ? setEditing : undefined}
-            onTogglePause={canEdit ? (q) => patch.mutate({ queue: q.name, patch: { paused: !q.paused } }) : undefined}
-            pendingQueue={pendingQueue}
+          <PagedList
+            key={search}
+            items={visible}
+            label="Queues"
+            renderPage={items => (
+              <QueuesTable
+                queues={items}
+                onEdit={canEdit ? setEditing : undefined}
+                onTogglePause={canEdit ? (q) => patch.mutate({ queue: q.name, patch: { paused: !q.paused } }) : undefined}
+                pendingQueue={pendingQueue}
+              />
+            )}
           />
         )}
       </SectionCard>
@@ -92,7 +102,11 @@ function QueuesPage() {
             <EmptyState title="No concurrency groups" description="Start a workflow with a concurrency key, or set a limit for a key ahead of time." />
           </div>
         ) : (
-          <GroupsTable groups={groups.data ?? []} onEdit={canEdit ? setEditingGroup : undefined} />
+          <PagedList
+            items={groups.data ?? []}
+            label="Concurrency groups"
+            renderPage={items => <GroupsTable groups={items} onEdit={canEdit ? setEditingGroup : undefined} />}
+          />
         )}
       </SectionCard>
 

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cpu, GitBranch, Mail, Timer, Zap, type LucideIcon } from "lucide-react";
+import { DataPagination } from "@/components/ui/DataPagination";
+import { useClientPagination } from "@/hooks/useClientPagination";
 import { Card } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { Countdown } from "@/components/Countdown";
@@ -23,7 +25,7 @@ const WINDOWS = [
 ] as const;
 type WindowKey = (typeof WINDOWS)[number]["value"];
 
-const MAX_ROWS = 300;
+const ROWS_PER_PAGE = 15;
 const MAX_ATTEMPT_EVENTS = 1000;
 
 type Tone = "queued" | "done" | "failed" | "canceled" | "running" | "retry" | "waiting";
@@ -59,7 +61,7 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
   const live = isOpen(run.status);
   const now = useNow(live ? 5_000 : 60_000);
   const [win, setWin] = useState<WindowKey>("all");
-  const [hover, setHover] = useState<{ row: number; x: number } | null>(null);
+  const [hover, setHover] = useState<{ seq: number; x: number } | null>(null);
 
   const history = useEvents(run.workflow_id, run.run_id, { types: ["ActivityAttemptFailed", "ActivityReleased"], limit: MAX_ATTEMPT_EVENTS, order: "desc" }, live);
   const attemptEvents = history.data?.events;
@@ -86,7 +88,8 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
     [steps, attemptEvents, run.created_at, run.closed_at, now, active.ms, maxTicks],
   );
   const pendingBySeq = useMemo(() => new Map(pending.map((p) => [p.seq, p])), [pending]);
-  const rows = layout.rows.slice(0, MAX_ROWS);
+  const paging = useClientPagination(layout.rows, ROWS_PER_PAGE);
+  const rows = paging.pageItems;
   const visible = new Set<LegendKey>();
   const thinned = rows.some((r) => attemptsThinned(pendingBySeq.get(r.seq)?.attempt ?? r.attempt, cap));
 
@@ -106,7 +109,7 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
           <span className="text-sm font-semibold tabular-nums">{formatDuration(Math.max(0, runSpan))}</span>
         </div>
         {windows.length > 1 && (
-          <Segmented label="Time window" value={active.value} onChange={(v) => setWin(v)} options={windows.map((w) => ({ value: w.value, label: w.label }))} />
+          <Segmented label="Time window" value={active.value} onChange={(v) => { setWin(v); paging.resetPage(); setHover(null); }} options={windows.map((w) => ({ value: w.value, label: w.label }))} />
         )}
         <Legend visible={visible} />
       </div>
@@ -134,7 +137,7 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
         </div>
 
         <ol className="mt-1" aria-label="Steps on a time axis">
-          {rows.map((r, i) => {
+          {rows.map((r) => {
             const p = pendingBySeq.get(r.seq);
             const tone = toneOf(r, p);
             const Icon = KIND_ICON[r.kind] ?? Zap;
@@ -152,11 +155,11 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
                   className="relative h-7 rounded-md bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   tabIndex={0}
                   aria-label={`${r.name} ${step ? STEP_LABEL[step.status] : ""}`}
-                  onFocus={() => setHover({ row: i, x: (barStart + r.end) / 2 })}
+                  onFocus={() => setHover({ seq: r.seq, x: (barStart + r.end) / 2 })}
                   onBlur={() => setHover(null)}
                   onMouseMove={(ev) => {
                     const box = ev.currentTarget.getBoundingClientRect();
-                    setHover({ row: i, x: (ev.clientX - box.left) / box.width });
+                    setHover({ seq: r.seq, x: (ev.clientX - box.left) / box.width });
                   }}
                 >
                   {layout.ticks.map((t) => (
@@ -185,7 +188,7 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
                   {layout.now !== null && (
                     <span aria-hidden className="absolute -inset-y-1.5 w-0 border-l-2 border-dashed border-thread" style={{ left: pct(layout.now) }} />
                   )}
-                  {hover?.row === i && (
+                  {hover?.seq === r.seq && (
                     <RowTip r={r} step={step} p={p} x={hover.x} />
                   )}
                 </div>
@@ -202,11 +205,19 @@ export function TimeAxis({ run, steps, pending, stepLink }: { run: Run; steps: S
               {formatDateTime(layout.start)} to {formatDateTime(layout.end)}
             </p>
           )}
-          {layout.rows.length > MAX_ROWS && <p>Showing the first {MAX_ROWS} of {formatNumber(layout.rows.length)} steps. Zoom in, or use the list view.</p>}
           {truncated && <p>Showing the latest {formatNumber(MAX_ATTEMPT_EVENTS)} attempt events.</p>}
           {thinned && <p>{thinnedAttemptsNote(cap)}</p>}
         </div>
       </div>
+      {layout.rows.length > ROWS_PER_PAGE && (
+        <DataPagination
+          {...paging}
+          label="Time axis pagination"
+          rowsOnPage={rows.length}
+          onPageChange={page => { paging.setPage(page); setHover(null); }}
+          className="justify-end border-t px-4 py-2"
+        />
+      )}
     </Card>
   );
 }

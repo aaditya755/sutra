@@ -18,7 +18,7 @@ export function limitText(q: QueueInfo): string {
 
 /**
  * Queues with their backlog. With `onEdit`/`onTogglePause` (admins on the
- * Queues page) each row gets actions; the overview passes neither.
+ * Queues page) each row gets actions.
  */
 export function QueuesTable({
   queues,
@@ -33,8 +33,8 @@ export function QueuesTable({
 }) {
   const actions = !!(onEdit || onTogglePause);
   return (
-    <Table>
-      <TableHeader className="bg-muted/40">
+    <Table scrollLabel="Queues">
+      <TableHeader className="sticky top-0 z-10 bg-card [&_th]:bg-muted/40">
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Queue</TableHead>
           <TableHead className="text-right" title="Workflow tasks + activity tasks waiting for a worker">Backlog</TableHead>

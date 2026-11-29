@@ -1,3 +1,4 @@
+import { PagedList } from "@/components/ui/PagedList";
 import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Ban, GanttChart, Inbox, List, Mail, OctagonX, RefreshCw, RotateCcw, Waypoints, XCircle } from "lucide-react";
@@ -88,7 +89,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
             }
           />
           {archived.isLoading ? <TableSkeleton rows={2} /> : archived.isError ? <ErrorCard title="Archive lookup failed" error={archived.error} onRetry={() => archived.refetch()} /> :
-            archived.data?.length ? <TabSection title="Archived runs"><ArchivedRunsTable runs={archived.data} /></TabSection> : <p className="text-center text-sm text-muted-foreground">No archived runs found for this workflow ID.</p>}
+            archived.data?.length ? <TabSection title="Archived runs"><PagedList items={archived.data} label="Archived runs" renderPage={items => <ArchivedRunsTable runs={items} />} /></TabSection> : <p className="text-center text-sm text-muted-foreground">No archived runs found for this workflow ID.</p>}
         </CardContent>
       </Card>
     ) : (
@@ -189,7 +190,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
           ) : pending.isError ? (
             <ErrorCard title="Pending activities couldn't be loaded" error={pending.error} onRetry={() => pending.refetch()} />
           ) : (
-            <PendingActivities items={pending.data ?? []} stepLink={stepLink} closed={!live} />
+            <PendingActivities key={run.run_id} items={pending.data ?? []} stepLink={stepLink} closed={!live} />
           )}
         </TabsContent>
 
@@ -227,7 +228,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
             <EmptyState icon={<Mail />} title="No signals" description="No signals have been sent to this run." />
           ) : (
             <Card className="overflow-hidden">
-              <SignalsTable signals={signals.data ?? []} />
+              <PagedList key={run.run_id} items={signals.data ?? []} label="Signals" renderPage={items => <SignalsTable signals={items} />} />
             </Card>
           )}
         </TabsContent>
@@ -240,7 +241,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
               <ErrorCard title="Runs couldn't be loaded" error={runs.error} onRetry={() => runs.refetch()} />
             ) : (
               <Card className="overflow-hidden">
-                <RunsTable runs={runs.data ?? []} showRunId showType={false} highlightRunId={run.run_id} />
+                <PagedList items={runs.data ?? []} label="Workflow runs" renderPage={items => <RunsTable runs={items} showRunId showType={false} highlightRunId={run.run_id} />} />
               </Card>
             )}
           </TabSection>
@@ -253,7 +254,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
               <EmptyState title="No child workflows" description="This run did not start any child workflows." />
             ) : (
               <Card className="overflow-hidden">
-                <RunsTable runs={children.data ?? []} showRunId />
+                <PagedList key={run.run_id} items={children.data ?? []} label="Child workflows" renderPage={items => <RunsTable runs={items} showRunId />} />
               </Card>
             )}
           </TabSection>
@@ -268,7 +269,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
             <EmptyState title="No archived runs" description="Runs are archived and removed from the database once they pass the namespace's retention period." />
           ) : (
             <Card className="overflow-hidden">
-              <ArchivedRunsTable runs={archived.data ?? []} />
+              <PagedList items={archived.data ?? []} label="Archived runs" renderPage={items => <ArchivedRunsTable runs={items} />} />
             </Card>
           )}
         </TabsContent>

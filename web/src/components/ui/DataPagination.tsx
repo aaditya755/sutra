@@ -12,6 +12,7 @@ export const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
  * over an already-fetched array), "Next"/the range label are exact instead.
  */
 export function DataPagination({
+  label = "Pagination",
   page,
   pageSize,
   rowsOnPage,
@@ -23,6 +24,7 @@ export function DataPagination({
   sizes = PAGE_SIZE_OPTIONS,
   className = "pt-3",
 }: {
+  label?: string;
   page: number; // 0-based
   pageSize: number;
   rowsOnPage: number;
@@ -30,7 +32,7 @@ export function DataPagination({
   /** For cursor-paged endpoints that say whether more rows exist. */
   hasNext?: boolean;
   onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
+  onPageSizeChange?: (size: number) => void;
   isFetching?: boolean;
   /** The "Rows per page" choices; the default suits long server-paged lists. */
   sizes?: readonly number[];
@@ -41,8 +43,8 @@ export function DataPagination({
   const hasNext = hasNextProp ?? (totalCount != null ? to < totalCount : rowsOnPage === pageSize);
 
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-3", className)}>
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+    <nav aria-label={label} className={cn("flex flex-wrap items-center justify-between gap-3", className)}>
+      {onPageSizeChange && <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span>Rows per page</span>
         <SelectField
           label="Rows per page"
@@ -51,10 +53,10 @@ export function DataPagination({
           options={sizes.map((n) => ({ value: n, label: String(n) }))}
           className="h-8 w-[4.5rem]"
         />
-      </div>
+      </div>}
       <div className="flex items-center gap-3">
         <span className="tabular-nums text-xs text-muted-foreground">
-          {rowsOnPage > 0 ? `${from}–${to}` : "0"}
+          {rowsOnPage === 1 ? from : rowsOnPage > 1 ? `${from}–${to}` : "0"}
           {totalCount != null ? ` of ${totalCount}` : ""}
         </span>
         <div className="flex items-center gap-1">
@@ -78,6 +80,6 @@ export function DataPagination({
           </Button>
         </div>
       </div>
-    </div>
+    </nav>
   );
 }

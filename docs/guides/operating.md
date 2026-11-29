@@ -41,7 +41,9 @@ Open the console at `https://<your-sutra>/sutra-con/console`. Overview shows:
 - BLOCKED runs (click through to see them)
 - each queue's ready and running tasks, and the oldest waiting task
 - concurrency groups and how full they are
-- schedules
+- schedules, retrying activities, and recent failures
+
+Queue health and concurrency groups each show four records per page in a fixed-height panel. Use **Prev** and **Next** to browse, or open **Queues & limits** to search queues and page through the full tables. Overview statistics refresh every 10 seconds. If a refresh fails, the console keeps the last available counts and shows a retry control.
 
 From **Workflows**, open a run and choose **Pending** to see unfinished steps or **With errors** to find failures and retrying activities. Expand an activity to see its queue, worker, last heartbeat, configured timeouts and available deadlines. The history search also accepts a step number such as `#42`. To inspect a run removed by retention, enter its exact workflow ID and select **Look up archive by exact ID**. The archive lists the recorded history and Parquet object paths.
 
@@ -55,7 +57,7 @@ A healthy system has no BLOCKED runs, no old waiting tasks, and no queue with wo
 
 Open a run and choose **Timeline → Time axis**. **Elapsed** shows the run's
 duration, including for runs that finish in under a second. Short axes use
-millisecond ticks. Each row is a step. Open its name for details, or focus
+millisecond ticks. Each row is a step, and each page shows up to 15 steps. Open a step name for details, or focus
 the track to see timestamps and the latest attempt's duration.
 
 A dashed line covers earlier attempts when an activity retries or a worker

@@ -22,8 +22,8 @@ function UsageBar({ running, max }: { running: number; max: number }) {
 
 export function GroupsTable({ groups, onEdit }: { groups: ConcurrencyGroup[]; onEdit?: (g: ConcurrencyGroup) => void }) {
   return (
-    <Table>
-      <TableHeader className="bg-muted/40">
+    <Table scrollLabel="Concurrency groups">
+      <TableHeader className="sticky top-0 z-10 bg-card [&_th]:bg-muted/40">
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Concurrency key</TableHead>
           <TableHead>Running / limit</TableHead>

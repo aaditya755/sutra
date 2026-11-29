@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Simplify the console overview and paginate queue health, concurrency groups, and long workflow detail lists. See docs/guides/operating.md.
 - Console time axis shows the actual elapsed time, millisecond ticks on short runs, and separate markers for failed and released attempts. See docs/guides/operating.md.
 - Health edge-case fixes: a burst of crashes followed by a good run no longer makes a loop unhealthy; a database outage no longer makes `/healthz` 503 or triggers the fatal exit (`"database":"unreachable"` is shown instead); shutdown waits at most 10s for hung loops and logs `background loops did not stop in time`; bulk and namespace-deletion list queries time out after 1 minute; SDK `HealthStallAfter` has a 2-minute minimum and stall time starts when a slot frees; `WorkerHealth` adds `overdue_activities` and `overdue_workflow_tasks`. See docs/concepts/health-and-supervision.md and tests SV8 to SV10.
 - Worker and loop supervision: server background loops restart after a panic or an unexpected return (back-off 1s up to 1m). A loop that is stuck or keeps crashing makes `/healthz` return 503; after `SUTRA_LOOP_FATAL_AFTER` the process exits so Kubernetes restarts it (`SUTRA_LOOP_FATAL_EXIT`, default true). Side goroutines are panic-safe and counted in `sutra_panics_total`. `/readyz` checks starting, draining and the database. New metrics `sutra_loop_restarts_total` and `sutra_loop_healthy`. See docs/concepts/health-and-supervision.md and tests SV1 to SV7.

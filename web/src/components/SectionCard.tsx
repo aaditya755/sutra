@@ -13,6 +13,7 @@ export function SectionCard({
   children,
   className,
   contentClassName,
+  headerClassName,
   padded = true,
 }: {
   title?: ReactNode;
@@ -20,13 +21,14 @@ export function SectionCard({
   children: ReactNode;
   className?: string;
   contentClassName?: string;
+  headerClassName?: string;
   /** Set false for full-bleed content (e.g. a table that manages its own padding). */
   padded?: boolean;
 }) {
   return (
     <Card className={cn("overflow-hidden", className)}>
       {(title || actions) && (
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b px-5 py-3 sm:px-5 sm:py-3">
+        <CardHeader className={cn("flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b px-5 py-3 sm:px-5 sm:py-3", headerClassName)}>
           {title && <CardTitle className="font-display text-[15px] font-semibold">{title}</CardTitle>}
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </CardHeader>

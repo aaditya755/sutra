@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { PagedList } from "@/components/ui/PagedList";
 import { Stat } from "@/components/ui/Stat";
 import { Countdown } from "@/components/Countdown";
 import { ErrorBlock, JsonView } from "@/components/JsonView";
@@ -32,11 +33,16 @@ export function PendingActivities({ items, stepLink, closed }: { items: PendingA
     );
   }
   return (
-    <div className={cn("grid items-start gap-4", items.length > 1 && "@[85rem]:grid-cols-2 @[150rem]:grid-cols-3")}>
-      {items.map((p) => (
-        <PendingActivityCard key={p.seq} p={p} stepLink={stepLink(p.seq)} />
-      ))}
-    </div>
+    <PagedList
+      items={items}
+      label="Pending activities"
+      pageSize={6}
+      renderPage={pageItems => (
+        <div className={cn("mb-4 grid items-start gap-4", pageItems.length > 1 && "@[85rem]:grid-cols-2 @[150rem]:grid-cols-3")}>
+          {pageItems.map(p => <PendingActivityCard key={p.seq} p={p} stepLink={stepLink(p.seq)} />)}
+        </div>
+      )}
+    />
   );
 }
 

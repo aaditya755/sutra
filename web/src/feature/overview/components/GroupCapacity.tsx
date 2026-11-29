@@ -2,19 +2,20 @@ import { Layers } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { cn } from "@/lib/utils";
 import type { ConcurrencyGroup } from "@/types/sutra.types";
+import { OverviewList } from "./OverviewList";
 
 /** Each concurrency group as a capacity bar: one segment per slot, filled while used. */
 export function GroupCapacity({ groups }: { groups: ConcurrencyGroup[] }) {
-  if (groups.length === 0) {
-    return <EmptyState icon={<Layers />} title="No concurrency groups" description="Start workflows with a concurrency key to cap how many run at once." />;
-  }
   return (
-    <ul className="divide-y">
-      {groups.map((g) => {
+    <OverviewList
+      items={groups}
+      label="Concurrency groups"
+      empty={<EmptyState icon={<Layers />} title="No concurrency groups" description="Start workflows with a concurrency key to cap how many run at once." />}
+      renderItem={(g) => {
         const full = g.max_running > 0 && g.running >= g.max_running;
         const slots = Math.min(g.max_running, 24);
         return (
-          <li key={g.key} className="px-5 py-3.5">
+          <li key={g.key} className="px-4 py-2.5 sm:px-5">
             <div className="flex items-center gap-2">
               <span className="min-w-0 truncate font-mono text-[13px] font-medium" title={g.key}>
                 {g.key}
@@ -43,7 +44,7 @@ export function GroupCapacity({ groups }: { groups: ConcurrencyGroup[] }) {
             </p>
           </li>
         );
-      })}
-    </ul>
+      }}
+    />
   );
 }
