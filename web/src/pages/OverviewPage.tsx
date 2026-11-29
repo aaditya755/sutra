@@ -1,15 +1,15 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, CircleCheck, Clock3, ListRestart, Play, CalendarClock, Hourglass, OctagonPause, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowRight, Play, CalendarClock, Hourglass, OctagonPause, RefreshCw } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/skeleton";
 import { Sparkline } from "../components/ui/StatCard";
 import { ErrorCard } from "../components/ErrorCard";
+import { useState } from "react";
 import { SectionCard } from "../components/SectionCard";
 import { STATUS_LABEL, STATUS_TEXT } from "../feature/workflows/status";
 import { useStats, useStatsHistory, type StatsSample } from "../feature/overview/hooks";
-import { SLOW_QUEUE_SECONDS } from "../feature/queues/components/QueuesTable";
 import { GroupCapacity } from "../feature/overview/components/GroupCapacity";
 import { QueueHealth } from "../feature/overview/components/QueueHealth";
 import { RecentFailures } from "../feature/overview/components/RecentFailures";
@@ -17,7 +17,7 @@ import { RetryingActivities } from "../feature/overview/components/RetryingActiv
 import { useNamespace } from "../feature/namespace/namespaceStore";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useNow } from "../hooks/useNow";
-import { formatNumber, formatRelative, formatSeconds } from "../lib/format";
+import { formatNumber, formatRelative } from "../lib/format";
 import { cn } from "../lib/utils";
 import type { Stats } from "../types/sutra.types";
 
@@ -25,9 +25,9 @@ const OUTCOMES = ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED", "TERMINATED", 
 
 function Workload({ stats, samples }: { stats: Stats; samples: StatsSample[] }) {
   const metrics = [
-    { label: "Running", icon: Play, value: stats.open.RUNNING ?? 0, to: "/console/workflows?status=RUNNING", note: "Workflows in progress", trend: "running", stroke: "var(--info)" },
-    { label: "Queued", icon: Hourglass, value: stats.open.QUEUED ?? 0, to: "/console/workflows?status=QUEUED", note: "Waiting for a slot", trend: "queued", stroke: "var(--thread)" },
-    { label: "Blocked", icon: OctagonPause, value: stats.blocked, to: "/console/workflows?status=BLOCKED", note: "Waiting for a code fix", trend: "blocked", stroke: "var(--warning)" },
+    { label: "Running workflows", icon: Play, value: stats.open.RUNNING ?? 0, to: "/console/workflows?status=RUNNING", note: "Workflows in progress", trend: "running", stroke: "var(--info)" },
+    { label: "Queued workflows", icon: Hourglass, value: stats.open.QUEUED ?? 0, to: "/console/workflows?status=QUEUED", note: "Waiting for a slot", trend: "queued", stroke: "var(--thread)" },
+    { label: "Blocked workflows", icon: OctagonPause, value: stats.blocked, to: "/console/workflows?status=BLOCKED", note: "Waiting for a code fix", trend: "blocked", stroke: "var(--warning)" },
     { label: "Schedules", icon: CalendarClock, value: stats.schedules, to: "/console/schedules", note: "Includes paused schedules" },
   ] as const;
 
@@ -55,87 +55,45 @@ function outcomeLink(status: typeof OUTCOMES[number]) {
   return `/console/workflows?status=${status}&closed=24h&order=closed_desc`;
 }
 
-function Attention({ stats }: { stats: Stats }) {
-  const slow = stats.queues.filter(q => q.workflow_ready + q.activity_ready > 0 && q.oldest_ready_seconds > SLOW_QUEUE_SECONDS);
-  const oldest = slow.reduce<(typeof slow)[number] | undefined>((prior, q) => !prior || q.oldest_ready_seconds > prior.oldest_ready_seconds ? q : prior, undefined);
-  const signals = [
-    { count: stats.blocked, icon: OctagonPause, label: "Blocked workflows", detail: "Waiting for a code fix", to: "/console/workflows?status=BLOCKED" },
-    { count: stats.closed_24h.TIMED_OUT ?? 0, icon: Hourglass, label: "Timed-out runs", detail: "Last 24 hours", to: outcomeLink("TIMED_OUT") },
-    { count: stats.closed_24h.FAILED ?? 0, icon: ListRestart, label: "Failed runs", detail: "Last 24 hours", to: outcomeLink("FAILED") },
-    { count: slow.length, icon: Clock3, label: "Queues waiting over 5 min", detail: oldest ? `Oldest wait ${formatSeconds(oldest.oldest_ready_seconds)}` : "", to: oldest ? `/console/queues?queue=${encodeURIComponent(oldest.name)}` : "/console/queues" },
-  ].filter(signal => signal.count > 0);
-  return (
-    <section aria-labelledby="attention-title" className="overflow-hidden rounded-xl border bg-card">
-      <h2 id="attention-title" className="flex items-center gap-2 border-b px-5 py-3 font-display text-base font-semibold">
-        {signals.length ? <TriangleAlert className="size-4 text-warning" /> : <CircleCheck className="size-4 text-success" />}
-        Needs attention
-      </h2>
-      {signals.length ? <ul className="divide-y">{signals.map(signal => (
-        <li key={signal.label}>
-          <Link to={signal.to} className="group flex items-center gap-3 px-5 py-2.5 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-            <signal.icon aria-hidden className="size-4 shrink-0 text-warning" />
-            <span className="min-w-0 flex-1"><strong className="block text-sm font-medium">{signal.label}</strong><span className="block text-xs text-muted-foreground">{signal.detail}</span></span>
-            <strong className="font-display text-xl tabular-nums">{formatNumber(signal.count)}</strong>
-            <ArrowRight aria-hidden className="size-3.5 text-muted-foreground group-hover:text-primary" />
-          </Link>
-        </li>
-      ))}</ul> : <p className="px-5 py-4 text-sm text-muted-foreground">No blocked workflows or long queue waits. No failures or timeouts in the last 24 hours.</p>}
-    </section>
-  );
-}
-
 function Outcomes({ stats }: { stats: Stats }) {
+  const [expanded, setExpanded] = useState(false);
   const total = OUTCOMES.reduce((sum, status) => sum + (stats.closed_24h[status] ?? 0), 0);
+  const visible = OUTCOMES.filter(status => expanded || (stats.closed_24h[status] ?? 0) > 0);
   return (
-    <section aria-labelledby="outcomes-title" className="rounded-xl border bg-card px-5 py-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="outcomes-title" className="font-display text-base font-semibold">Run outcomes</h2>
-        <span className="text-xs text-muted-foreground">Last 24 hours</span>
+    <SectionCard title="Run outcomes" actions={<span className="text-xs text-muted-foreground">Last 24 hours</span>} padded={false}>
+      <div className="px-5 py-4">
+        <div className="flex flex-wrap items-baseline gap-2"><strong className="font-display text-4xl font-semibold tracking-tight tabular-nums">{formatNumber(total)}</strong><span className="text-sm text-muted-foreground">closed runs</span></div>
+        <div aria-hidden className="my-4 flex h-3 overflow-hidden rounded-full bg-muted">
+          {OUTCOMES.map(status => <span key={status} className={cn("bg-current", STATUS_TEXT[status])} style={{ width: total ? `${100 * (stats.closed_24h[status] ?? 0) / total}%` : "0%" }} />)}
+        </div>
+        {total === 0 && <p className="text-sm text-muted-foreground">No runs closed during this period.</p>}
+        {visible.map(status => {
+          const count = stats.closed_24h[status] ?? 0;
+          return <Link key={status} to={outcomeLink(status)} className="group flex items-center gap-2 border-b py-2 text-sm hover:text-primary">
+            <span aria-hidden className={cn("size-2 rounded-full bg-current", STATUS_TEXT[status])} />
+            {STATUS_LABEL[status]}
+            <strong className="ml-auto tabular-nums">{formatNumber(count)}</strong>
+            <span className="w-14 text-right text-xs tabular-nums text-muted-foreground">{total ? `${(100 * count / total).toFixed(1)}%` : "—"}</span>
+            <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
+          </Link>;
+        })}
+        {OUTCOMES.some(status => !stats.closed_24h[status]) && <button type="button" aria-expanded={expanded} className="mt-3 text-xs font-medium text-primary hover:underline" onClick={() => setExpanded(!expanded)}>{expanded ? "Hide zero counts" : "Show all outcomes"}</button>}
       </div>
-      <div className="mt-2 flex items-baseline gap-2"><strong className="font-display text-3xl font-semibold tracking-tight tabular-nums">{formatNumber(total)}</strong><span className="text-sm text-muted-foreground">closed runs</span></div>
-      <div aria-hidden className="my-3 flex h-2 overflow-hidden rounded-full bg-muted">
-        {OUTCOMES.map(status => <span key={status} className={cn("bg-current", STATUS_TEXT[status])} style={{ width: total ? `${100 * (stats.closed_24h[status] ?? 0) / total}%` : "0%" }} />)}
-      </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1 @4xl:grid-cols-3">
-        {OUTCOMES.map(status => <Link key={status} to={outcomeLink(status)} className="flex items-center gap-1.5 rounded py-1 text-xs hover:underline focus-visible:outline-ring">
-          <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-current", STATUS_TEXT[status])} />
-          <span className="text-muted-foreground">{STATUS_LABEL[status]}</span>
-          <strong className="ml-auto tabular-nums">{formatNumber(stats.closed_24h[status] ?? 0)}</strong>
-        </Link>)}
-      </div>
-    </section>
+    </SectionCard>
   );
 }
 
 function Capacity({ stats }: { stats: Stats }) {
-  const waiting = stats.queues.filter(queue => queue.workflow_ready + queue.activity_ready > 0);
-  const oldest = waiting.reduce((max, queue) => Math.max(max, queue.oldest_ready_seconds), 0);
-  const paused = stats.queues.filter(queue => queue.paused).length;
+  const queued = stats.groups.reduce((sum, group) => sum + group.queued, 0);
   const saturated = stats.groups.filter(group => group.max_running > 0 && group.running >= group.max_running).length;
-
   return (
-    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <SectionCard
-        title="Queue health"
-        headerClassName="min-h-13"
-        padded={false}
-        actions={<Button variant="ghost" size="xs" asChild><Link to="/console/queues">View queues <ArrowRight /></Link></Button>}
-      >
-        <p className="min-h-10 border-b bg-muted/25 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
-          <strong className="font-medium text-foreground">{formatNumber(stats.queues.length)} queues</strong>
-          <span> · {formatNumber(waiting.length)} with waiting tasks · {formatNumber(paused)} paused</span>
-          {oldest > 0 && <span> · Oldest task waiting {formatSeconds(oldest)}</span>}
-        </p>
-        <QueueHealth queues={stats.queues} />
-      </SectionCard>
-      <SectionCard title="Concurrency groups" headerClassName="min-h-13" padded={false}>
-        <p className="min-h-10 border-b bg-muted/25 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
-          <strong className="font-medium text-foreground">{formatNumber(stats.groups.length)} groups</strong>
-          <span> · {formatNumber(saturated)} at capacity</span>
-        </p>
-        <GroupCapacity groups={stats.groups} />
-      </SectionCard>
-    </div>
+    <details className="rounded-xl border bg-card">
+      <summary className="cursor-pointer rounded-xl px-5 py-3 text-sm">
+        <strong className="font-display">Concurrency groups</strong>
+        <span className="ml-2 text-xs text-muted-foreground">{formatNumber(stats.groups.length)} groups · {formatNumber(saturated)} at capacity · {formatNumber(queued)} runs waiting</span>
+      </summary>
+      <GroupCapacity groups={stats.groups} />
+    </details>
   );
 }
 
@@ -164,12 +122,16 @@ function OverviewPage() {
       {stats.isError && <ErrorCard title={data ? "Refresh failed. Showing the last available counts." : "Stats couldn't be loaded"} error={stats.error} onRetry={() => stats.refetch()} />}
       {data ? (
         <>
-          <div className="grid gap-4 @4xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <Attention stats={data} />
-            <Outcomes stats={data} />
-          </div>
           <Workload stats={data} samples={samples} />
-          <Capacity stats={data} />
+          <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+            <SectionCard title="Queue backlog" padded={false} actions={<Button variant="ghost" size="xs" asChild><Link to="/console/queues">Manage queues <ArrowRight /></Link></Button>}>
+              <QueueHealth queues={data.queues} />
+            </SectionCard>
+            <div className="grid gap-4">
+              <Outcomes stats={data} />
+              <Capacity stats={data} />
+            </div>
+          </div>
         </>
       ) : !stats.isError && <Skeleton className="h-28 w-full rounded-xl" />}
 
