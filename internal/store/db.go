@@ -53,6 +53,11 @@ func (db *DB) Close() {
 	db.Pool.Close()
 }
 
+// NamespaceLockPoolStat is the replica's pool snapshot for namespace advisory locks.
+func (db *DB) NamespaceLockPoolStat() *pgxpool.Stat {
+	return db.namespaceLocks.Stat()
+}
+
 func (db *DB) Ping(ctx context.Context) error { return db.Pool.Ping(ctx) }
 
 // Tx is a running transaction. All write queries are methods on Tx.

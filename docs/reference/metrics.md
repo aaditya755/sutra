@@ -6,10 +6,12 @@ Alert rules are in `deploy/prometheus/sutra-alerts.yml`. For what to do when an 
 
 ## How to read the numbers
 
-Two kinds of metrics:
+Use the aggregation that matches the metric:
 
 - **Counters** (values that only go up) are counted **per replica**. To get the total, use `sum` across replicas, for example `sum(rate(sutra_tasks_claimed_total[5m]))`.
 - **Database gauges** (values that come from Postgres) are the **same on every replica**. Use `max`, not `sum`, or you count each value twice.
+
+Connection pool gauges describe only the replica being scraped. Check each replica separately for saturation.
 
 Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (default 15 seconds).
 
@@ -21,6 +23,21 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 |---|---|---|---|
 | `sutra_http_requests_total` | counter | `route`, `code` | API calls, by route pattern and status code. |
 | `sutra_http_request_duration_seconds` | histogram | `route` | How long each call takes. Long polls are not counted. |
+| `sutra_workflow_start_duration_seconds` | histogram | `result` | Time to execute a workflow start after authorization and decoding. The histogram count separates new runs (`started`), idempotent replies (`replayed`), reuse conflicts (`already_started`), and requests ending with `canceled` or `error`. |
+| `sutra_workflow_start_transaction_duration_seconds` | histogram | none | Time spent on the workflow start transaction, including pool acquisition and any retries. |
+
+### Database connection pools (per replica)
+
+`pool` is `primary` for workflow, task, and application queries or
+`namespace_locks` for the pool that holds namespace advisory locks during writes.
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_db_pool_connections` | gauge | `pool`, `state` | Connections currently acquired, idle, or being established (`constructing`). |
+| `sutra_db_pool_max_connections` | gauge | `pool` | Configured limit for each pool. |
+| `sutra_db_pool_empty_acquires_total` | counter | `pool` | Successful acquires that had to wait because the pool had no available connection. |
+| `sutra_db_pool_empty_acquire_wait_seconds_total` | counter | `pool` | Total wait time for those successful acquires. |
+| `sutra_db_pool_canceled_acquires_total` | counter | `pool` | Acquires canceled before a connection was acquired. |
 
 ### Tasks and workflows
 
@@ -88,12 +105,31 @@ See [Health and supervision](../concepts/health-and-supervision.md).
 sum(rate(sutra_http_requests_total{code=~"5.."}[5m]))
   / clamp_min(sum(rate(sutra_http_requests_total[5m])), 1)
 
+# Workflow-start p95 by outcome
+histogram_quantile(0.95,
+  sum by (le, result) (rate(sutra_workflow_start_duration_seconds_bucket[5m])))
+
+# Start request rate by outcome (idempotent retries appear as replayed)
+sum by (result) (rate(sutra_workflow_start_duration_seconds_count[5m]))
+
+# Mean wait among successful acquires that had to wait, per replica and pool
+rate(sutra_db_pool_empty_acquire_wait_seconds_total[5m])
+  / rate(sutra_db_pool_empty_acquires_total[5m])
+
 # Oldest waiting activity task, per queue
 max by (ns, queue) (sutra_queue_oldest_ready_seconds{kind="activity"})
 
 # Archived runs per minute, by result
 sum by (result) (rate(sutra_archived_runs_total[5m])) * 60
 ```
+
+When workflow starts slow down, compare the start histogram with the transaction
+histogram and connection pool waits. Use the HTTP route histogram to include
+authorization and namespace locking. The two phase histograms summarize
+different sets of requests, so compare their trends without subtracting
+percentiles. If Sutra's server-side latency stays low, check the gateway and
+client network. Queue age shows whether workers are picking up tasks after the
+server accepts a start.
 
 ## Alert rules
 

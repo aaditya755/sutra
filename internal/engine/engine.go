@@ -178,11 +178,13 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 			return nil
 		})
 	}
+	transactionStarted := time.Now()
 	err = attempt()
 	if store.IsUniqueViolation(err) {
 		// Two starts raced for the same workflow ID. Run again: we now see the winner.
 		err = attempt()
 	}
+	metrics.WorkflowStartTransactionDuration.Observe(time.Since(transactionStarted).Seconds())
 	return resp, err
 }
 

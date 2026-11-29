@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	sapi "github.com/debrajrout/sutra/internal/api"
@@ -119,7 +120,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	h.Routes(mux)
-	mux.Handle("GET /metrics", promhttp.Handler())
+	poolMetrics := prometheus.NewRegistry()
+	poolMetrics.MustRegister(metrics.DatabasePools(db.Pool.Stat, db.NamespaceLockPoolStat))
+	scrape := promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, poolMetrics}, promhttp.HandlerOpts{})
+	mux.Handle("GET /metrics", promhttp.InstrumentMetricHandler(poolMetrics, scrape))
 	// Console at /sutra-con/. The API is also reachable at /sutra-con/api/..., so a
 	// gateway only has to route one prefix (e.g. example.com/sutra-con/) to Sutra.
 	// Same handlers, same API-key checks: only the path prefix differs.

@@ -202,8 +202,28 @@ func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	startedAt := time.Now()
 	resp, err := h.Engine.StartWorkflow(r.Context(), r.PathValue("ns"), req)
+	metrics.WorkflowStartDuration.WithLabelValues(workflowStartResult(resp, err)).Observe(time.Since(startedAt).Seconds())
 	h.reply(w, resp, err)
+}
+
+func workflowStartResult(resp api.StartWorkflowResponse, err error) string {
+	if err == nil {
+		if resp.Started {
+			return "started"
+		}
+		return "replayed"
+	}
+
+	var engineErr *engine.Error
+	if errors.As(err, &engineErr) && engineErr.Code == engine.CodeAlreadyStarted {
+		return "already_started"
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "canceled"
+	}
+	return "error"
 }
 
 // listWorkflows is GET /workflows: search with filters and keyset paging (see search.go).

@@ -15,6 +15,17 @@ var (
 		Name: "sutra_http_request_duration_seconds", Help: "API request time (long polls excluded).",
 		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5}}, []string{"route"})
 
+	WorkflowStartDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sutra_workflow_start_duration_seconds",
+		Help:    "Workflow start execution time after authorization and request decoding, by outcome.",
+		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+	}, []string{"result"})
+	WorkflowStartTransactionDuration = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "sutra_workflow_start_transaction_duration_seconds",
+		Help:    "Time spent on the workflow start transaction, including connection acquisition and retries.",
+		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+	})
+
 	TasksClaimed = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "sutra_tasks_claimed_total", Help: "Tasks handed to workers."}, []string{"kind"})
 	WorkflowTasks = promauto.NewCounterVec(prometheus.CounterOpts{
