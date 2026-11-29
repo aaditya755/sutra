@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Overview highlights long queue waits, blocked workflows, and failed or timed-out runs. Each 24-hour outcome links to its filtered workflow list.
 - Simplify the console overview and paginate queue health, concurrency groups, and long workflow detail lists. See docs/guides/operating.md.
 - Console time axis shows the actual elapsed time, millisecond ticks on short runs, and separate markers for failed and released attempts. See docs/guides/operating.md.
 - Health edge-case fixes: a burst of crashes followed by a good run no longer makes a loop unhealthy; a database outage no longer makes `/healthz` 503 or triggers the fatal exit (`"database":"unreachable"` is shown instead); shutdown waits at most 10s for hung loops and logs `background loops did not stop in time`; bulk and namespace-deletion list queries time out after 1 minute; SDK `HealthStallAfter` has a 2-minute minimum and stall time starts when a slot frees; `WorkerHealth` adds `overdue_activities` and `overdue_workflow_tasks`. See docs/concepts/health-and-supervision.md and tests SV8 to SV10.
