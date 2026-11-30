@@ -7,6 +7,7 @@ import { durationBetween, formatDateTime, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Run } from "@/types/sutra.types";
 import { workflowLink } from "../status";
+import type { WorkflowPaging } from "../paging";
 import { RunStatusCell } from "./RunStatusBadge";
 
 const MAX_TAGS = 3;
@@ -24,6 +25,8 @@ export function SearchRunsTable({
   onTogglePage,
   selectable,
   dimmed,
+  returnTo,
+  returnPaging,
 }: {
   runs: Run[];
   selected: Set<string>;
@@ -31,6 +34,8 @@ export function SearchRunsTable({
   onTogglePage: (all: boolean) => void;
   selectable: boolean;
   dimmed?: boolean;
+  returnTo: string;
+  returnPaging: WorkflowPaging;
 }) {
   const now = useNow(5_000);
   const cols = selectable ? COLS : COLS_NOSEL;
@@ -68,7 +73,7 @@ export function SearchRunsTable({
                 <RunStatusCell status={r.status} blocked={r.blocked} />
               </span>
               <span className="min-w-0">
-                <Link to={to} className="block truncate font-mono text-[13px] font-medium hover:underline" title={r.workflow_id}>
+                <Link to={to} state={{ workflowListReturn: { to: returnTo, paging: returnPaging } }} className="block truncate font-mono text-[13px] font-medium hover:underline" title={r.workflow_id}>
                   {r.workflow_id}
                 </Link>
                 <span className="block truncate font-mono text-[11px] text-muted-foreground" title={r.run_id}>
@@ -103,7 +108,7 @@ export function SearchRunsTable({
                   </span>
                 )}
               </span>
-              <Link to={to} aria-label={`Open ${r.workflow_id}`} className="text-muted-foreground hover:text-foreground">
+              <Link to={to} state={{ workflowListReturn: { to: returnTo, paging: returnPaging } }} aria-label={`Open ${r.workflow_id}`} className="text-muted-foreground hover:text-foreground">
                 <ChevronRight className="h-4 w-4" />
               </Link>
             </li>

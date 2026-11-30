@@ -1,6 +1,7 @@
 import { PagedList } from "@/components/ui/PagedList";
 import { useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { getWorkflowListReturn } from "../paging";
 import { Ban, GanttChart, Inbox, List, Mail, OctagonX, RefreshCw, RotateCcw, Waypoints, XCircle } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -40,6 +41,8 @@ const tabs = ["timeline", "pending", "events", "input", "result", "state", "sign
 
 export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; runId?: string }) {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const workflowReturn = getWorkflowListReturn(location.state);
   const requested = params.get("view") ?? "timeline";
   const tab = tabs.includes(requested) ? requested : "timeline";
   const runQuery = useRun(workflowId, runId, ["input", "result", "state"].includes(tab) ? tab : "summary");
@@ -51,7 +54,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
     next.delete("step");
     if (run) next.set("run_id", run.run_id);
     return next;
-  });
+  }, { state: location.state });
 
   const timelineLayout = params.get("layout") === "axis" ? "axis" : "list";
   const focusStep = Number(params.get("step")) || undefined;
@@ -62,7 +65,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
     const next = new URLSearchParams(prev);
     next.set("layout", layout);
     return next;
-  });
+  }, { state: location.state });
 
   const summary = useRunSummary(workflowId, run?.run_id);
   const pending = usePendingActivities(workflowId, run?.run_id, live, tab === "pending");
@@ -84,7 +87,7 @@ export function WorkflowDetailView({ workflowId, runId }: { workflowId: string; 
             description={`The selected run of "${workflowId}" has no live record in this namespace.`}
             action={
               <Button variant="outline" size="sm" asChild>
-                <Link to="/console/workflows">Back to workflows</Link>
+                <Link to={workflowReturn?.to ?? "/console/workflows"} state={workflowReturn ? { workflowsPaging: workflowReturn.paging } : undefined}>Back to workflows</Link>
               </Button>
             }
           />

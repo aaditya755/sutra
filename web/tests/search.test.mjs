@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_SEARCH, countText, describeFilter, hasFilters, parseSearchParams, parseTag, searchQuery, toRunFilter, toSearchParams } from '../src/feature/workflows/search.ts';
+import { getWorkflowListReturn, restoreWorkflowPaging } from '../src/feature/workflows/paging.ts';
 
 test('a search survives a round trip through the URL', () => {
   const url = new URLSearchParams('status=running,FAILED,BLOCKED&type=ReportWF&tag=sutra.backfill=abc&tag=org=acme&created=24h&closed_after=2026-11-01T00:00:00Z&has_task_error=true&order=created_asc&size=100&count=1');
@@ -39,4 +40,12 @@ test('filters become API parameters and a bulk RunFilter', () => {
   assert.equal(words[1], 'Tag sutra.backfill = b1');
   assert.equal(words[3], 'No task error');
   assert.equal(countText(100000, true), '100,000+');
+});
+
+test('workflow return restores the cursor trail for page three', () => {
+  const saved = { key: 'default|status=RUNNING|created_desc|50', page: 2, cursors: ['', 'cursor-2', 'cursor-3'], count: { count: 125 } };
+  assert.deepEqual(restoreWorkflowPaging({ workflowsPaging: saved }, saved.key), saved);
+  assert.deepEqual(restoreWorkflowPaging({ workflowsPaging: saved }, 'other-filter'), { key: 'other-filter', page: 0, cursors: [''] });
+  assert.deepEqual(getWorkflowListReturn({ workflowListReturn: { to: '/console/workflows?status=RUNNING', paging: saved } }), { to: '/console/workflows?status=RUNNING', paging: saved });
+  assert.equal(getWorkflowListReturn({ workflowListReturn: { to: '/console/usage', paging: saved } }), null);
 });

@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { Link, useMatches, type Params } from "react-router-dom";
+import { Link, useLocation, useMatches, type Params } from "react-router-dom";
+import { getWorkflowListReturn } from "@/feature/workflows/paging";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -23,6 +24,8 @@ interface Crumb {
 
 export function Breadcrumbs() {
   const matches = useMatches();
+  const location = useLocation();
+  const workflowReturn = location.pathname.startsWith("/console/workflows/") ? getWorkflowListReturn(location.state) : null;
 
   const crumbs: Crumb[] = matches
     .filter((m) => (m.handle as RouteHandle | undefined)?.crumb)
@@ -49,7 +52,7 @@ export function Breadcrumbs() {
                   <BreadcrumbPage className="truncate">{crumb.label}</BreadcrumbPage>
                 ) : (
                   <BreadcrumbLink asChild>
-                    <Link to={crumb.pathname} className="truncate">
+                    <Link to={crumb.pathname === "/console/workflows" && workflowReturn ? workflowReturn.to : crumb.pathname} state={crumb.pathname === "/console/workflows" && workflowReturn ? { workflowsPaging: workflowReturn.paging } : undefined} className="truncate">
                       {crumb.label}
                     </Link>
                   </BreadcrumbLink>

@@ -49,6 +49,8 @@ Open the console at `https://<your-sutra>/sutra-con/console`. Overview shows:
 
 From **Workflows**, open a run and choose **Pending** to see unfinished steps or **With errors** to find failures and retrying activities. Expand an activity to see its queue, worker, last heartbeat, configured timeouts and available deadlines. The history search also accepts a step number such as `#42`. To inspect a run removed by retention, enter its exact workflow ID and select **Look up archive by exact ID**. The archive lists the recorded history and Parquet object paths.
 
+When you open a run from a later Workflows search page, browser Back or the Workflows breadcrumb returns to that same result page. The console keeps the cursor trail in the browser history entry for the list; changing the search or queue starts again on page one.
+
 **Workers** groups currently leased tasks by worker identity and queue. An idle process will disappear once it releases its last lease. Use queue backlog and poller metrics when investigating missing workers.
 
 Settings shows the namespace's retention and its API keys.

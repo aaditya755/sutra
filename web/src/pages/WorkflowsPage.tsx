@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Hash, Layers, Link2, Play, RefreshCw, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../components/ui/button";
@@ -17,6 +17,8 @@ import { SearchFilters } from "../feature/workflows/components/SearchFilters";
 import { SearchRunsTable } from "../feature/workflows/components/SearchRunsTable";
 import { StartWorkflowDialog } from "../feature/workflows/components/StartWorkflowDialog";
 import { useSearchRuns } from "../feature/workflows/hooks";
+import { restoreWorkflowPaging, type WorkflowPaging } from "../feature/workflows/paging";
+import { useNamespace } from "../feature/namespace/namespaceStore";
 import { ORDERS, PAGE_SIZES, countText, hasFilters, parseSearchParams, toRunFilter, toSearchParams, type SearchState } from "../feature/workflows/search";
 import { workflowLink } from "../feature/workflows/status";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
@@ -28,12 +30,14 @@ import { BULK_LIMITS, type Run, type SearchOrder } from "../types/sutra.types";
 function WorkflowsPage() {
   useDocumentTitle("Workflows");
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const namespace = useNamespace();
   const [starting, setStarting] = useState(false);
   const canBulk = useAccess("workflows.bulk");
 
   // The URL is the source of truth, so a search can be shared or bookmarked.
   const search = useMemo(() => parseSearchParams(params), [params]);
-  const setSearch = (next: SearchState) => setParams(toSearchParams(next), { replace: true });
 
   // Typing changes the URL at once; the request waits until typing pauses.
   const urlKey = useDebouncedValue(toSearchParams({ ...search, size: 50, order: "created_desc", count: false }).toString(), 350);
@@ -43,20 +47,22 @@ function WorkflowsPage() {
   const now = useMemo(() => Date.now(), [urlKey, refreshTick]);
   const filter = useMemo(() => toRunFilter(parseSearchParams(new URLSearchParams(urlKey)), now), [urlKey, now]);
 
-  // Server cursor paging: cursors[i] opens page i.
-  const [cursors, setCursors] = useState<string[]>([""]);
-  const [page, setPage] = useState(0);
-  const pageKey = `${urlKey}|${search.order}|${search.size}`;
+  // Server cursor paging: cursors[i] opens page i. Save the trail on this
+  // history entry so returning from a run restores the same result page.
+  const pageKey = `${namespace}|${urlKey}|${search.order}|${search.size}`;
+  const [paging, setPaging] = useState<WorkflowPaging>(() => restoreWorkflowPaging(location.state, pageKey));
+  const activePaging = paging.key === pageKey ? paging : restoreWorkflowPaging(null, pageKey);
+  const { page, cursors } = activePaging;
   useEffect(() => {
-    setCursors([""]);
-    setPage(0);
-  }, [pageKey]);
+    if (paging.key !== pageKey) setPaging(restoreWorkflowPaging(null, pageKey));
+  }, [pageKey, paging.key]);
+  const setSearch = (next: SearchState) => setParams(toSearchParams(next), { replace: true, state: { workflowsPaging: activePaging } });
 
   const query = useSearchRuns(filter, { order: search.order, limit: search.size, cursor: cursors[page] || undefined, count: search.count && page === 0 });
   const runs = query.data?.runs ?? [];
   const next = query.data?.next;
   // Keep the count from the first page while paging on.
-  const countRef = useRef<{ key: string; count: number; capped?: boolean } | null>(null);
+  const countRef = useRef<{ key: string; count: number; capped?: boolean } | null>(activePaging.count ? { key: pageKey, ...activePaging.count } : null);
   if (query.data?.count !== undefined && page === 0 && !query.isPlaceholderData) countRef.current = { key: pageKey, count: query.data.count, capped: query.data.count_capped };
   const count = search.count && countRef.current?.key === pageKey ? countRef.current : null;
 
@@ -82,8 +88,10 @@ function WorkflowsPage() {
 
   const filtered = hasFilters(search);
   const goTo = (p: number) => {
-    if (p > page && next) setCursors((prev) => [...prev.slice(0, page + 1), next]);
-    setPage(p);
+    const trail = p > page && next ? [...cursors.slice(0, page + 1), next] : cursors;
+    const nextPaging: WorkflowPaging = { key: pageKey, page: p, cursors: trail, count: countRef.current?.key === pageKey ? { count: countRef.current.count, capped: countRef.current.capped } : undefined };
+    setPaging(nextPaging);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: { workflowsPaging: nextPaging } });
   };
 
   return (
@@ -198,6 +206,8 @@ function WorkflowsPage() {
                 onToggle={toggle}
                 onTogglePage={togglePage}
                 dimmed={query.isFetching && query.isPlaceholderData}
+                returnTo={`${location.pathname}${location.search}`}
+                returnPaging={activePaging}
               />
             </div>
             <div className="border-t px-4 py-2">
