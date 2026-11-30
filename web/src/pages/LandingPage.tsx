@@ -17,6 +17,7 @@ import { HowItWorks } from "../feature/landing/HowItWorks";
 import { LandingNav } from "../feature/landing/LandingNav";
 import { Meaning } from "../feature/landing/Meaning";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useHashScroll } from "../hooks/useHashScroll";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -28,6 +29,7 @@ const BG = "oklch(0.13 0.03 280)";
  */
 export default function LandingPage() {
   useDocumentTitle("Durable workflows");
+  useHashScroll();
   const page = useRef<HTMLDivElement>(null);
 
   // Match the page behind the landing (overscroll) to its dark look.

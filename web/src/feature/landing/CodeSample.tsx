@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Reveal, SectionTitle } from "./Reveal";
 
 // Adapted from examples/hello/main.go.
@@ -15,7 +16,7 @@ func OrderWorkflow(ctx sutra.Context, o Order) (string, error) {
 	var approver string
 	sutra.GetSignalChannel(ctx, "approve").Receive(ctx, &approver)
 
-	if err := sutra.Sleep(ctx, 72*time.Hour); err != nil { // durable: survives restarts
+	if err := sutra.Sleep(ctx, 2*time.Second); err != nil { // durable: survives restarts
 		return "", err
 	}
 
@@ -59,8 +60,8 @@ export function CodeSample() {
     <section id="code" className="relative mx-auto max-w-5xl scroll-mt-20 px-5 py-24 sm:px-8">
       <SectionTitle
         eyebrow="Plain Go"
-        title="Write the workflow like normal code"
-        sub="No YAML, no state machines. Activities, signals and sleeps are function calls; Sutra makes them durable."
+        title="A workflow you can actually run"
+        sub="Charge, wait for an approval signal, then ship. Sutra saves each completed step so a worker restart can resume the run."
       />
       <Reveal className="mt-12">
         <div className="overflow-hidden rounded-2xl border border-white/10 bg-[oklch(0.14_0.03_280)] shadow-[0_30px_80px_-40px_oklch(0.3_0.2_285/70%)]">
@@ -68,7 +69,7 @@ export function CodeSample() {
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-            <span className="ml-2 font-mono text-xs text-white/45">examples/hello/main.go</span>
+            <span className="ml-2 min-w-0 truncate font-mono text-xs text-white/45">OrderWorkflow · examples/hello/main.go</span>
             <button
               type="button"
               onClick={async () => {
@@ -90,6 +91,12 @@ export function CodeSample() {
             <code>{highlight(CODE)}</code>
           </pre>
         </div>
+        <div className="mt-5 grid gap-3 text-sm text-white/65 sm:grid-cols-3">
+          <p><span className="mr-2 font-mono text-thread">01</span> Register the workflow and activities on an <strong className="font-medium text-white">orders</strong> worker.</p>
+          <p><span className="mr-2 font-mono text-thread">02</span> Start a run with a stable workflow ID and queue <strong className="font-medium text-white">orders</strong>.</p>
+          <p><span className="mr-2 font-mono text-thread">03</span> Send the <strong className="font-medium text-white">approve</strong> signal and read the result.</p>
+        </div>
+        <p className="mt-5 text-sm text-white/50">Adapted from the runnable example, which also includes worker setup, start, signal and result handling. <Link to="/guide#first-run" className="font-medium text-thread underline-offset-4 hover:underline focus-visible:underline">Follow the quick start →</Link></p>
       </Reveal>
     </section>
   );
