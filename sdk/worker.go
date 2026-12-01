@@ -43,6 +43,18 @@ type WorkerOptions struct {
 	// may legitimately last up to 90s (the client's response-header timeout).
 	HealthStallAfter time.Duration
 	Logger           *slog.Logger
+	// ObserveWorkflowReplay receives a timing sample after the worker attempts to
+	// report the task result. Calls may run concurrently. Keep the callback fast because
+	// it runs before the worker releases the task's concurrency slot.
+	ObserveWorkflowReplay func(WorkflowReplayObservation)
+}
+
+// WorkflowReplayObservation measures one SDK replay, excluding HTTP I/O.
+type WorkflowReplayObservation struct {
+	Duration time.Duration
+	// Failed means the replay itself failed, for example due to nondeterminism.
+	// A successful replay can still produce a workflow failure command.
+	Failed bool
 }
 
 type workflowDef struct {
@@ -282,7 +294,8 @@ func (w *Worker) lastPollError() string {
 func (w *Worker) pollWorkflowTask() bool {
 	var t api.WorkflowTask
 	status, err := w.c.t.once(w.pollCtx, http.MethodPost,
-		w.c.path("/queues/%s/workflow-tasks/poll", url.PathEscape(w.queue)), mustJSON(api.PollRequest{WorkerID: w.opts.Identity}), &t)
+		w.c.path("/queues/%s/workflow-tasks/poll", url.PathEscape(w.queue)),
+		mustJSON(api.PollRequest{WorkerID: w.opts.Identity, OmitConsumedSignalPayloads: true}), &t)
 	if err != nil {
 		if w.pollCtx.Err() == nil {
 			w.log.Warn("poll workflow task failed", "error", err)
@@ -323,7 +336,14 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		w.workflowTaskHeartbeats(hbCtx, t)
 	}()
 	finished := w.watchOverdue(hbCtx.Done(), &w.overdueWFs, "workflow task "+t.Run.WorkflowType)
+	var replayStarted time.Time
+	if w.opts.ObserveWorkflowReplay != nil {
+		replayStarted = time.Now()
+	}
 	req, failure := replay(def, t)
+	if !replayStarted.IsZero() {
+		defer w.observeWorkflowReplay(WorkflowReplayObservation{Duration: time.Since(replayStarted), Failed: failure != nil})
+	}
 	finished()
 	stopHB()
 	if failure != nil {
@@ -334,6 +354,11 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 	if err != nil && !IsLeaseLost(err) {
 		w.log.Warn("complete workflow task failed", "workflow_id", t.Run.WorkflowID, "error", err)
 	}
+}
+
+func (w *Worker) observeWorkflowReplay(sample WorkflowReplayObservation) {
+	defer w.recoverTask("observing workflow replay", nil)
+	w.opts.ObserveWorkflowReplay(sample)
 }
 
 func (w *Worker) workflowTaskHeartbeats(ctx context.Context, t *api.WorkflowTask) {

@@ -22,6 +22,12 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 	if workflowID == "" || req.WorkflowType == "" || req.Queue == "" {
 		return resp, errf(CodeBadRequest, "workflow_id, workflow_type and queue are required")
 	}
+	if err := validateWorkflowIdentifiers(workflowID, req.WorkflowType, req.Queue, req.RequestID, req.ConcurrencyKey); err != nil {
+		return resp, err
+	}
+	if err := validateReusePolicy(req.ReusePolicy); err != nil {
+		return resp, err
+	}
 	if req.SignalName == "" || req.SignalName == api.CancelSignal {
 		return resp, errf(CodeBadRequest, "a signal_name is required (and %q is reserved)", api.CancelSignal)
 	}
@@ -37,12 +43,15 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 	}
 	attempt := func() error {
 		return e.DB.InTx(ctx, func(tx *store.Tx) error {
+			if err := tx.LockWorkflowStart(ctx, ns, workflowID); err != nil {
+				return err
+			}
 			if req.RequestID != "" {
 				// A retried call: its signal is already stored on some run of this workflow ID.
 				runID, started, err := tx.FindSignalByRequestID(ctx, ns, workflowID, req.RequestID)
 				if err == nil {
 					resp = api.SignalWithStartResponse{RunID: runID.String(), Started: started}
-					return nil
+					return tx.RecordSignalWithStartRequest(ctx, ns, workflowID, req.RequestID, runID, started)
 				} else if !errors.Is(err, store.ErrNotFound) {
 					return err
 				}
@@ -58,7 +67,13 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 				run = &store.RunRow{RunID: uuid.New(), NS: ns, WorkflowID: workflowID, WorkflowType: req.WorkflowType,
 					Queue: req.Queue, Input: req.Input, Tags: req.Tags, Priority: req.Priority}
 				if req.RequestID != "" {
-					run.RequestID = &req.RequestID
+					// Keep the live-run marker used by older replicas when it won't
+					// replace an earlier start receipt for the same request ID.
+					if _, err := tx.FindRunByRequestID(ctx, ns, workflowID, req.RequestID); errors.Is(err, store.ErrNotFound) {
+						run.RequestID = &req.RequestID
+					} else if err != nil {
+						return err
+					}
 				}
 				if req.ConcurrencyKey != "" {
 					run.ConcurrencyKey = &req.ConcurrencyKey
@@ -73,7 +88,13 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 			default:
 				return err
 			}
-			return e.addSignal(ctx, tx, run, req.SignalName, req.SignalPayload, req.RequestID)
+			if err := e.addSignal(ctx, tx, run, req.SignalName, req.SignalPayload, req.RequestID); err != nil {
+				return err
+			}
+			if req.RequestID != "" {
+				return tx.RecordSignalWithStartRequest(ctx, ns, workflowID, req.RequestID, run.RunID, resp.Started)
+			}
+			return nil
 		})
 	}
 	err = attempt()

@@ -148,6 +148,9 @@ func (e *Engine) PreviewBackfill(ctx context.Context, ns, scheduleID string, req
 // request ID returns the same backfill. With expected_count set, the call fails with
 // CONFLICT if the number of runs it would start changed since the operator's preview.
 func (e *Engine) CreateBackfill(ctx context.Context, ns, scheduleID, createdBy string, req api.BackfillRequest) (*api.Backfill, error) {
+	if err := ValidateIndexedIdentifier("request_id", req.RequestID); err != nil {
+		return nil, err
+	}
 	if req.RequestID == "" {
 		req.RequestID = uuid.NewString()
 	}

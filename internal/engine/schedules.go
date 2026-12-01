@@ -128,10 +128,16 @@ func upcoming(c *compiledSpec, from time.Time, n int) []time.Time {
 
 func validateSchedule(s *api.Schedule) error {
 	if s.ID == "" || len(s.ID) > 200 {
-		return errf(CodeBadRequest, "schedule id is required (max 200 chars)")
+		return errf(CodeBadRequest, "schedule id is required (max 200 bytes)")
+	}
+	if err := ValidateIndexedIdentifier("schedule_id", s.ID); err != nil {
+		return err
 	}
 	if s.Action.WorkflowType == "" || s.Action.Queue == "" {
 		return errf(CodeBadRequest, "action.workflow_type and action.queue are required")
+	}
+	if err := validateWorkflowIdentifiers("", s.Action.WorkflowType, s.Action.Queue, "", s.Action.ConcurrencyKey); err != nil {
+		return err
 	}
 	if len(s.Action.Input) > maxScheduleInputBytes {
 		return errf(CodeBadRequest, "action.input is larger than 64 KB; pass an ID and load the data in the workflow")

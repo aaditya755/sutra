@@ -39,6 +39,18 @@ Sutra is a reliability engine, so tests are about proving **no run is lost, done
 
 Every run checks a **ledger**: each workflow writes what it did to a side table. After the test, a checker compares the ledger with what was started. Any lost, stuck or wrongly duplicated run fails the test.
 
+## Workflow replay benchmarks
+
+The SDK benchmark measures replay and JSON decoding separately for runs driven by activities, timers, or signals. The opt-in stack tests measure signal-to-commit latency, poll sizes, concurrent throughput, and wake-ups on replacement workers. The concurrent test also drains a prequeued burst across 16 signal channels and checks exact task and signal counts in PostgreSQL.
+
+```sh
+(cd sdk && go test -run '^$' -bench '^BenchmarkWorkflowReplay$' -benchmem -benchtime=250ms -count=3 -cpu=1)
+docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.e2e.yml up -d --build --wait
+SUTRA_REPLAY_LOAD=1 go test -tags e2e -run '^(TestReplay(Wakeup|Concurrent)Load|TestCompactSignalPoll)$' -count=1 -timeout=25m -v ./test/e2e
+```
+
+See the [SDK and single-run results](results/2026-11-30-workflow-replay.md), [concurrent replay results](results/2026-11-30-workflow-replay-load.md), and [compact signal poll results](results/2026-12-01-compact-signal-polls.md).
+
 ## Phase 2 cases
 
 Phase 2 adds these end-to-end cases. Each one is a test in `test/e2e/phase2_test.go`.

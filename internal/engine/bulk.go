@@ -134,6 +134,9 @@ func listRun(r *store.RunRow) api.Run {
 // CreateBulk snapshots the runs to act on and creates the operation, in one transaction.
 // created is false when an earlier call with the same request ID already made it.
 func (e *Engine) CreateBulk(ctx context.Context, ns, by string, req api.CreateBulkOperationRequest) (op *store.BulkOp, created bool, err error) {
+	if err := ValidateIndexedIdentifier("request_id", req.RequestID); err != nil {
+		return nil, false, err
+	}
 	if err := validateBulkAction(req.Action); err != nil {
 		return nil, false, err
 	}

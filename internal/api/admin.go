@@ -55,6 +55,10 @@ func (h *Handler) createNamespace(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, badRequest("Use letters, numbers, hyphens or underscores, starting with a letter or number."))
 		return
 	}
+	if err := engine.ValidateIndexedIdentifier("namespace", req.Name); err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	if req.RetentionDays < 1 || req.RetentionDays > 3650 {
 		h.writeErr(w, badRequest("retention_days must be between 1 and 3650"))
 		return
@@ -76,6 +80,10 @@ func (h *Handler) putNamespace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = r.PathValue("ns")
+	if err := engine.ValidateIndexedIdentifier("namespace", req.Name); err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	h.reply(w, struct{}{}, h.Engine.DB.PutNamespace(r.Context(), req))
 }
 
@@ -204,6 +212,14 @@ func (h *Handler) patchQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ns, name := r.PathValue("ns"), r.PathValue("queue")
+	if err := engine.ValidateIndexedIdentifier("queue", name); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if err := engine.ValidateIndexedIdentifier("namespace", ns); err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	cur, err := h.Engine.DB.GetQueue(r.Context(), ns, name)
 	if err != nil {
 		h.writeErr(w, err)

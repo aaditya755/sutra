@@ -172,10 +172,27 @@ func (db *DB) LatestRun(ctx context.Context, ns, workflowID string) (*RunRow, er
 
 // ---- writes ----
 
+func (t *Tx) LockWorkflowStart(ctx context.Context, ns, workflowID string) error {
+	_, err := t.tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text, $2::text)::text, 72330013))`, ns, workflowID)
+	return err
+}
+
 // FindRunByRequestID finds a run created by an earlier start call with the same request ID.
-func (t *Tx) FindRunByRequestID(ctx context.Context, ns, workflowID, requestID string) (*RunRow, error) {
-	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runCols+` FROM runs
-		WHERE ns = $1 AND workflow_id = $2 AND request_id = $3 LIMIT 1`, ns, workflowID, requestID))
+func (t *Tx) FindRunByRequestID(ctx context.Context, ns, workflowID, requestID string) (uuid.UUID, error) {
+	var id *uuid.UUID
+	err := t.tx.QueryRow(ctx, `SELECT coalesce(
+		(SELECT run_id FROM workflow_request_receipts WHERE request_key = sutra_workflow_request_key('start', $1, $2, $3)),
+		(SELECT run_id FROM runs WHERE request_id IS NOT NULL
+			AND sutra_workflow_request_key('start', ns, workflow_id, request_id) = sutra_workflow_request_key('start', $1, $2, $3)
+			ORDER BY created_at DESC LIMIT 1)
+	)`, ns, workflowID, requestID).Scan(&id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if id == nil {
+		return uuid.Nil, ErrNotFound
+	}
+	return *id, nil
 }
 
 // LockOpenRun locks the RUNNING or QUEUED run for a workflow ID.
@@ -207,8 +224,13 @@ func (t *Tx) TryLockRuns(ctx context.Context, runIDs []uuid.UUID) (map[uuid.UUID
 // LatestClosedRunStatus returns the status of the newest closed run for a workflow ID, or "".
 func (t *Tx) LatestClosedRunStatus(ctx context.Context, ns, workflowID string) (string, error) {
 	var s string
-	err := t.tx.QueryRow(ctx, `SELECT status FROM runs WHERE ns = $1 AND workflow_id = $2
-		AND status NOT IN ('RUNNING', 'QUEUED') ORDER BY created_at DESC LIMIT 1`, ns, workflowID).Scan(&s)
+	err := t.tx.QueryRow(ctx, `SELECT status FROM (
+		(SELECT status, created_at, run_id FROM runs WHERE ns = $1 AND workflow_id = $2
+			AND closed_at IS NOT NULL ORDER BY created_at DESC, run_id DESC LIMIT 1)
+		UNION ALL
+		(SELECT status, created_at, run_id FROM archived_runs WHERE ns = $1 AND workflow_id = $2
+			ORDER BY created_at DESC, run_id DESC LIMIT 1)
+	) latest ORDER BY created_at DESC, run_id DESC LIMIT 1`, ns, workflowID).Scan(&s)
 	if err == pgx.ErrNoRows {
 		return "", nil
 	}
@@ -359,10 +381,22 @@ func (db *DB) DueDeadlineRuns(ctx context.Context, limit int) ([]uuid.UUID, erro
 func (t *Tx) FindSignalByRequestID(ctx context.Context, ns, workflowID, requestID string) (uuid.UUID, bool, error) {
 	var id uuid.UUID
 	var started bool
-	err := t.tx.QueryRow(ctx, `SELECT r.run_id, coalesce(r.request_id = $3, false) FROM runs r
+	err := t.tx.QueryRow(ctx, `SELECT run_id, started FROM workflow_request_receipts
+		WHERE request_key = sutra_workflow_request_key('signal_with_start', $1, $2, $3)`, ns, workflowID, requestID).Scan(&id, &started)
+	if err != pgx.ErrNoRows {
+		return id, started, err
+	}
+	err = t.tx.QueryRow(ctx, `SELECT r.run_id, coalesce(r.request_id = $3, false) FROM runs r
 		JOIN signals s ON s.run_id = r.run_id AND s.request_id = $3
 		WHERE r.ns = $1 AND r.workflow_id = $2 ORDER BY r.created_at DESC LIMIT 1`, ns, workflowID, requestID).Scan(&id, &started)
 	return id, started, notFound(err)
+}
+
+func (t *Tx) RecordSignalWithStartRequest(ctx context.Context, ns, workflowID, requestID string, runID uuid.UUID, started bool) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO workflow_request_receipts (request_key, ns, run_id, started)
+		VALUES (sutra_workflow_request_key('signal_with_start', $1, $2, $3), $1, $4, $5)
+		ON CONFLICT (request_key) DO NOTHING`, ns, workflowID, requestID, runID, started)
+	return err
 }
 
 // RunExists reports whether a run row exists (without locking it).

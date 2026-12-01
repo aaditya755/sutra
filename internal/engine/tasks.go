@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -17,16 +18,24 @@ import (
 
 // ---- workflow tasks ----
 
+// PreparedWorkflowTask keeps preparation times with the task until the API writes it.
+type PreparedWorkflowTask struct {
+	Task              api.WorkflowTask
+	JournalLoad       time.Duration
+	PayloadResolution time.Duration
+}
+
 // TryClaimWorkflowTask leases one ready workflow task and loads everything the
 // worker needs to replay it. Returns nil when the queue is empty.
-func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue, worker string) (*api.WorkflowTask, error) {
-	t, err := e.DB.ClaimWorkflowTask(ctx, ns, queue, worker, e.WorkflowTaskLease)
+func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue string, req api.PollRequest) (*PreparedWorkflowTask, error) {
+	t, err := e.DB.ClaimWorkflowTask(ctx, ns, queue, req.WorkerID, e.WorkflowTaskLease)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
 	metrics.TasksClaimed.WithLabelValues("workflow").Inc()
+	loadStarted := time.Now()
 	run, err := e.DB.GetRun(ctx, t.RunID)
 	if err != nil {
 		return nil, err
@@ -35,14 +44,19 @@ func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue, worker str
 	if err != nil {
 		return nil, err
 	}
-	signals, err := e.DB.AllSignals(ctx, t.RunID)
+	signals, err := e.DB.ReplaySignals(ctx, t.RunID, req.OmitConsumedSignalPayloads)
 	if err != nil {
 		return nil, err
 	}
-	out := &api.WorkflowTask{
-		TaskID: t.ID, LeaseToken: t.LeaseToken.String(), Attempt: t.Attempt, TaskNumber: run.TaskCount + 1,
-		Run: run.API(), Signals: signals, Steps: make([]api.Step, 0, len(steps)),
+	resolveStarted := time.Now()
+	prepared := &PreparedWorkflowTask{
+		Task: api.WorkflowTask{
+			TaskID: t.ID, LeaseToken: t.LeaseToken.String(), Attempt: t.Attempt, TaskNumber: run.TaskCount + 1,
+			Run: run.API(), Signals: signals, Steps: make([]api.Step, 0, len(steps)),
+		},
+		JournalLoad: resolveStarted.Sub(loadStarted),
 	}
+	out := &prepared.Task
 	if err := e.ResolveRun(ctx, &out.Run); err != nil {
 		return nil, err
 	}
@@ -58,7 +72,8 @@ func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue, worker str
 			return nil, err
 		}
 	}
-	return out, nil
+	prepared.PayloadResolution = time.Since(resolveStarted)
+	return prepared, nil
 }
 
 // CompleteWorkflowTask applies the commands a worker produced, all in one transaction.
@@ -281,6 +296,9 @@ func (e *Engine) cancelStep(ctx context.Context, tx *store.Tx, run *store.RunRow
 func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.RunRow, c api.Command) error {
 	if c.Child == nil || c.Child.WorkflowID == "" || c.Name == "" {
 		return errf(CodeBadRequest, "start_child needs name and child.workflow_id")
+	}
+	if err := validateWorkflowIdentifiers(c.Child.WorkflowID, c.Name, c.Child.Queue, "", ""); err != nil {
+		return err
 	}
 	queue := c.Child.Queue
 	if queue == "" {
@@ -559,6 +577,11 @@ func (e *Engine) ReleaseTask(ctx context.Context, ns string, taskID int64, req a
 func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *store.RunRow, cmds []api.Command) error {
 	acts := make([]store.NewActivity, len(cmds))
 	for i, c := range cmds {
+		if c.Activity.Queue != run.Queue {
+			if err := ValidateIndexedIdentifier("activity.queue", c.Activity.Queue); err != nil {
+				return err
+			}
+		}
 		acts[i] = store.NewActivity{Seq: c.Seq, Name: c.Name, Input: c.Input, Opts: *c.Activity}
 	}
 	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts); err != nil {

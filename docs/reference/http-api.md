@@ -124,9 +124,13 @@ Response, `200` (`StartWorkflowResponse`):
 
 `started` is `false` when the `request_id` matches an earlier call. The `run_id` is that earlier run.
 
+New workflow request receipts survive run archival and are removed when the namespace is deleted. Start request IDs on runs still live at upgrade time are preserved when those runs are archived. An archive created before this upgrade can still enforce workflow ID reuse rules, but it cannot recover a start request ID that was never recorded.
+
+Indexed identifiers such as workflow IDs, workflow types, queues, concurrency keys, and request IDs are limited to 512 UTF-8 bytes on new writes. NUL is invalid. Schedule IDs have a separate 200-byte limit.
+
 Reuse policies, which apply when a **closed** run with the same ID exists:
 - `ALLOW_DUPLICATE`: start a new run (default).
-- `ALLOW_DUPLICATE_FAILED_ONLY`: start only if the last run `FAILED` or `TERMINATED`. If it `COMPLETED`, return `409 ALREADY_STARTED`.
+- `ALLOW_DUPLICATE_FAILED_ONLY`: start only if the last run `FAILED` or `TERMINATED`. Other closed statuses return `409 ALREADY_STARTED`.
 - `REJECT_DUPLICATE`: any earlier run blocks the start, with `409 ALREADY_STARTED`.
 
 Errors: `400` for missing fields or an unknown reuse policy, `409 ALREADY_STARTED` when an open run has the same ID.
@@ -327,6 +331,8 @@ Workers call these. The SDK calls them for you.
 
 Request (`PollRequest`): `{"worker_id": "host:123:abcd1234"}`
 
+Workers can set `omit_consumed_signal_payloads` to `true`. A consumed signal keeps its metadata while its payload is available as `output` on the journal step identified by `consumed_seq`. Polls without the option receive the full mailbox payloads, and servers that predate the option continue to send them.
+
 - Waits up to `SUTRA_POLL_TIMEOUT` for a task.
 - `200` with a `WorkflowTask` when a task is claimed.
 - `204` (no body) when no task came in time. Poll again.
@@ -341,7 +347,7 @@ Request (`PollRequest`): `{"worker_id": "host:123:abcd1234"}`
 | `task_number` | This task's number (the run's `task_count` + 1). Send it back on complete. |
 | `run` | The run, as in route 3 (no input is needed here, but it is included) |
 | `steps` | The full journal so far. Each step has `seen_task`. |
-| `signals` | Every signal of the run, oldest first. Each has `id`, `name`, `payload`, `seen_task` and `consumed_seq`. |
+| `signals` | Every signal of the run, oldest first, with `id`, `name`, `seen_task`, `consumed_seq`, and `payload` when included. |
 
 ### 8. Complete a workflow task
 
@@ -848,6 +854,8 @@ Errors: `400 BAD_REQUEST` if a date is not `YYYY-MM-DD`, `to` is before `from`, 
 `POST /api/v1/namespaces/{ns}/workflows/{wid}/signal-with-start` (role: client)
 
 Sends a signal to the open run of `{wid}`. If no run is open, it starts one (the reuse policy applies) and sends the signal to it, in one transaction. See [Signal-with-start](../concepts/signal-with-start.md).
+
+New signal-with-start requests with a `request_id` keep their original run ID and `started` result through archival. Older calls that signaled an existing run have no dedicated receipt until retried while the signal is still present.
 
 Request (`SignalWithStartRequest`):
 

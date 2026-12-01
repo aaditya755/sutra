@@ -54,6 +54,9 @@ type Engine struct {
 
 // EnsureNamespace creates the namespace row on first use (cached per replica).
 func (e *Engine) EnsureNamespace(ctx context.Context, ns string) error {
+	if err := ValidateIndexedIdentifier("namespace", ns); err != nil {
+		return err
+	}
 	if _, ok := e.knownNS.Load(ns); ok {
 		return nil
 	}
@@ -127,6 +130,12 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 	if req.WorkflowID == "" || req.WorkflowType == "" || req.Queue == "" {
 		return api.StartWorkflowResponse{}, errf(CodeBadRequest, "workflow_id, workflow_type and queue are required")
 	}
+	if err := validateWorkflowIdentifiers(req.WorkflowID, req.WorkflowType, req.Queue, req.RequestID, req.ConcurrencyKey); err != nil {
+		return api.StartWorkflowResponse{}, err
+	}
+	if err := validateReusePolicy(req.ReusePolicy); err != nil {
+		return api.StartWorkflowResponse{}, err
+	}
 	if err := e.EnsureNamespace(ctx, ns); err != nil {
 		return api.StartWorkflowResponse{}, err
 	}
@@ -137,10 +146,13 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 	var resp api.StartWorkflowResponse
 	attempt := func() error {
 		return e.DB.InTx(ctx, func(tx *store.Tx) error {
+			if err := tx.LockWorkflowStart(ctx, ns, req.WorkflowID); err != nil {
+				return err
+			}
 			// A retried call with the same request ID returns the run it already created.
 			if req.RequestID != "" {
-				if r, err := tx.FindRunByRequestID(ctx, ns, req.WorkflowID, req.RequestID); err == nil {
-					resp = api.StartWorkflowResponse{RunID: r.RunID.String(), Started: false}
+				if id, err := tx.FindRunByRequestID(ctx, ns, req.WorkflowID, req.RequestID); err == nil {
+					resp = api.StartWorkflowResponse{RunID: id.String(), Started: false}
 					return nil
 				} else if !errors.Is(err, store.ErrNotFound) {
 					return err
@@ -252,6 +264,15 @@ func startedEvent(run *store.RunRow) store.Event {
 	return store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowStarted, Details: d}
 }
 
+func validateReusePolicy(policy string) error {
+	switch policy {
+	case "", api.ReuseAllowDuplicate, api.ReuseRejectDuplicate, api.ReuseAllowDuplicateFailedOnly:
+		return nil
+	default:
+		return errf(CodeBadRequest, "unknown reuse_policy %q", policy)
+	}
+}
+
 func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.StartWorkflowRequest) error {
 	policy := req.ReusePolicy
 	if policy == "" || policy == api.ReuseAllowDuplicate {
@@ -265,8 +286,8 @@ func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.Star
 	case api.ReuseRejectDuplicate:
 		return errf(CodeAlreadyStarted, "workflow %q already ran (last status %s) and reuse policy is REJECT_DUPLICATE", req.WorkflowID, last)
 	case api.ReuseAllowDuplicateFailedOnly:
-		if last == api.StatusCompleted {
-			return errf(CodeAlreadyStarted, "workflow %q already completed and reuse policy is ALLOW_DUPLICATE_FAILED_ONLY", req.WorkflowID)
+		if last != api.StatusFailed && last != api.StatusTerminated {
+			return errf(CodeAlreadyStarted, "workflow %q already ran (last status %s) and reuse policy is ALLOW_DUPLICATE_FAILED_ONLY", req.WorkflowID, last)
 		}
 		return nil
 	default:
@@ -277,6 +298,9 @@ func checkReusePolicy(ctx context.Context, tx *store.Tx, ns string, req api.Star
 // Signal stores a signal in the open run's mailbox and wakes the workflow.
 // A QUEUED run keeps the signal until it starts.
 func (e *Engine) Signal(ctx context.Context, ns, workflowID, expectedRun string, req api.SignalRequest) error {
+	if err := ValidateIndexedIdentifier("request_id", req.RequestID); err != nil {
+		return err
+	}
 	if req.Name == "" || req.Name == api.CancelSignal {
 		return errf(CodeBadRequest, "a signal name is required (and %q is reserved)", api.CancelSignal)
 	}
@@ -365,6 +389,12 @@ func (e *Engine) RetryTask(ctx context.Context, ns, workflowID, expectedRun stri
 
 // SetConcurrencyLimit creates or changes a concurrency group and starts QUEUED runs that now fit.
 func (e *Engine) SetConcurrencyLimit(ctx context.Context, ns, key string, maxRunning int) error {
+	if err := ValidateIndexedIdentifier("namespace", ns); err != nil {
+		return err
+	}
+	if err := ValidateIndexedIdentifier("concurrency_key", key); err != nil {
+		return err
+	}
 	if key == "" || maxRunning < 0 {
 		return errf(CodeBadRequest, "key is required and max_running must be >= 0")
 	}

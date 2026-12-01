@@ -45,15 +45,20 @@ func getenv(k, def string) string {
 func TestMain(m *testing.M) {
 	_, file, _, _ := runtime.Caller(0)
 	repoRoot = filepath.Join(filepath.Dir(file), "..", "..")
-	dir, err := os.MkdirTemp("", "sutra-e2e")
-	if err != nil {
-		panic(err)
-	}
-	workerBin = filepath.Join(dir, "worker")
-	build := exec.Command("go", "build", "-o", workerBin, "./test/e2e/worker")
-	build.Dir, build.Stdout, build.Stderr = repoRoot, os.Stdout, os.Stderr
-	if err := build.Run(); err != nil {
-		panic("build worker: " + err.Error())
+	var dir string
+	var err error
+	workerBin = os.Getenv("SUTRA_E2E_WORKER_BIN")
+	if workerBin == "" {
+		dir, err = os.MkdirTemp("", "sutra-e2e")
+		if err != nil {
+			panic(err)
+		}
+		workerBin = filepath.Join(dir, "worker")
+		build := exec.Command("go", "build", "-o", workerBin, "./test/e2e/worker")
+		build.Dir, build.Stdout, build.Stderr = repoRoot, os.Stdout, os.Stderr
+		if err := build.Run(); err != nil {
+			panic("build worker: " + err.Error())
+		}
 	}
 	ctx := context.Background()
 	if db, err = pgxpool.New(ctx, dbURL); err != nil {
@@ -67,7 +72,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	code := m.Run()
-	os.RemoveAll(dir)
+	if dir != "" {
+		os.RemoveAll(dir)
+	}
 	os.Exit(code)
 }
 

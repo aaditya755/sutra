@@ -122,6 +122,7 @@ Indexes:
 | `tasks_next_expiry` | `LEAST(lease_expires_at, schedule_deadline)` | Only non-null effective deadlines | Reaping queued and running tasks in deadline order |
 | `tasks_leased` | `(lease_expires_at)` | Only where `lease_token IS NOT NULL` | Lease expiry lookups |
 | `tasks_leased_by_queue` | `(ns, queue, kind)` | Only where `lease_token IS NOT NULL` | Counting running activities for queue limits |
+| `tasks_run_id` | `(run_id)` | | Closing runs and checking cascades during archival |
 
 Claiming uses `FOR UPDATE SKIP LOCKED`. So many workers can claim at once, and no two get the same task.
 
@@ -442,6 +443,12 @@ Made by the migration runner (`internal/store/migrate.go`), not by a migration f
 | `applied_at` | timestamptz | When it ran |
 
 The runner takes a Postgres advisory lock (ID `7233_0001`), so only one process migrates at a time. Each file runs in its own transaction, except a file that starts with `-- sutra:no-transaction`. Those run one statement at a time, outside a transaction (needed for `CREATE INDEX CONCURRENTLY`). Their statements must be safe to run again (`IF [NOT] EXISTS`). An `INVALID` index left by an interrupted build is dropped and built again. Old migration files must not change. Add a new numbered file instead.
+
+## `workflow_request_receipts`
+
+The primary key is a SHA-256 digest of the operation, namespace, workflow ID, and request ID. Each receipt stores the original `run_id`, `started` flag, and namespace for cleanup. Receipts and archive locators let a request or reuse policy find its prior execution after the live journal is deleted. The run insert and archive triggers capture start requests while old and new server versions coexist. New signal-with-start requests persist their receipt in the signal transaction. The namespace deletion transaction clears all receipts for that namespace.
+
+The live run request digest index covers pre-migration rows until they archive. `archived_runs_latest` retrieves the newest archived execution by creation time for the reuse-policy lookup. `runs_open_by_schedule` covers scheduler checks for a schedule’s open executions.
 
 ## Notes
 

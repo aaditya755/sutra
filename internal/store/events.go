@@ -173,15 +173,35 @@ func (db *DB) Events(ctx context.Context, runID uuid.UUID, f EventFilter) ([]api
 	if len(f.Types) > 0 {
 		types = f.Types
 	}
-	rows, err := db.Pool.Query(ctx, `WITH e AS (
-			SELECT row_number() OVER (ORDER BY id) AS n, count(*) OVER () AS total, id, at, type, seq, attempt, worker, details
-			FROM run_events WHERE run_id = $1)
-		SELECT n, total, id, at, type, seq, attempt, coalesce(worker, ''), details FROM e
-		WHERE id `+cmp+` $2 AND ($3::text[] IS NULL OR type = ANY($3)) AND ($5::int IS NULL OR seq = $5)
-		ORDER BY id `+order+` LIMIT $4`, runID, cursor, types, f.Limit, f.Seq)
+	// Choose the page before fetching ordinals. Count only narrow IDs for the
+	// total and offset, then rank the range spanned by the selected page. This
+	// keeps unfiltered pages bounded and gives filtered pages their original
+	// run-wide numbering without sorting all event payloads.
+	rows, err := db.Pool.Query(ctx, `WITH page AS MATERIALIZED (
+			SELECT id, at, type, seq, attempt, worker, details FROM run_events
+			WHERE run_id = $1 AND id `+cmp+` $2 AND ($3::text[] IS NULL OR type = ANY($3))
+			AND ($5::int IS NULL OR seq = $5) ORDER BY id `+order+` LIMIT $4
+		), bounds AS MATERIALIZED (SELECT min(id) AS lo, max(id) AS hi FROM page),
+		counts AS (
+			SELECT count(*) AS total, count(*) FILTER (WHERE e.id < b.lo) AS preceding
+			FROM bounds b JOIN run_events e ON e.run_id = $1 WHERE b.lo IS NOT NULL
+		), ordinals AS (
+			SELECT e.id, row_number() OVER (ORDER BY e.id) AS n
+			FROM bounds b JOIN run_events e ON e.run_id = $1 AND e.id BETWEEN b.lo AND b.hi
+		)
+		SELECT o.n + c.preceding, c.total, p.id, p.at, p.type, p.seq, p.attempt, coalesce(p.worker, ''), p.details
+		FROM page p JOIN ordinals o USING (id) CROSS JOIN counts c ORDER BY p.id `+order, runID, cursor, types, f.Limit, f.Seq)
 	if err != nil {
 		return nil, 0, err
 	}
+	out, total, err := scanEvents(rows)
+	if err == nil && len(out) == 0 {
+		err = db.Pool.QueryRow(ctx, `SELECT count(*) FROM run_events WHERE run_id = $1`, runID).Scan(&total)
+	}
+	return out, total, err
+}
+
+func scanEvents(rows pgx.Rows) ([]api.Event, int, error) {
 	defer rows.Close()
 	out := []api.Event{}
 	total := 0
@@ -208,28 +228,18 @@ func (db *DB) Events(ctx context.Context, runID uuid.UUID, f EventFilter) ([]api
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	if len(out) == 0 {
-		// The window gives no total when the page is empty; count directly.
-		err = db.Pool.QueryRow(ctx, `SELECT count(*) FROM run_events WHERE run_id = $1`, runID).Scan(&total)
-	}
-	return out, total, err
+	return out, total, nil
 }
 
 // AllEvents returns every event of a run in order (used by the archiver).
 func (db *DB) AllEvents(ctx context.Context, runID uuid.UUID) ([]api.Event, error) {
-	var out []api.Event
-	var cursor int64
-	for {
-		page, _, err := db.Events(ctx, runID, EventFilter{Cursor: cursor, Limit: 1000})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, page...)
-		if len(page) < 1000 {
-			return out, nil
-		}
-		cursor = page[len(page)-1].ID
+	rows, err := db.Pool.Query(ctx, `SELECT row_number() OVER (ORDER BY id), 0, id, at, type, seq, attempt,
+		coalesce(worker, ''), details FROM run_events WHERE run_id = $1 ORDER BY id`, runID)
+	if err != nil {
+		return nil, err
 	}
+	out, _, err := scanEvents(rows)
+	return out, err
 }
 
 // ---- pending activities ----

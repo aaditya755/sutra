@@ -2,6 +2,7 @@ package sutra
 
 import (
 	"bytes"
+	"container/heap"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -201,23 +202,24 @@ func (f Future[T]) base() *future { return f.f }
 // only the results that task had seen. So the code takes exactly the same path it
 // took the first time, even with several coroutines or Selectors racing.
 type wfEnv struct {
-	info        WorkflowInfo
-	journal     map[int]api.Step
-	maxSeq      int
-	signals     []api.Signal
-	taken       map[int64]bool
-	nextSeq     int
-	round, last int
-	commands    []api.Command
-	disp        *dispatcher
-	waiting     map[int]*future // activity / timer / child steps not yet resolved
-	versions    map[string]int
-	tags        map[string]any
-	startTags   []byte
-	state       json.RawMessage
-	startState  []byte
-	root        *scope
-	cancelSeen  bool
+	info           WorkflowInfo
+	journal        map[int]api.Step
+	maxSeq         int
+	pendingSignals []*api.Signal // sorted by the round when each signal becomes visible
+	readySignals   map[string]*signalHeap
+	taken          map[int64]bool
+	nextSeq        int
+	round, last    int
+	commands       []api.Command
+	disp           *dispatcher
+	waiting        map[int]*future // activity / timer / child steps not yet resolved
+	versions       map[string]int
+	tags           map[string]any
+	startTags      []byte
+	state          json.RawMessage
+	startState     []byte
+	root           *scope
+	cancelSeen     bool
 }
 
 func newEnv(t *api.WorkflowTask) *wfEnv {
@@ -226,7 +228,6 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 			Queue: t.Run.Queue, TaskAttempt: t.Attempt, TaskNumber: t.TaskNumber,
 			ScheduledFor: t.Run.ScheduledFor, Deadline: t.Run.Deadline},
 		journal:  make(map[int]api.Step, len(t.Steps)),
-		signals:  t.Signals,
 		taken:    map[int64]bool{},
 		nextSeq:  1,
 		last:     t.TaskNumber,
@@ -239,6 +240,26 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 	for _, s := range t.Steps {
 		e.journal[s.Seq] = s
 		e.maxSeq = max(e.maxSeq, s.Seq)
+	}
+	if len(t.Signals) > 0 {
+		e.readySignals = make(map[string]*signalHeap)
+		e.pendingSignals = make([]*api.Signal, 0, len(t.Signals))
+		for i := range t.Signals {
+			s := &t.Signals[i]
+			if s.SeenTask >= 0 && s.SeenTask <= e.last {
+				e.pendingSignals = append(e.pendingSignals, s)
+			}
+		}
+		sort.Slice(e.pendingSignals, func(i, j int) bool {
+			a, b := e.pendingSignals[i].SeenTask, e.pendingSignals[j].SeenTask
+			if a == 0 {
+				a = e.last
+			}
+			if b == 0 {
+				b = e.last
+			}
+			return a < b
+		})
 	}
 	for k, v := range t.Run.Versions {
 		e.versions[k] = v
@@ -266,7 +287,7 @@ func (e *wfEnv) rounds() []int {
 			set[s.SeenTask] = true
 		}
 	}
-	for _, s := range e.signals {
+	for _, s := range e.pendingSignals {
 		if s.SeenTask > 0 && s.SeenTask < e.last {
 			set[s.SeenTask] = true
 		}
@@ -288,13 +309,18 @@ func (e *wfEnv) startRound(r int) {
 			delete(e.waiting, seq)
 		}
 	}
-	if !e.cancelSeen {
-		for _, s := range e.signals {
-			if s.Name == api.CancelSignal && e.seen(s.SeenTask) {
-				e.cancelSeen = true
-				e.root.cancel()
-				break
-			}
+	for len(e.pendingSignals) > 0 && e.seen(e.pendingSignals[0].SeenTask) {
+		s := e.pendingSignals[0]
+		e.pendingSignals = e.pendingSignals[1:]
+		ready := e.readySignals[s.Name]
+		if ready == nil {
+			ready = &signalHeap{}
+			e.readySignals[s.Name] = ready
+		}
+		heap.Push(ready, s)
+		if s.Name == api.CancelSignal && !e.cancelSeen {
+			e.cancelSeen = true
+			e.root.cancel()
 		}
 	}
 }
@@ -629,20 +655,43 @@ type SignalChannel struct {
 	name string
 }
 
+// Visibility follows workflow-task order, which can differ from signal ID order.
+// A channel always receives the oldest signal among those already visible.
+type signalHeap []*api.Signal
+
+func (h signalHeap) Len() int           { return len(h) }
+func (h signalHeap) Less(i, j int) bool { return h[i].ID < h[j].ID }
+func (h signalHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *signalHeap) Push(v any)        { *h = append(*h, v.(*api.Signal)) }
+func (h *signalHeap) Pop() any {
+	i := len(*h) - 1
+	s := (*h)[i]
+	(*h)[i] = nil
+	*h = (*h)[:i]
+	return s
+}
+
 // GetSignalChannel returns the channel for signals called name.
 func GetSignalChannel(ctx Context, name string) SignalChannel {
 	return SignalChannel{env: ctx.env, name: name}
 }
 
 // available reports whether a signal can be received now.
-func (c SignalChannel) available() bool {
-	for i := range c.env.signals {
-		s := &c.env.signals[i]
-		if s.Name == c.name && !c.env.taken[s.ID] && c.env.seen(s.SeenTask) {
-			return true
-		}
+func (c SignalChannel) available() bool { return c.next() != nil }
+
+func (c SignalChannel) next() *api.Signal {
+	ready := c.env.readySignals[c.name]
+	if ready == nil {
+		return nil
 	}
-	return false
+	for ready.Len() > 0 {
+		s := (*ready)[0]
+		if !c.env.taken[s.ID] {
+			return s
+		}
+		heap.Pop(ready)
+	}
+	return nil
 }
 
 // take receives the next available signal (the caller checked available).
@@ -653,16 +702,10 @@ func (c SignalChannel) take(out any) {
 	if s != nil {
 		payload = s.Output
 		e.taken[s.SignalID] = true
-	} else {
-		for i := range e.signals {
-			sig := &e.signals[i]
-			if sig.Name == c.name && !e.taken[sig.ID] && e.seen(sig.SeenTask) {
-				e.taken[sig.ID] = true
-				e.commands = append(e.commands, api.Command{Kind: api.CmdConsumeSignal, Seq: seq, Name: c.name, SignalID: sig.ID})
-				payload = sig.Payload
-				break
-			}
-		}
+	} else if sig := c.next(); sig != nil {
+		e.taken[sig.ID] = true
+		e.commands = append(e.commands, api.Command{Kind: api.CmdConsumeSignal, Seq: seq, Name: c.name, SignalID: sig.ID})
+		payload = sig.Payload
 	}
 	e.disp.progress++
 	if out != nil && len(payload) > 0 && string(payload) != "null" {

@@ -183,7 +183,8 @@ type HistoryResponse struct {
 // ---- worker API ----
 
 type PollRequest struct {
-	WorkerID string `json:"worker_id"`
+	WorkerID                   string `json:"worker_id"`
+	OmitConsumedSignalPayloads bool   `json:"omit_consumed_signal_payloads,omitempty"` // workflow polls only
 }
 
 type Signal struct {
@@ -202,7 +203,7 @@ type WorkflowTask struct {
 	TaskNumber int      `json:"task_number"` // this task's number (run.task_count + 1)
 	Run        Run      `json:"run"`
 	Steps      []Step   `json:"steps"`   // the journal so far
-	Signals    []Signal `json:"signals"` // every signal of the run, oldest first
+	Signals    []Signal `json:"signals"` // every signal, oldest first; compact polls omit consumed payloads
 }
 
 // RetryPolicy decides if and when a failed activity runs again.

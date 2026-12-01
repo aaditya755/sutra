@@ -278,10 +278,16 @@ func (t *Tx) ConsumeSignal(ctx context.Context, runID uuid.UUID, signalID int64,
 	return name, payload, notFound(err)
 }
 
-// AllSignals returns every signal of a run, oldest first (replay needs consumed ones too).
+// AllSignals returns every signal and payload for diagnostics and archival.
 func (db *DB) AllSignals(ctx context.Context, runID uuid.UUID) ([]api.Signal, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT id, name, payload, coalesce(seen_task, 0), coalesce(consumed_seq, 0)
-		FROM signals WHERE run_id = $1 ORDER BY id`, runID)
+	return db.ReplaySignals(ctx, runID, false)
+}
+
+// ReplaySignals keeps the visibility and order of every signal. Workers that
+// support compact polls read consumed payloads from their corresponding steps.
+func (db *DB) ReplaySignals(ctx context.Context, runID uuid.UUID, omitConsumedPayloads bool) ([]api.Signal, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT id, name, CASE WHEN $2 AND consumed_seq IS NOT NULL THEN NULL ELSE payload END,
+		coalesce(seen_task, 0), coalesce(consumed_seq, 0) FROM signals WHERE run_id = $1 ORDER BY id`, runID, omitConsumedPayloads)
 	if err != nil {
 		return nil, err
 	}

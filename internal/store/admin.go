@@ -361,9 +361,24 @@ func (db *DB) ChildRuns(ctx context.Context, parent uuid.UUID) ([]RunRow, error)
 
 // ExpiredRuns returns closed runs past their namespace's retention.
 func (db *DB) ExpiredRuns(ctx context.Context, limit int, after time.Time, afterID uuid.UUID) ([]RunRow, error) {
-	return scanRuns(db.Pool.Query(ctx, `SELECT `+runCols+` FROM runs r WHERE r.closed_at IS NOT NULL
-		AND r.closed_at < now() - make_interval(days => coalesce((SELECT retention_days FROM namespaces n WHERE n.name = r.ns), 30))
-		AND (r.closed_at, r.run_id) > ($2, $3) ORDER BY r.closed_at, r.run_id LIMIT $1`, limit, after, afterID))
+	// Walk distinct run namespaces through the leading column of the runs indexes.
+	// This includes legacy runs that have no namespace settings row.
+	return scanRuns(db.Pool.Query(ctx, `WITH RECURSIVE run_namespaces(ns) AS (
+		(SELECT ns FROM runs ORDER BY ns LIMIT 1)
+		UNION ALL
+		SELECT (SELECT r.ns FROM runs r WHERE r.ns > n.ns ORDER BY r.ns LIMIT 1)
+		FROM run_namespaces n WHERE n.ns IS NOT NULL
+	), batch AS (
+		SELECT candidate.run_id, candidate.closed_at FROM run_namespaces n
+		LEFT JOIN namespaces settings ON settings.name = n.ns
+		CROSS JOIN LATERAL (
+			SELECT r.run_id, r.closed_at FROM runs r WHERE r.ns = n.ns
+			AND r.closed_at < now() - make_interval(days => coalesce(settings.retention_days, 30))
+			AND (r.closed_at, r.run_id) > ($2, $3) ORDER BY r.closed_at, r.run_id LIMIT $1
+		) candidate WHERE n.ns IS NOT NULL
+		ORDER BY candidate.closed_at, candidate.run_id LIMIT $1
+	)
+	SELECT `+runCols+` FROM runs WHERE run_id IN (SELECT run_id FROM batch) ORDER BY closed_at, run_id`, limit, after, afterID))
 }
 
 // DeleteArchivedRun records where a run was archived and deletes it (steps and signals go with it).

@@ -402,6 +402,14 @@ func (h *Handler) putQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = r.PathValue("queue")
+	if err := engine.ValidateIndexedIdentifier("queue", req.Name); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if err := engine.ValidateIndexedIdentifier("namespace", r.PathValue("ns")); err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	if (req.MaxRunning != nil && *req.MaxRunning < 0) || (req.MaxRate != nil && *req.MaxRate <= 0) {
 		h.writeErr(w, &engine.Error{Code: engine.CodeBadRequest, Msg: "max_running must be >= 0 and max_rate > 0"})
 		return
@@ -417,11 +425,33 @@ func (h *Handler) pollWorkflowTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ns, queue := r.PathValue("ns"), r.PathValue("queue")
-	task, err := matcher.Poll(r.Context(), h.Matcher, matcher.Key(ns, queue, "workflow"), h.PollTimeout, h.Draining,
-		func(ctx context.Context) (*api.WorkflowTask, error) {
-			return h.Engine.TryClaimWorkflowTask(ctx, ns, queue, req.WorkerID)
+	prepared, err := matcher.Poll(r.Context(), h.Matcher, matcher.Key(ns, queue, "workflow"), h.PollTimeout, h.Draining,
+		func(ctx context.Context) (*engine.PreparedWorkflowTask, error) {
+			return h.Engine.TryClaimWorkflowTask(ctx, ns, queue, req)
 		})
-	replyTask(h, w, r, ns, task, err, func(t *api.WorkflowTask) (int64, string) { return t.TaskID, t.LeaseToken })
+	h.replyWorkflowPoll(w, r, ns, prepared, err, req.OmitConsumedSignalPayloads)
+}
+
+func (h *Handler) replyWorkflowPoll(w http.ResponseWriter, r *http.Request, ns string, prepared *engine.PreparedWorkflowTask, err error, compact bool) {
+	var task *api.WorkflowTask
+	if prepared != nil {
+		task = &prepared.Task
+	}
+	if !readyToReplyTask(h, w, r, ns, task, err, func(t *api.WorkflowTask) (int64, string) { return t.TaskID, t.LeaseToken }) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	body := &taskBodyWriter{Writer: w}
+	if err := json.NewEncoder(body).Encode(task); err != nil || r.Context().Err() != nil {
+		return
+	}
+	format := "legacy"
+	if compact {
+		format = "compact"
+	}
+	metrics.WorkflowPollResponseBytes.WithLabelValues(format).Observe(float64(body.bytes))
+	metrics.WorkflowPollPrepareDuration.WithLabelValues(format, "journal_load").Observe(prepared.JournalLoad.Seconds())
+	metrics.WorkflowPollPrepareDuration.WithLabelValues(format, "payload_resolution").Observe(prepared.PayloadResolution.Seconds())
 }
 
 func (h *Handler) pollActivityTask(w http.ResponseWriter, r *http.Request) {
@@ -434,26 +464,42 @@ func (h *Handler) pollActivityTask(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context) (*api.ActivityTask, error) {
 			return h.Engine.TryClaimActivityTask(ctx, ns, queue, req.WorkerID)
 		})
-	replyTask(h, w, r, ns, task, err, func(t *api.ActivityTask) (int64, string) { return t.TaskID, t.LeaseToken })
+	if readyToReplyTask(h, w, r, ns, task, err, func(t *api.ActivityTask) (int64, string) { return t.TaskID, t.LeaseToken }) {
+		h.reply(w, task, nil)
+	}
 }
 
-// replyTask sends a claimed task, or 204 when there is none. If the worker hung up
-// right after we claimed, the task is released at once instead of waiting for the lease to expire.
-func replyTask[T any](h *Handler, w http.ResponseWriter, r *http.Request, ns string, task *T, err error, ids func(*T) (int64, string)) {
+// readyToReplyTask handles poll errors, empty polls, and canceled requests. If a
+// worker hung up after a claim, return the task to the queue immediately.
+func readyToReplyTask[T any](h *Handler, w http.ResponseWriter, r *http.Request, ns string, task *T, err error, ids func(*T) (int64, string)) bool {
 	if err != nil {
 		h.writeErr(w, err)
-		return
+		return false
 	}
 	if task == nil {
 		w.WriteHeader(http.StatusNoContent)
-		return
+		return false
 	}
 	if r.Context().Err() != nil {
 		id, token := ids(task)
 		_ = h.Engine.ReleaseTask(context.WithoutCancel(r.Context()), ns, id, api.ReleaseTaskRequest{LeaseToken: token})
-		return
+		return false
 	}
-	h.reply(w, task, nil)
+	return true
+}
+
+type taskBodyWriter struct {
+	io.Writer
+	bytes int
+}
+
+func (w *taskBodyWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.bytes += n
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n, err
 }
 
 func (h *Handler) completeWorkflowTask(w http.ResponseWriter, r *http.Request) {

@@ -25,6 +25,16 @@ var (
 		Help:    "Time spent on the workflow start transaction, including connection acquisition and retries.",
 		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
 	})
+	WorkflowPollResponseBytes = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sutra_workflow_poll_response_bytes",
+		Help:    "Uncompressed JSON body bytes for workflow task responses successfully written by the server.",
+		Buckets: prometheus.ExponentialBuckets(512, 2, 16),
+	}, []string{"format"})
+	WorkflowPollPrepareDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sutra_workflow_poll_prepare_duration_seconds",
+		Help:    "Server preparation time by phase for workflow task responses successfully written by the server.",
+		Buckets: []float64{.00025, .0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
+	}, []string{"format", "phase"})
 
 	TasksClaimed = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "sutra_tasks_claimed_total", Help: "Tasks handed to workers."}, []string{"kind"})

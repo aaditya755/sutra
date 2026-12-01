@@ -45,12 +45,47 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 |---|---|---|---|
 | `sutra_tasks_claimed_total` | counter | `kind` | Tasks handed to workers. `kind` is `workflow` or `activity`. |
 | `sutra_workflow_tasks_total` | counter | `result` | Workflow tasks finished. `result` is `completed`, or the failure type. |
+| `sutra_workflow_poll_response_bytes` | histogram | `format` | Uncompressed JSON response body size for workflow tasks the server successfully wrote. |
+| `sutra_workflow_poll_prepare_duration_seconds` | histogram | `format`, `phase` | Successful workflow poll preparation. `journal_load` covers loading the run, steps and signals from PostgreSQL. `payload_resolution` covers assembling the task and resolving payload references. |
 | `sutra_activity_attempts_total` | counter | `result` | Activity attempts finished: `completed`, `retried`, `failed` or `canceled`. |
 | `sutra_leases_expired_total` | counter | `kind` | Tasks whose worker died or stalled, so the lease ran out. |
 | `sutra_stale_results_rejected_total` | counter | none | Results rejected because the worker no longer held the lease. |
 | `sutra_timers_fired_total` | counter | none | Durable timers fired. |
 | `sutra_runs_closed_total` | counter | `status` | Runs closed, by final status. |
 | `sutra_pollers_waiting` | gauge | `ns`, `queue`, `kind` | Worker long polls waiting on this replica. |
+
+The workflow poll histograms use `compact` and `legacy` for `format`. They sample task responses written successfully by the server. Empty polls, canceled requests, and failed response writes are excluded. Preparation starts after the claim and ends before JSON encoding. Average response bytes across replicas can be read by format:
+
+```promql
+sum by (format) (rate(sutra_workflow_poll_response_bytes_sum[5m]))
+/
+sum by (format) (rate(sutra_workflow_poll_response_bytes_count[5m]))
+```
+
+#### SDK replay time
+
+Set `WorkerOptions.ObserveWorkflowReplay` to export replay duration through your worker application's metrics registry. The hook runs after the worker attempts to report the task result. The sample measures SDK replay wall time and excludes HTTP and JSON decode. A replay failure includes nondeterminism or a workflow panic. A workflow that returns an error can still replay successfully. Workers may call the hook concurrently, so use a concurrency-safe, fast observer.
+
+For a worker application that already exposes a Prometheus registry `reg`:
+
+```go
+replayTime := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+    Name: "sutra_sdk_workflow_replay_duration_seconds",
+    Help: "SDK workflow replay duration by outcome.",
+    Buckets: prometheus.ExponentialBuckets(0.00025, 2, 16),
+}, []string{"result"})
+reg.MustRegister(replayTime)
+
+opts := sutra.WorkerOptions{
+    ObserveWorkflowReplay: func(sample sutra.WorkflowReplayObservation) {
+        result := "ok"
+        if sample.Failed {
+            result = "error"
+        }
+        replayTime.WithLabelValues(result).Observe(sample.Duration.Seconds())
+    },
+}
+```
 
 ### Schedules and retention
 
