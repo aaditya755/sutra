@@ -94,3 +94,7 @@ More detail: [folder structure](docs/reference/folder-structure.md).
 - [Architecture](docs/ARCHITECTURE.md): how it works and why
 - [All docs](docs/README.md)
 - [Changelog](docs/CHANGELOG.md)
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
