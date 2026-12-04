@@ -1,0 +1,110 @@
+/* The interaction surfaces share an ink/saffron palette with semantic blue and red states. */
+.landing-section { width: 100%; max-width: 1240px; margin-inline: auto; padding: 88px 32px; }
+.section-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin-bottom: 36px; }
+.section-kicker { color: #edb564; font-size: 13px; margin-bottom: 14px; }
+.section-intro h2 { font-size: clamp(30px, 3.3vw, 46px); line-height: 1.12; font-weight: 500; letter-spacing: -.04em; }
+.section-intro > p { max-width: 355px; font-size: 14px; line-height: 1.85; color: #a6a5b8; margin-bottom: 3px; }
+.architecture-shell, .workflow-lab { border: 1px solid #ffffff18; border-radius: 22px; overflow: hidden; background: #10101d; box-shadow: 0 24px 70px -38px #000b; }
+.lab-button { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 8px; padding: 9px 14px; border: 1px solid #ffffff24; border-radius: 9px; background: #ffffff05; font-size: 12px; font-weight: 500; color: #e3e1ee; cursor: pointer; transition: background .15s, border-color .15s; }
+.lab-button:hover:not(:disabled) { background: #ffffff10; border-color: #ffffff50; }
+.lab-button.primary { background: #f4b451; border-color: #f4b451; color: #21160a; }
+.lab-button.primary:hover:not(:disabled) { background: #ffca77; }
+.lab-button.danger { background: #fb71850c; color: #fda4af; border-color: #fb718540; }
+.lab-button:disabled { opacity: .35; cursor: not-allowed; }
+.lab-button:focus-visible, .architecture-node:focus-visible, .lab-segments button:focus-visible { outline: 2px solid #f4b451; outline-offset: 4px; }
+.lab-segments { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid #ffffff10; border-radius: 9px; background: #06061060; }
+.lab-segments button { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; padding: 7px 10px; font-size: 11px; color: #9997ac; cursor: pointer; transition: background .15s, color .15s; }
+.lab-segments button[aria-pressed=true] { background: #ffffff12; color: #f4c47d; box-shadow: 0 1px 3px #0003; }
+.live-dot { display: inline-block; width: 6px; height: 6px; background: currentColor; border-radius: 50%; flex-shrink: 0; }
+/* The chapter strip is a real sequence, with a single selected explanation. */
+/* Workflow lab: a living execution on the left, its durable memory on the right. */
+/* Component map. Real HTML controls over SVG wiring keep the map keyboard accessible. */
+.architecture-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 19px 24px; border-bottom: 1px solid #ffffff10; }
+.architecture-body { display: grid; grid-template-columns: minmax(0,1fr) 285px; }
+.architecture-map { min-width: 0; background: radial-gradient(ellipse at 50% 45%,#4a396921,transparent 65%),radial-gradient(#ffffff16 .65px, transparent .65px); background-size: auto,20px 20px; padding: 24px 20px; }
+.architecture-map-label { display: flex; gap: 7px; align-items: center; font-size: 10px; color: #af9bb7; }
+.architecture-map-label > span:last-child { color: #6f647e; }
+.architecture-board { position: relative; aspect-ratio: 910/440; margin-top: 14px; }
+.architecture-wires { width: 100%; height: 100%; position: absolute; inset: 0; overflow: visible; }
+.architecture-node { position: absolute; width: 20%; height: 25%; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 12px 15px; text-align: left; gap: 7px; border: 1px solid #ffffff20; border-radius: 12px; background: #191622; box-shadow: 0 7px 20px #0002; cursor: pointer; transition: border-color .2s,background .2s; }
+.architecture-node:hover { border-color: #e5b96990; }
+.architecture-node[data-node=service] { left: 3.3%; top: 14.8%; }
+.architecture-node[data-node=server] { left: 40.1%; top: 14.8%; }
+.architecture-node[data-node=workers] { left: 76.9%; top: 14.8%; }
+.architecture-node[data-node=console] { left: 3.3%; top: 68.2%; }
+.architecture-node[data-node=postgres] { left: 40.1%; top: 68.2%; }
+.architecture-node[data-node=gcs] { left: 76.9%; top: 68.2%; }
+.architecture-node-icon { color: #908598; }
+.architecture-node strong { font-family: var(--font-display); font-size: 12px; color: #ded4e1; font-weight: 500; white-space: nowrap; }
+.architecture-node > span:not(.architecture-node-icon):not(.node-selected-mark) { font-size: 8px; color: #938398; }
+.architecture-node.in-path { border-color: #d5a95d45; }
+.architecture-node.is-selected { border-color: #f1b65c; background: #2a2130; box-shadow: 0 0 0 4px #f4b45107,0 0 30px #f4b45108; }
+.architecture-node.is-selected .architecture-node-icon { color: #efbf78; }
+.node-selected-mark { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #f1b65c; top: 12px; right: 12px; }
+.architecture-inspector { border-left: 1px solid #ffffff12; padding: 30px 25px; background: #15121e; }
+.architecture-inspector h3 { font-size: 27px; font-weight: 500; margin-top: 9px; }
+.architecture-trace { display: flex; align-items: center; gap: 16px; min-height: 92px; padding: 18px; background: #12101b; border: 1px solid #ffffff12; border-radius: 12px; margin-top: 15px; }
+.trace-count { display: block; font-family: var(--font-display); font-size: 29px; color: #efbf78; flex-shrink: 0; }
+.trace-count > span { font-size: 14px; color: #726277; }
+.architecture-trace p { color: #ad9cb5; font-size: 11px; line-height: 1.8; flex: 1; }
+.architecture-trace button { flex-shrink: 0; }
+.architecture-footnote { display: flex; gap: 9px; align-items: center; border-top: 1px solid #ffffff10; padding: 15px 24px; color: #97849f; font-size: 10px; line-height: 1.8; }
+.architecture-footnote > svg { flex-shrink: 0; color: #c2a77f; }
+@media (max-width: 1050px) { .architecture-body { grid-template-columns: 1fr; } .architecture-inspector { border-left: 0; border-top: 1px solid #ffffff12; } .architecture-inspector > div { display: grid; grid-template-columns: 35px 1fr; gap: 0 20px; } .architecture-inspector > div > * { grid-column: 2; } .architecture-inspector > div > svg { grid-column: 1; grid-row: 1/5; } .architecture-inspector p.mt-7 { margin-top: 0; } .architecture-node strong { font-size: 14px; } .architecture-node > span:not(.architecture-node-icon):not(.node-selected-mark) { font-size: 10px; } }
+@media (max-width: 760px) {
+ .landing-section { padding: 60px 20px; }
+ .section-intro { display: block; margin-bottom: 28px; }
+ .section-intro > p { margin-top: 20px; max-width: 500px; }
+ .architecture-toolbar { padding: 18px; }
+ .architecture-toolbar .lab-segments { width: 100%; }
+ .architecture-toolbar .lab-segments button { flex: 1; padding: 7px 5px; font-size: 9px; gap: 4px; }
+ .architecture-map { padding: 20px 16px; }
+ .architecture-map-label { font-size: 9px; }
+ .architecture-board { aspect-ratio: auto; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-block: 24px; }
+ .architecture-wires { display: none; }
+ .architecture-node { position: relative; top: auto !important; left: auto !important; height: 125px; width: 100%; padding: 16px 12px; gap: 10px; }
+ .architecture-node strong { font-size: 12px; white-space: normal; }
+ .architecture-node > span:not(.architecture-node-icon):not(.node-selected-mark) { font-size: 9px; }
+ .architecture-trace { flex-wrap: wrap; padding: 16px; }
+ .architecture-trace p { flex-basis: calc(100% - 55px); }
+ .architecture-trace button { margin-left: auto; }
+ .architecture-inspector { padding: 25px 22px; }
+ .architecture-inspector > div { display: block; }
+ .architecture-inspector p.mt-7 { margin-top: 18px; }
+ .architecture-footnote { padding: 15px 20px; align-items: flex-start; }
+}
+@media (min-width: 761px) { .lab-step-content strong { font-size: 13px; } .lab-step-content > span:not(.step-progress),.step-state-label { font-size: 11px; } .lab-inspector-tabs button { font-size: 12px; } .journal-entry strong,.journal-entry code,.lab-next-action p { font-size: 12px; } }
+
+.architecture-hop-list button:focus-visible { outline:2px solid #f4b451; outline-offset:-3px; }
+/* Keep the live console visible even while inspecting a saved result. */
+/* A route you can scrub, with one exchange highlighted at a time. */
+.architecture-flow-summary { display:flex; flex-direction:column; gap:7px; margin-top:24px; }
+.architecture-flow-summary strong { font-family:var(--font-display); font-size:22px; font-weight:500; letter-spacing:-.02em; }
+.architecture-flow-summary > span { font-size:11px; color:#9e91b0; }
+.architecture-node { height:29%; padding:12px; gap:5px; border-radius:10px; background:linear-gradient(140deg,#242035,#161622); }
+.architecture-node.is-current { border-color:#8bc6ff; box-shadow:0 0 0 4px #8bc6ff0a; }
+.architecture-node.is-current .architecture-node-icon { color:#99ceff; }
+.architecture-node .architecture-node-role { font-size:7px !important; color:#baacc8 !important; }
+.architecture-node strong { font-size:12px; }
+.architecture-node-icon > svg { width:20px; height:20px; }
+.architecture-hop-list { display:flex; gap:5px; margin-top:25px; flex-wrap:wrap; }
+.architecture-hop-list button { display:flex; align-items:center; gap:6px; flex:1; min-width:80px; padding:10px 7px; font-size:9px; text-align:left; color:#9887a4; border:1px solid #ffffff12; border-radius:7px; cursor:pointer; }
+.architecture-hop-list button > span { color:#c1a678; font-family:var(--font-mono); font-size:9px; }
+.architecture-hop-list button[aria-pressed=true] { color:#f6cc8d; border-color:#e9b76c70; background:#e9b76c10; }
+.architecture-trace { flex-wrap:wrap; }
+.architecture-trace > p { min-width:150px; }
+.architecture-inspector { background:linear-gradient(160deg,#211a2b,#12111d); }
+@media(max-width:760px) {
+ .architecture-node { height:140px; padding:14px; }
+ .architecture-node .architecture-node-role { font-size:8px !important; }
+ .architecture-hop-list { margin-top:16px; }
+ .architecture-hop-list button { min-width:90px; }
+ .architecture-trace > p { min-width:0; }
+}
+.architecture-node strong { font-size:14px; }
+.architecture-node > span:not(.architecture-node-icon):not(.node-selected-mark):not(.architecture-node-role) { font-size:10px; }
+.architecture-node .architecture-node-role { font-size:8px !important; }
+.architecture-node-icon > svg { width:22px; height:22px; }
+.architecture-hop-list button { font-size:10px; }
+@media(max-width:760px) { .architecture-node strong { font-size:13px; } .architecture-node > span:not(.architecture-node-icon):not(.node-selected-mark):not(.architecture-node-role) { font-size:9px; } }
+.architecture-shell { scroll-margin-top:80px; }

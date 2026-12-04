@@ -1,0 +1,33 @@
+# One pod that runs the load tool and its test workers inside the cluster, next to Sutra.
+# Capped resources and the general node pool, so other services on the cluster are not affected.
+# Usage (see docs/testing/README.md, "Load tests on GKE"). No image registry needed:
+#   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/load ./test/load    (and ./test/e2e/worker -> bin/worker)
+#   kubectl -n develop create secret generic sutra-loadtest --from-literal=SUTRA_TEST_KEY=<namespace admin key>
+#   kubectl -n develop apply -f test/load/k8s/loadtest-pod.yaml
+#   kubectl -n develop cp bin/load sutra-loadtest:/tmp/load; kubectl -n develop cp bin/worker sutra-loadtest:/tmp/worker
+#   kubectl -n develop exec sutra-loadtest -- sh -c '/tmp/load -url http://sutra.develop.svc.cluster.local -ns test \
+#       -key "$SUTRA_TEST_KEY" -db "$SUTRA_DB" -ledger=false -chaos=external -worker-bin /tmp/worker -scenario L1' 
+#   kubectl -n develop delete pod,secret -l app=sutra-loadtest
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sutra-loadtest
+  labels:
+    app: sutra-loadtest
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    cloud.google.com/gke-nodepool: dev-stage-spot-3
+  containers:
+    - name: load
+      image: alpine:3.20
+      command: ["sleep", "86400"]
+      securityContext: { runAsUser: 10001, runAsNonRoot: true, allowPrivilegeEscalation: false }
+      resources:
+        requests: { cpu: "2", memory: 1Gi }
+        limits: { cpu: "3", memory: 3Gi }
+      env:
+        - name: SUTRA_TEST_KEY
+          valueFrom: { secretKeyRef: { name: sutra-loadtest, key: SUTRA_TEST_KEY } }
+        - name: SUTRA_DB
+          valueFrom: { secretKeyRef: { name: sutra-env, key: SUTRA_DATABASE_URL } }

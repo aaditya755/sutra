@@ -1,0 +1,131 @@
+// Package store holds every SQL query Sutra runs. No other package talks to Postgres.
+//
+// Locking rule (prevents deadlocks): a transaction that changes a run's state locks
+// the run row first, then its task rows, then its step rows. Background loops lock
+// runs with SKIP LOCKED so they never wait. Claims and heartbeats touch only a task
+// row (then its step), never a run row.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type DB struct {
+	Pool           *pgxpool.Pool
+	namespaceLocks *pgxpool.Pool
+
+	// Usage collects committed usage counts until the next flush (see usage.go).
+	Usage *UsageCounter
+	// History controls which events are written (see events.go).
+	History HistoryOptions
+}
+
+func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	cfg.MaxConns = maxConns
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &DB{Pool: pool, namespaceLocks: locks, Usage: NewUsageCounter(), History: DefaultHistoryOptions()}, nil
+}
+
+func (db *DB) Close() {
+	if db.namespaceLocks != nil {
+		db.namespaceLocks.Close()
+	}
+	db.Pool.Close()
+}
+
+// NamespaceLockPoolStat is the replica's pool snapshot for namespace advisory locks.
+func (db *DB) NamespaceLockPoolStat() *pgxpool.Stat {
+	return db.namespaceLocks.Stat()
+}
+
+func (db *DB) Ping(ctx context.Context) error { return db.Pool.Ping(ctx) }
+
+// Tx is a running transaction. All write queries are methods on Tx.
+type Tx struct {
+	tx     pgx.Tx
+	db     *DB
+	events []Event    // written in one INSERT just before commit
+	usage  usageDelta // added to db.Usage only after the commit succeeds
+}
+
+// InTx runs fn in a READ COMMITTED transaction. It retries a few times on
+// deadlocks and serialization failures, which Postgres can raise under load.
+func (db *DB) InTx(ctx context.Context, fn func(*Tx) error) error {
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		err = db.inTxOnce(ctx, fn)
+		if !isRetryable(err) {
+			return err
+		}
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+	}
+	return err
+}
+
+func (db *DB) inTxOnce(ctx context.Context, fn func(*Tx) error) error {
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // no-op after commit
+	t := &Tx{tx: tx, db: db}
+	if err := fn(t); err != nil {
+		return err
+	}
+	if err := t.flushEvents(ctx); err != nil {
+		return err
+	}
+	// Once the work is done, commit even if the caller has gone away (a worker that
+	// disconnected mid-claim). A cancel during COMMIT would leave the outcome unknown:
+	// Postgres may commit while we report an error, and the usage counts below would be lost.
+	if err := tx.Commit(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	// Count only what really committed. A retried transaction starts with a fresh Tx.
+	db.Usage.merge(t.usage)
+	return nil
+}
+
+func isRetryable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "40P01" || pgErr.Code == "40001" // deadlock, serialization failure
+	}
+	return false
+}
+
+// IsUniqueViolation reports whether err is a unique-index violation.
+func IsUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// ErrNotFound is returned when a row the caller asked for does not exist.
+var ErrNotFound = errors.New("not found")
+
+func notFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}

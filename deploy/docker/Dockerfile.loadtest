@@ -1,0 +1,18 @@
+# Load / edge-case test kit for running inside a cluster (e.g. dev GKE).
+# Contains the load tool and the e2e test worker; nothing else.
+#   docker buildx build --platform linux/amd64 -f deploy/docker/Dockerfile.loadtest -t <image> .
+# See docs/testing/README.md ("Load tests on GKE").
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY sdk/go.mod sdk/go.sum ./sdk/
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /out/load ./test/load && CGO_ENABLED=0 go build -o /out/worker ./test/e2e/worker
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 tester
+COPY --from=build /out/load /out/worker /usr/local/bin/
+USER tester
+WORKDIR /home/tester
+ENTRYPOINT ["sleep", "infinity"]

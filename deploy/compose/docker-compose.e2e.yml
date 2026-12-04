@@ -1,0 +1,50 @@
+# Overrides for end-to-end tests: short leases and polls so failure cases run fast.
+services:
+  sutra-1: &e2e
+    environment:
+      SUTRA_DATABASE_URL: "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"
+      SUTRA_DB_MAX_CONNS: "40"
+      SUTRA_LOG_LEVEL: info
+      SUTRA_POLL_TIMEOUT: 10s
+      SUTRA_SHUTDOWN_GRACE: 3s
+      SUTRA_WORKFLOW_TASK_LEASE: 5s
+      SUTRA_REAPER_INTERVAL: 500ms
+      # Small inline limit so e2e tests also exercise GCS payloads.
+      SUTRA_GCS_BUCKET: sutra-e2e
+      SUTRA_PAYLOAD_INLINE_MAX: "1024"
+      STORAGE_EMULATOR_HOST: fake-gcs:4443
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+      SUTRA_SCHEDULER_INTERVAL: 200ms
+      SUTRA_ARCHIVE_INTERVAL: 2s
+      SUTRA_AUTH_CACHE_TTL: 1s
+      # Small values so history-cap, usage and storage tests run fast.
+      SUTRA_HISTORY_MAX_ATTEMPT_EVENTS: "5"
+      SUTRA_USAGE_FLUSH_INTERVAL: 1s
+      SUTRA_STORAGE_INTERVAL: 3s
+  sutra-2: *e2e
+
+  # A third server used only by the supervision tests (test/e2e/supervision_test.go):
+  # not behind the load balancer, started per test with injected faults.
+  #   SUTRA_TEST_FAULT=timers:panic docker compose ... --profile fault up -d sutra-fault
+  sutra-fault:
+    image: sutra:dev
+    profiles: ["fault"]
+    ports: ["7239:7233"]
+    restart: "no"
+    environment:
+      SUTRA_DATABASE_URL: "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"
+      SUTRA_DB_MAX_CONNS: "10"
+      SUTRA_LOG_LEVEL: info
+      SUTRA_POLL_TIMEOUT: 10s
+      SUTRA_SHUTDOWN_GRACE: 3s
+      SUTRA_GCS_BUCKET: sutra-e2e
+      STORAGE_EMULATOR_HOST: fake-gcs:4443
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+      SUTRA_TEST_FAULTS: "on"
+      SUTRA_TEST_FAULT: ${SUTRA_TEST_FAULT:-}
+      SUTRA_TEST_PANIC: ${SUTRA_TEST_PANIC:-}
+      SUTRA_TEST_STALL_AFTER: ${SUTRA_TEST_STALL_AFTER:-}
+      SUTRA_LOOP_FATAL_EXIT: ${SUTRA_LOOP_FATAL_EXIT:-true}
+      SUTRA_LOOP_DOWN_AFTER: 8s
+      SUTRA_LOOP_FATAL_AFTER: 8s
+      SUTRA_AUTH_CACHE_TTL: 1s

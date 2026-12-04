@@ -1,0 +1,67 @@
+# Prometheus alert rules for Sutra. Route them to Slack with Alertmanager.
+# Gauges from the database are exported by every replica: use max() to avoid double counting.
+# Details and what to do for each alert: docs/guides/operating.md.
+groups:
+  - name: sutra
+    rules:
+      - alert: SutraQueueHasNoWorkers
+        expr: max by (ns, queue, kind) (sutra_queue_ready_tasks) > 0
+          unless on (ns, queue, kind) sum by (ns, queue, kind) (sutra_pollers_waiting) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "No workers are polling {{ $labels.ns }}/{{ $labels.queue }} ({{ $labels.kind }}) but tasks are waiting"
+      - alert: SutraBacklogOld
+        expr: max by (ns, queue, kind) (sutra_queue_oldest_ready_seconds) > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Oldest waiting task on {{ $labels.ns }}/{{ $labels.queue }} is {{ $value | humanizeDuration }} old"
+      - alert: SutraRunsBlocked
+        expr: max by (ns) (sutra_runs_blocked) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} run(s) in {{ $labels.ns }} are BLOCKED: workflow code no longer matches their journal"
+      - alert: SutraTimerLag
+        expr: max(sutra_timer_lag_seconds) > 60
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Timers are firing {{ $value | humanizeDuration }} late"
+      - alert: SutraScheduleLag
+        expr: max(sutra_schedule_lag_seconds) > 120
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Schedules are firing {{ $value | humanizeDuration }} late"
+      - alert: SutraServerErrors
+        expr: sum(rate(sutra_http_requests_total{code=~"5.."}[5m])) / clamp_min(sum(rate(sutra_http_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of Sutra API calls fail with 5xx (database trouble?)"
+      - alert: SutraManyLeaseExpiries
+        expr: sum by (kind) (rate(sutra_leases_expired_total[10m])) * 600 > 50
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Many {{ $labels.kind }} leases expire (workers crashing or heartbeat timeouts too short)"
+      - alert: SutraArchiveOverdue
+        expr: max(sutra_archive_lag_seconds) > 3600
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "A closed run is over an hour past its archival deadline"
+      - alert: SutraArchiverStuck
+        expr: time() - max(sutra_archiver_last_success_timestamp_seconds) > 3600
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "The retention archiver has not finished a pass for over an hour"
+      - alert: SutraDown
+        expr: absent(up{job="sutra"} == 1)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No Sutra server is up"
