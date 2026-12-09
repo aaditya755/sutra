@@ -433,6 +433,76 @@ It starts with the line `-- sutra:no-transaction`, so its statements run one by 
 
 If an earlier build was interrupted, Postgres leaves the index marked `INVALID`. The runner drops such an index and builds it again. A unit test checks that a no-transaction file only uses the statements that are allowed.
 
+## Namespace limits
+
+Added by `0015_namespace_limits.sql`. See [Namespace limits](../concepts/namespace-limits.md).
+
+**New columns on `namespaces`.** `NULL` means no limit.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `max_start_rate` | double precision | External starts per second. Must be above 0. |
+| `start_burst` | integer | Starts allowed at once. Must be at least 1. Default: one second of the rate. |
+| `max_open_runs` | bigint | Most `QUEUED` plus `RUNNING` runs. Must be 0 or more. |
+| `max_storage_bytes` | bigint | Most Postgres bytes, from the hourly storage measurement. Must be 0 or more. |
+
+**`namespace_start_buckets`.** The shared token bucket of each limited namespace. One row per namespace.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text, primary key | Namespace |
+| `tokens` | double precision | Tokens in the bucket |
+| `updated_at` | timestamptz | When the bucket was last changed (database clock) |
+
+**`namespace_open_runs`.** Open-run counter, 16 shard rows per namespace. The count is the sum of the `n` values. A shard can go below zero. Triggers on `runs` keep it up to date at commit. The migration counts the open runs once, and it locks `runs` briefly (`SHARE ROW EXCLUSIVE`) while it does.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ns` | text | Namespace (part of the key) |
+| `shard` | smallint | `0` to `15` (part of the key) |
+| `n` | bigint | This shard's part of the count |
+
+Both tables' rows are deleted when the namespace is deleted.
+
+## Payload cleanup
+
+Added by `0016_payload_refs.sql`. See [Payload cleanup](../concepts/payload-cleanup.md) and the [payload reference map](../concepts/payload-cleanup.md#payload-reference-map).
+
+**`payload_refs`.** One row per payload reference. Triggers on `runs`, `steps`, `signals` and `bulk_operations` keep it up to date in the same transaction. Its index `payload_refs_object` is on `object`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `src` | smallint | Which column holds the reference (`1` to `8`, see the map) |
+| `key` | text | The row: run ID, `<run ID>/<seq>`, signal ID or bulk operation ID |
+| `object` | text | The GCS object name |
+
+Primary key: `(src, key)`.
+
+**`payload_orphans`.** Objects with no reference, found by the job. A row starts as a candidate, and is confirmed after the transaction barrier. Only confirmed rows can be deleted.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `object` | text, primary key | The GCS object name |
+| `generation` | bigint | The GCS generation seen. The delete only happens if it still matches. |
+| `size_bytes` | bigint | Size of the object |
+| `created_at` | timestamptz | Object creation time in GCS |
+| `marked_at` | timestamptz | When the job first saw the object with no reference (a candidate) |
+| `unreferenced_since` | timestamptz | Empty while the row is a candidate. Set to `marked_at` when the transaction barrier confirms it (`NULL` = candidate). The row is deleted when a reference is written. |
+| `deleting_at` | timestamptz | Set just before the GCS delete. While it is set, a new reference to this object fails with `SU001`. |
+
+**`payload_gc_state`.** Progress of the job. One row (`id = 1`), so a pass can stop at its time slice and the next pass continues.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | int, primary key | Always `1` |
+| `backfill_table` | text | Next table to backfill (`runs` at first, `''` when done) |
+| `backfill_cursor` | text | Backfill position in that table |
+| `backfill_done_at` | timestamptz | When the backfill finished |
+| `scan_cursor` | text | Last object name seen in the bucket listing |
+| `scan_started_at` | timestamptz | When the current listing started |
+| `last_full_scan_at` | timestamptz | When a full listing last finished |
+| `updated_at` | timestamptz | Last change |
+
 ## `schema_migrations`
 
 Made by the migration runner (`internal/store/migrate.go`), not by a migration file.
@@ -449,6 +519,16 @@ The runner takes a Postgres advisory lock (ID `7233_0001`), so only one process 
 The primary key is a SHA-256 digest of the operation, namespace, workflow ID, and request ID. Each receipt stores the original `run_id`, `started` flag, and namespace for cleanup. Receipts and archive locators let a request or reuse policy find its prior execution after the live journal is deleted. The run insert and archive triggers capture start requests while old and new server versions coexist. New signal-with-start requests persist their receipt in the signal transaction. The namespace deletion transaction clears all receipts for that namespace.
 
 The live run request digest index covers pre-migration rows until they archive. `archived_runs_latest` retrieves the newest archived execution by creation time for the reuse-policy lookup. `runs_open_by_schedule` covers scheduler checks for a schedule’s open executions.
+
+## How migrations take locks
+
+Migration files that run in a transaction take their table locks with a timeout. Each attempt runs with `SET LOCAL lock_timeout` (default `5s`, `DefaultMigrationLockTimeout`).
+
+Why: a migration that waits for a table lock blocks every newer writer of that table behind it. With the timeout, writers wait at most about `lock_timeout`, and then the migration gives up its place.
+
+If a migration gets a lock timeout (`55P03`) or a deadlock (`40P01`), the runner retries it, up to 20 times (`DefaultMigrationAttempts`). The wait starts at 1 second and doubles up to 30 seconds, with jitter. Each retry is logged with the migration name, the attempt number, and the wait.
+
+Migrations `0015` and `0016` take their locks first, in a fixed order (`runs` first), so they cannot wait on each other in a cycle.
 
 ## Notes
 

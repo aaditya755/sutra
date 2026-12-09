@@ -109,7 +109,7 @@ func metricsText(t *testing.T) string {
 	return string(b)
 }
 
-var allLoops = []string{"archiver", "bulk-operations", "delayed-wakeups", "metrics", "namespace-deletion", "reaper",
+var allLoops = []string{"archiver", "bulk-operations", "delayed-wakeups", "metrics", "namespace-deletion", "payload-gc", "reaper",
 	"scheduler", "storage", "task-listener", "task-recheck", "timers", "usage-flush"}
 
 func TestSV1_HealthReportsEveryLoop(t *testing.T) {

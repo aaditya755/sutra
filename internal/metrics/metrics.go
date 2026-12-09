@@ -72,6 +72,32 @@ var (
 	UsageFlushErrors = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "sutra_usage_flush_errors_total", Help: "Failed writes of usage counts (they are kept and retried)."})
 
+	NamespaceLimitRejections = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_namespace_limit_rejections_total", Help: "External starts refused with 429 by a namespace limit, by reason (error code)."}, []string{"ns", "reason"})
+	NamespaceLimit = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_namespace_limit", Help: "Configured namespace limits (kind: start_rate, start_burst, open_runs, storage_bytes); absent = no limit."}, []string{"ns", "kind"})
+	NamespaceUsage = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_namespace_usage", Help: "Current use measured against namespace limits (kind: open_runs, storage_bytes)."}, []string{"ns", "kind"})
+	// Payload cleanup (docs/concepts/payload-cleanup.md).
+	PayloadGCObjects = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "sutra_payload_gc_objects_total", Help: "Payload objects looked at by the cleanup job, by result: listed, young, referenced, unknown_name, orphan_marked, orphan_confirmed, candidate_referenced, barrier_timeout, deleted, would_delete, kept_referenced, generation_changed, gone, delete_failed."}, []string{"result"})
+	PayloadGCDeletedBytes = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sutra_payload_gc_deleted_bytes_total", Help: "Bytes of payload objects deleted by the cleanup job."})
+	PayloadGCOrphans = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_payload_gc_orphans", Help: "Payload objects with no reference (kind: all, due = past the grace period), in objects and bytes (unit: objects, bytes)."}, []string{"kind", "unit"})
+	PayloadGCLastPass = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_payload_gc_last_pass_timestamp_seconds", Help: "When the payload cleanup job last finished a pass without errors."})
+	PayloadGCBackfillDone = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_payload_gc_backfill_done", Help: "1 once every payload reference written before migration 0016 is registered (cleanup may delete only then)."})
+	PayloadGCMode = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_payload_gc_mode", Help: "The payload cleanup mode in effect on this replica (1 for the active mode: off, dry-run, on)."}, []string{"mode"})
+	PayloadSoftDeleteRetention = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_payload_bucket_soft_delete_retention_seconds", Help: "The payload bucket's soft-delete retention, read at startup (-1 = could not be read)."})
+	PayloadSoftDeleteShort = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "sutra_payload_bucket_soft_delete_short", Help: "1 if the payload bucket's soft-delete retention is shorter than SUTRA_PITR_WINDOW (or unknown), so objects deleted after a restore point may be gone for good."})
+	NamespaceOpenRunsDrift = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "sutra_namespace_open_runs_drift", Help: "Counted open runs minus open runs in the runs table, at the last storage measurement (should be 0)."}, []string{"ns"})
+
 	PollersWaiting = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "sutra_pollers_waiting", Help: "Worker long polls waiting on this replica."}, []string{"ns", "queue", "kind"})
 

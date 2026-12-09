@@ -49,12 +49,16 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("PUT "+p, admin, h.putNamespace)
 	r("DELETE "+p, admin, h.deleteNamespace)
 	r("GET "+p+"/stats", read, h.stats)
+	r("GET "+p+"/limits", read, h.getLimits)
+	r("PUT "+p+"/limits", admin, h.putLimits)                // global admin only (checked in the handler)
+	r("POST "+p+"/limits/recount", admin, h.recountOpenRuns) // global admin only
 
 	// client API
 	r("POST "+p+"/workflows", client, h.startWorkflow)
 	r("GET "+p+"/workflows", read, h.listWorkflows)
 	r("GET "+p+"/workflows/{wid}", read, h.getWorkflow)
 	r("GET "+p+"/workflows/{wid}/history", read, h.getHistory)
+	r("GET "+p+"/workflows/{wid}/history/export", read, h.exportHistory)
 	r("GET "+p+"/workflows/{wid}/events", read, h.listEvents)
 	r("GET "+p+"/workflows/{wid}/summary", read, h.runSummary)
 	r("GET "+p+"/workflows/{wid}/pending-activities", read, h.runPendingActivities)
@@ -318,6 +322,13 @@ func (h *Handler) getHistory(w http.ResponseWriter, r *http.Request) {
 		out.Steps = append(out.Steps, st)
 	}
 	h.reply(w, out, nil)
+}
+
+// exportHistory is GET /workflows/{wid}/history/export: the versioned replay history
+// of one run (live or archived) for the SDK Replayer.
+func (h *Handler) exportHistory(w http.ResponseWriter, r *http.Request) {
+	doc, err := h.Engine.ExportHistory(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.URL.Query().Get("run_id"))
+	h.reply(w, doc, err)
 }
 
 func (h *Handler) getStep(w http.ResponseWriter, r *http.Request) {
@@ -610,6 +621,7 @@ func (h *Handler) reply(w http.ResponseWriter, v any, err error) {
 
 func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 	status, code, msg := http.StatusInternalServerError, "INTERNAL", "internal error"
+	var retryMS int64
 	var ee *engine.Error
 	if errors.As(err, &ee) {
 		code, msg = ee.Code, ee.Msg
@@ -626,6 +638,12 @@ func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 			status = http.StatusForbidden
 		case engine.CodePayloadTooLarge:
 			status = http.StatusRequestEntityTooLarge
+		case api.CodeNamespaceStartRateLimited, api.CodeNamespaceOpenRunsLimit, api.CodeNamespaceStorageLimit:
+			status = http.StatusTooManyRequests
+		}
+		if ee.RetryAfter > 0 {
+			retryMS = max(ee.RetryAfter.Milliseconds(), 1)
+			w.Header().Set("Retry-After", strconv.FormatInt((retryMS+999)/1000, 10))
 		}
 	} else if errors.Is(err, context.Canceled) {
 		status, code, msg = 499, "CANCELED", "request canceled"
@@ -635,7 +653,7 @@ func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(api.APIError{Code: code, Message: msg})
+	_ = json.NewEncoder(w).Encode(api.APIError{Code: code, Message: msg, RetryAfterMS: retryMS})
 }
 
 // closed reports whether ch is closed (a nil channel never is).

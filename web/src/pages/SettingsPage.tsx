@@ -2,6 +2,7 @@ import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ApiKeysCard } from "../feature/settings/components/ApiKeysCard";
 import { RetentionCard } from "../feature/settings/components/RetentionCard";
+import { LimitsCard } from "../feature/settings/components/LimitsCard";
 import { DeleteNamespaceCard } from "../feature/settings/components/DeleteNamespaceCard";
 import { useAuth } from "../feature/auth/authStore";
 import { useNamespace, useNamespaces } from "../feature/namespace/namespaceStore";
@@ -20,12 +21,13 @@ function SettingsPage() {
         title="Settings"
         description={
           <>
-            Retention and API keys for the <span className="font-mono">{ns}</span> namespace.
+            Retention, limits and API keys for the <span className="font-mono">{ns}</span> namespace.
           </>
         }
       />
       {!current?.deleting && <>
         <RetentionCard />
+        {ns !== "*" && <LimitsCard key={ns} />}
         <ApiKeysCard />
       </>}
       {who?.namespace === "*" && who.role === "admin" && current && ns !== "default" && ns !== "*" && (

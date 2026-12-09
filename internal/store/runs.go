@@ -195,6 +195,13 @@ func (t *Tx) FindRunByRequestID(ctx context.Context, ns, workflowID, requestID s
 	return *id, nil
 }
 
+// OpenRunID returns the RUNNING or QUEUED run of a workflow ID without locking it.
+func (t *Tx) OpenRunID(ctx context.Context, ns, workflowID string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := t.tx.QueryRow(ctx, `SELECT run_id FROM runs WHERE ns = $1 AND workflow_id = $2 AND status IN ('RUNNING', 'QUEUED')`, ns, workflowID).Scan(&id)
+	return id, notFound(err)
+}
+
 // LockOpenRun locks the RUNNING or QUEUED run for a workflow ID.
 func (t *Tx) LockOpenRun(ctx context.Context, ns, workflowID string) (*RunRow, error) {
 	return scanRun(t.tx.QueryRow(ctx, `SELECT `+runCols+` FROM runs

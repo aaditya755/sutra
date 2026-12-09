@@ -9,6 +9,8 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/debrajrout/sutra/sdk/api"
@@ -19,6 +21,25 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	// RetryAfter is the server's "wait at least this long" (429 responses), else 0.
+	RetryAfter time.Duration
+}
+
+// NamespaceLimitError is returned when a namespace limit refused to start a run
+// (HTTP 429) and retries within ClientOptions.RetryFor did not get through.
+// Code is api.CodeNamespaceStartRateLimited, api.CodeNamespaceOpenRunsLimit or
+// api.CodeNamespaceStorageLimit. Check it with errors.As or IsNamespaceLimited:
+//
+//	var le *sutra.NamespaceLimitError
+//	if errors.As(err, &le) { ... le.Code, le.RetryAfter ... }
+type NamespaceLimitError struct{ *APIError }
+
+func (e *NamespaceLimitError) Unwrap() error { return e.APIError }
+
+// IsNamespaceLimited reports whether err is a namespace limit refusing a new run.
+func IsNamespaceLimited(err error) bool {
+	var e *NamespaceLimitError
+	return errors.As(err, &e)
 }
 
 func (e *APIError) Error() string {
@@ -64,6 +85,15 @@ func (t *transport) do(ctx context.Context, method, path string, in, out any) (i
 		}
 		wait := min(time.Duration(100<<min(attempt, 7))*time.Millisecond, 5*time.Second) // 100ms .. 5s
 		wait = jitterBackoff(wait)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+			// The server said when to come back (429): never sooner. Spread the
+			// retries a little so many clients do not all return at the same instant.
+			wait = max(wait, apiErr.RetryAfter+time.Duration(rand.Int64N(int64(apiErr.RetryAfter/10)+1)))
+			if time.Since(start)+wait > t.maxElapsed {
+				return status, err // cannot succeed within the retry budget: say so now
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return status, ctx.Err()
@@ -103,7 +133,11 @@ func (t *transport) once(ctx context.Context, method, path string, body []byte, 
 		if e.Code == "" {
 			e.Code, e.Message = "HTTP_ERROR", string(data)
 		}
-		return resp.StatusCode, &APIError{Status: resp.StatusCode, Code: e.Code, Message: e.Message}
+		apiErr := &APIError{Status: resp.StatusCode, Code: e.Code, Message: e.Message, RetryAfter: retryAfter(resp, e)}
+		if resp.StatusCode == http.StatusTooManyRequests && strings.HasPrefix(e.Code, "NAMESPACE_") {
+			return resp.StatusCode, &NamespaceLimitError{apiErr}
+		}
+		return resp.StatusCode, apiErr
 	}
 	if out != nil && len(data) > 0 {
 		return resp.StatusCode, json.Unmarshal(data, out)
@@ -127,4 +161,16 @@ func temporary(status int, err error) bool {
 
 func jitterBackoff(wait time.Duration) time.Duration {
 	return wait/2 + time.Duration(rand.Int64N(int64(wait/2)+1))
+}
+
+// retryAfter reads the wait the server asked for: retry_after_ms in the body (precise),
+// else the Retry-After header (whole seconds). Capped at 10 minutes.
+func retryAfter(resp *http.Response, e api.APIError) time.Duration {
+	d := time.Duration(e.RetryAfterMS) * time.Millisecond
+	if d <= 0 {
+		if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
+			d = time.Duration(secs) * time.Second
+		}
+	}
+	return min(d, 10*time.Minute)
 }

@@ -20,9 +20,11 @@ import (
 	"github.com/debrajrout/sutra/internal/auth"
 	"github.com/debrajrout/sutra/internal/config"
 	"github.com/debrajrout/sutra/internal/engine"
+	"github.com/debrajrout/sutra/internal/limits"
 	"github.com/debrajrout/sutra/internal/matcher"
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/payload"
+	"github.com/debrajrout/sutra/internal/payloadgc"
 	"github.com/debrajrout/sutra/internal/reaper"
 	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/scheduler"
@@ -90,7 +92,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// The database may be briefly unavailable at start (e.g. a Cloud SQL failover while
 	// pods roll). Keep trying for a while instead of exiting, so Kubernetes does not
 	// put the pod into a growing restart back-off. /healthz keeps answering meanwhile.
-	if err := retryStartup(ctx, log, cfg.StartupDBWait, func() error { _, err := db.Migrate(ctx); return err }); err != nil {
+	if err := retryStartup(ctx, log, cfg.StartupDBWait, func() error { _, err := db.MigrateWith(ctx, store.MigrateOptions{Log: log}); return err }); err != nil {
 		stopHTTP()
 		return err
 	}
@@ -106,7 +108,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	db.History = store.HistoryOptions{Off: cfg.HistoryOff, MaxAttemptEvents: cfg.HistoryMaxAttemptEvents}
 	eng := &engine.Engine{DB: db, Log: log, WorkflowTaskLease: cfg.WorkflowTaskLease, Payloads: payloads,
-		UsageFlushInterval: cfg.UsageFlushInterval}
+		UsageFlushInterval: cfg.UsageFlushInterval, Limits: &limits.Limiter{DB: db, CacheTTL: cfg.LimitsCacheTTL}}
 	m := matcher.New(db.Pool, log)
 	checker := &auth.Checker{DB: db, Off: cfg.AuthOff, CacheTTL: cfg.AuthCacheTTL}
 	if cfg.AuthOff {
@@ -142,6 +144,13 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Background loops. StallAfter is how long a loop may go without a heartbeat
 	// (supervisor.Beat) before it counts as stuck; it must be longer than one pass.
 	bgCtx, stopBG := context.WithCancel(context.Background())
+	gc := &payloadgc.Job{DB: db, Objects: payloads, Log: log, Config: payloadgc.Config{Mode: cfg.PayloadGC, Grace: cfg.PayloadGCGrace,
+		Interval: cfg.PayloadGCInterval, Slice: cfg.PayloadGCSlice, Page: cfg.PayloadGCPage, PITRWindow: cfg.PITRWindow}}
+	if !payloads.HasBucket() {
+		gc.Config.Mode = payloadgc.ModeOff // no bucket, nothing to clean
+	} else {
+		safego.Go("soft-delete-check", func() { payloadgc.CheckSoftDelete(bgCtx, payloads, cfg.PITRWindow, log) })
+	}
 	var wg sync.WaitGroup
 	for _, spec := range []supervisor.Spec{
 		{Name: "task-listener", Run: m.Listen}, // waits for NOTIFY; quiet for long stretches is normal
@@ -156,6 +165,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		{Name: "metrics", Run: func(c context.Context) { metrics.RunCollector(c, db, cfg.MetricsInterval, log) }, StallAfter: stallFor(cfg.MetricsInterval)},
 		{Name: "usage-flush", Run: func(c context.Context) { usage.RunFlusher(c, db, cfg.UsageFlushInterval, log) }, StallAfter: stallFor(cfg.UsageFlushInterval)},
 		{Name: "storage", Run: func(c context.Context) { usage.RunStorage(c, db, cfg.StorageInterval, log) }, StallAfter: 30 * time.Minute},
+		{Name: "payload-gc", Run: gc.Run, StallAfter: cfg.PayloadGCSlice + 10*time.Minute},
 	} {
 		sup.Go(bgCtx, &wg, spec)
 	}

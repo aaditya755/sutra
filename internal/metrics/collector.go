@@ -49,9 +49,38 @@ func collect(ctx context.Context, db *store.DB) error {
 	for ns, n := range g.Blocked {
 		RunsBlocked.WithLabelValues(ns).Set(float64(n))
 	}
+	lg, err := db.LimitGauges(qctx)
+	if err != nil {
+		return err
+	}
+	NamespaceLimit.Reset()
+	NamespaceUsage.Reset()
+	for _, n := range lg {
+		set := func(kind string, v *float64) {
+			if v != nil {
+				NamespaceLimit.WithLabelValues(n.NS, kind).Set(*v)
+			}
+		}
+		set("start_rate", n.Limits.MaxStartRate)
+		set("start_burst", floatPtr(n.Limits.StartBurst))
+		set("open_runs", floatPtr(n.Limits.MaxOpenRuns))
+		set("storage_bytes", floatPtr(n.Limits.MaxStorageBytes))
+		NamespaceUsage.WithLabelValues(n.NS, "open_runs").Set(float64(n.OpenRuns))
+		if n.StorageBytes != nil {
+			NamespaceUsage.WithLabelValues(n.NS, "storage_bytes").Set(float64(*n.StorageBytes))
+		}
+	}
 	TimerLag.Set(g.TimerLag)
 	ScheduleLag.Set(g.ScheduleLag)
 	DeadlineLag.Set(g.DeadlineLag)
 	ArchiveLag.Set(g.ArchiveLag)
 	return nil
+}
+
+func floatPtr[T int | int64](v *T) *float64 {
+	if v == nil {
+		return nil
+	}
+	f := float64(*v)
+	return &f
 }

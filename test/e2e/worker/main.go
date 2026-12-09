@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -274,6 +275,7 @@ func TimeoutParentWF(ctx sutra.Context, in TimeoutParentIn) (string, error) {
 // Every Every-th activity goes to Queue2 (if set), to test fan-out across queues.
 type FanOutIn struct {
 	Count   int    `json:"count"`
+	Pad     int    `json:"pad"` // bytes added to each activity input (over the inline limit = stored in GCS)
 	SleepMS int    `json:"sleep_ms"`
 	Queue2  string `json:"queue2"`
 	Every   int    `json:"every"`
@@ -289,7 +291,7 @@ func FanOutWF(ctx sutra.Context, in FanOutIn) (int, error) {
 		if in.Queue2 != "" && in.Every > 0 && i%in.Every == 0 {
 			opts.Queue = in.Queue2
 		}
-		futures[i] = sutra.ExecuteActivity[string](ctx, "Echo", fmt.Sprintf("item-%d", i), opts)
+		futures[i] = sutra.ExecuteActivity[string](ctx, "Echo", fanOutItem(i, in.Pad), opts)
 	}
 	var timer sutra.Future[struct{}]
 	if in.Timer {
@@ -301,10 +303,10 @@ func FanOutWF(ctx sutra.Context, in FanOutIn) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if v != fmt.Sprintf("item-%d", i) {
+		if v != fanOutItem(i, in.Pad) {
 			return 0, sutra.NewNonRetryableError("WrongResult", "activity %d returned %q", i, v)
 		}
-		seen[v] = true
+		seen[fmt.Sprintf("item-%d", i)] = true
 	}
 	if in.Timer {
 		if _, err := timer.Get(ctx); err != nil {
@@ -313,6 +315,8 @@ func FanOutWF(ctx sutra.Context, in FanOutIn) (int, error) {
 	}
 	return len(seen), nil
 }
+
+func fanOutItem(i, pad int) string { return fmt.Sprintf("item-%d", i) + strings.Repeat("x", pad) }
 
 type ParallelLongIn struct {
 	Count     int `json:"count"`

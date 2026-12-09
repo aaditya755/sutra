@@ -2,13 +2,18 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"math/rand/v2"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/debrajrout/sutra/migrations"
@@ -18,9 +23,47 @@ import (
 // process applies migrations at a time (e.g. several pods starting together).
 const migrateLockID = 7233_0001
 
+// MigrateOptions controls how transactional migrations wait for table locks.
+//
+// A migration that changes a busy table (CREATE TRIGGER, LOCK TABLE, ALTER TABLE)
+// needs a lock that conflicts with ordinary writes. While it waits in the lock queue,
+// every newer writer of that table queues behind it, so one long transaction (a slow
+// report, an idle-in-transaction session) could stop all run writes during a rolling
+// deploy. Each attempt therefore runs with lock_timeout: if a lock is not granted in
+// time, the attempt rolls back (releasing the queue), waits, and tries again.
+type MigrateOptions struct {
+	LockTimeout time.Duration // per attempt; 0 = DefaultMigrationLockTimeout
+	Attempts    int           // per migration; 0 = DefaultMigrationAttempts
+	Backoff     time.Duration // first wait between attempts (doubles, capped at 30s); 0 = 1s
+	Log         *slog.Logger  // optional: logs each retry
+}
+
+const (
+	DefaultMigrationLockTimeout = 5 * time.Second
+	DefaultMigrationAttempts    = 20
+)
+
 // Migrate applies every migrations/*.sql file not yet applied, in name order,
 // each in its own transaction. Safe to run many times and from many pods.
 func (db *DB) Migrate(ctx context.Context) ([]string, error) {
+	return db.MigrateWith(ctx, MigrateOptions{})
+}
+
+// MigrateWith is Migrate with lock-wait options.
+func (db *DB) MigrateWith(ctx context.Context, o MigrateOptions) ([]string, error) {
+	return db.migrateFrom(ctx, migrations.FS, o)
+}
+
+func (db *DB) migrateFrom(ctx context.Context, files fs.FS, o MigrateOptions) ([]string, error) {
+	if o.LockTimeout <= 0 {
+		o.LockTimeout = DefaultMigrationLockTimeout
+	}
+	if o.Attempts <= 0 {
+		o.Attempts = DefaultMigrationAttempts
+	}
+	if o.Backoff <= 0 {
+		o.Backoff = time.Second
+	}
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -37,7 +80,7 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	names, err := fs.Glob(migrations.FS, "*.sql")
+	names, err := fs.Glob(files, "*.sql")
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +96,7 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 		if exists {
 			continue
 		}
-		body, err := migrations.FS.ReadFile(name)
+		body, err := fs.ReadFile(files, name)
 		if err != nil {
 			return applied, err
 		}
@@ -67,24 +110,61 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 			applied = append(applied, version)
 			continue
 		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return applied, err
-		}
-		if _, err := tx.Exec(ctx, string(body)); err != nil {
-			tx.Rollback(ctx) //nolint:errcheck
-			return applied, fmt.Errorf("migration %s: %w", name, err)
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
-			tx.Rollback(ctx) //nolint:errcheck
-			return applied, err
-		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := applyInTransaction(ctx, conn, name, version, string(body), o); err != nil {
 			return applied, err
 		}
 		applied = append(applied, version)
 	}
 	return applied, nil
+}
+
+// applyInTransaction runs one migration in a transaction with lock_timeout, retrying
+// when a lock was not granted in time or Postgres broke a deadlock.
+func applyInTransaction(ctx context.Context, conn *pgxpool.Conn, name, version, body string, o MigrateOptions) error {
+	wait := o.Backoff
+	for attempt := 1; ; attempt++ {
+		err := applyOnce(ctx, conn, version, body, o.LockTimeout)
+		if err == nil {
+			return nil
+		}
+		if !lockRetryable(err) || attempt >= o.Attempts {
+			return fmt.Errorf("migration %s (attempt %d of %d): %w", name, attempt, o.Attempts, err)
+		}
+		if o.Log != nil {
+			o.Log.Warn("migration waited too long for a table lock; retrying (writers were not held up longer than the lock timeout)",
+				"migration", name, "attempt", attempt, "lock_timeout", o.LockTimeout, "retry_in", wait, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait + time.Duration(rand.Int64N(int64(wait)/4+1))):
+		}
+		wait = min(wait*2, 30*time.Second)
+	}
+}
+
+func applyOnce(ctx context.Context, conn *pgxpool.Conn, version, body string, lockTimeout time.Duration) error {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // no-op after commit
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = '%dms'`, lockTimeout.Milliseconds())); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, body); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// lockRetryable: lock_not_available (lock_timeout) or deadlock_detected.
+func lockRetryable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "40P01")
 }
 
 // noTransaction marks a migration whose statements must run outside a transaction

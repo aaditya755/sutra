@@ -49,7 +49,7 @@ docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-com
 SUTRA_REPLAY_LOAD=1 go test -tags e2e -run '^(TestReplay(Wakeup|Concurrent)Load|TestCompactSignalPoll)$' -count=1 -timeout=25m -v ./test/e2e
 ```
 
-See the [SDK and single-run results](results/2026-11-30-workflow-replay.md), [concurrent replay results](results/2026-11-30-workflow-replay-load.md), and [compact signal poll results](results/2026-12-01-compact-signal-polls.md).
+See the [SDK and single-run results](results/2026-11-30-workflow-replay.md), [concurrent replay results](results/2026-11-30-workflow-replay-load.md), and [compact signal poll results](results/2026-12-01-compact-signal-polls.md), and [replay checker, namespace limits and payload cleanup results](results/2026-12-08-reliability-limits.md).
 
 ## Phase 2 cases
 

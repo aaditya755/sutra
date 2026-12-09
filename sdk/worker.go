@@ -128,9 +128,17 @@ func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
 	return w
 }
 
-// RegisterWorkflow registers workflow code under a name.
-func RegisterWorkflow[In, Out any](w *Worker, name string, fn func(Context, In) (Out, error)) {
-	w.workflows[name] = workflowDef{run: func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
+// WorkflowRegistry is what workflows are registered on: a *Worker, or a *Replayer
+// (see NewReplayer) that checks workflow code against exported histories.
+type WorkflowRegistry interface {
+	addWorkflow(name string, def workflowDef)
+}
+
+func (w *Worker) addWorkflow(name string, def workflowDef) { w.workflows[name] = def }
+
+// RegisterWorkflow registers workflow code under a name, on a Worker or a Replayer.
+func RegisterWorkflow[In, Out any](w WorkflowRegistry, name string, fn func(Context, In) (Out, error)) {
+	w.addWorkflow(name, workflowDef{run: func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
 		var in In
 		if len(raw) > 0 && string(raw) != "null" {
 			if err := json.Unmarshal(raw, &in); err != nil {
@@ -142,7 +150,7 @@ func RegisterWorkflow[In, Out any](w *Worker, name string, fn func(Context, In) 
 			return nil, err
 		}
 		return json.Marshal(out)
-	}}
+	}})
 }
 
 // RegisterActivity registers activity code under a name.
@@ -342,7 +350,9 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 	}
 	req, failure := replay(def, t)
 	if !replayStarted.IsZero() {
-		defer w.observeWorkflowReplay(WorkflowReplayObservation{Duration: time.Since(replayStarted), Failed: failure != nil})
+		// Measured now (replay only); reported after the result is sent.
+		sample := WorkflowReplayObservation{Duration: time.Since(replayStarted), Failed: failure != nil}
+		defer w.observeWorkflowReplay(sample)
 	}
 	finished()
 	stopHB()
@@ -387,47 +397,58 @@ func (w *Worker) failWorkflowTask(ctx context.Context, t *api.WorkflowTask, e *a
 	}
 }
 
-// replay runs the workflow code once per past workflow task (see wfEnv) and then for
-// this task, and returns the new commands plus what this task saw for the first time.
+// replayOutcome is what one replay of a workflow task produced.
+type replayOutcome struct {
+	env      *wfEnv
+	finished bool            // the workflow function returned
+	result   json.RawMessage // its result, when it returned nil error
+	wfErr    error           // its error
+	mismatch *nonDeterminismError
+}
+
+// runReplay is Sutra's one replay engine. The worker runs it for every workflow task,
+// and the Replayer (replayer.go) runs it for exported histories, so both always follow
+// exactly the same rules. It runs the workflow code once per past workflow task (see
+// wfEnv) and then for this task. historyClosed tells GetVersion that the run already
+// closed, so a change ID it never recorded belongs to code the run never reached.
 // It returns a failure if the code panicked or no longer matches the journal.
-func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequest, *api.Error) {
+func runReplay(def workflowDef, t *api.WorkflowTask, historyClosed bool) (*replayOutcome, *api.Error) {
 	env := newEnv(t)
-	var (
-		finished bool
-		result   json.RawMessage
-		wfErr    error
-	)
+	env.historyClosed = historyClosed
+	out := &replayOutcome{env: env}
 	env.disp.spawn(func(co *coroutine) {
-		result, wfErr = def.run(Context{env: env, co: co, sc: env.root}, t.Run.Input)
-		finished = true
+		out.result, out.wfErr = def.run(Context{env: env, co: co, sc: env.root}, t.Run.Input)
+		out.finished = true
 	})
 	defer env.disp.close()
 	for _, r := range env.rounds() {
 		env.startRound(r)
 		if bad := env.disp.executeUntilAllBlocked(); bad != nil {
 			if nd, ok := bad.panicV.(nonDeterminismError); ok {
-				return nil, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
+				out.mismatch = &nd
+				return out, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
 			}
-			return nil, &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
+			return out, &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
 		}
-		if finished {
+		if out.finished {
 			break
 		}
 	}
+	return out, nil
+}
+
+// replay runs a workflow task (runReplay) and returns the new commands plus what this
+// task saw for the first time.
+func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequest, *api.Error) {
+	out, failure := runReplay(def, t, false)
+	if failure != nil {
+		return nil, failure
+	}
+	env := out.env
 	env.finalCommands()
 	req := &api.CompleteWorkflowTaskRequest{LeaseToken: t.LeaseToken, TaskNumber: t.TaskNumber, Commands: env.commands}
-	if finished {
-		var can *ContinueAsNewError
-		switch {
-		case wfErr == nil:
-			req.Commands = append(req.Commands, api.Command{Kind: api.CmdCompleteWorkflow, Output: result})
-		case errors.As(wfErr, &can):
-			req.Commands = append(req.Commands, api.Command{Kind: api.CmdContinueAsNew, Input: can.Input})
-		case IsCanceled(wfErr) && env.root.canceled:
-			req.Commands = append(req.Commands, api.Command{Kind: api.CmdCancelWorkflow, Error: toAPIError(wfErr)})
-		default:
-			req.Commands = append(req.Commands, api.Command{Kind: api.CmdFailWorkflow, Error: toAPIError(wfErr)})
-		}
+	if out.finished {
+		req.Commands = append(req.Commands, closeCommand(out, env))
 	}
 	for _, st := range t.Steps {
 		if api.StepClosed(st.Status) && st.SeenTask == 0 {
@@ -440,6 +461,21 @@ func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequ
 		}
 	}
 	return req, nil
+}
+
+// closeCommand is the command that closes the run after the workflow function returned.
+func closeCommand(out *replayOutcome, env *wfEnv) api.Command {
+	var can *ContinueAsNewError
+	switch {
+	case out.wfErr == nil:
+		return api.Command{Kind: api.CmdCompleteWorkflow, Output: out.result}
+	case errors.As(out.wfErr, &can):
+		return api.Command{Kind: api.CmdContinueAsNew, Input: can.Input}
+	case IsCanceled(out.wfErr) && env.root.canceled:
+		return api.Command{Kind: api.CmdCancelWorkflow, Error: toAPIError(out.wfErr)}
+	default:
+		return api.Command{Kind: api.CmdFailWorkflow, Error: toAPIError(out.wfErr)}
+	}
 }
 
 // ---- activity tasks ----

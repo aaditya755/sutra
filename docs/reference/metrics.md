@@ -120,6 +120,30 @@ opts := sutra.WorkerOptions{
 
 See [Health and supervision](../concepts/health-and-supervision.md).
 
+### Namespace limits
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_namespace_limit_rejections_total` | counter | `ns`, `reason` | Starts refused with `429`, by reason (`NAMESPACE_START_RATE_LIMITED`, `NAMESPACE_OPEN_RUNS_LIMIT`, `NAMESPACE_STORAGE_LIMIT`). See [Namespace limits](../concepts/namespace-limits.md). |
+| `sutra_namespace_limit` | gauge | `ns`, `kind` | The limit that is set for the namespace |
+| `sutra_namespace_usage` | gauge | `ns`, `kind` | Current use of that limit |
+| `sutra_namespace_open_runs_drift` | gauge | `ns` | Counted open runs minus real open runs, at the last storage measurement. Should be `0`. A value other than `0` means the counter drifted: run the recount. |
+
+### Payload cleanup
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_payload_gc_objects_total` | counter | `result` | Objects handled by the cleanup job. `result` is `deleted`, `gone` or `changed` (among others). See [Payload cleanup](../concepts/payload-cleanup.md). |
+| `sutra_payload_gc_deleted_bytes_total` | counter | none | Bytes deleted by the cleanup job |
+| `sutra_payload_gc_orphans` | gauge | `kind`, `unit` | Orphan objects waiting for the grace period |
+| `sutra_payload_gc_last_pass_timestamp_seconds` | gauge | none | When the last pass finished (Unix time) |
+| `sutra_payload_gc_backfill_done` | gauge | none | `1` when the reference backfill is done. Nothing is deleted before that. |
+| `sutra_payload_gc_mode` | gauge | `mode` | The mode in use (`off`, `dry-run` or `on`) |
+| `sutra_payload_bucket_soft_delete_retention_seconds` | gauge | none | The bucket's soft-delete retention, read at startup. `-1` if it could not be read. |
+| `sutra_payload_bucket_soft_delete_short` | gauge | none | `1` if the retention is shorter than `SUTRA_PITR_WINDOW`, or cannot be read. Restores may then miss deleted files. |
+
+See [Restore runbook](../guides/restore-runbook.md).
+
 ### Queues and runs (from the database, same on every replica)
 
 | Name | Type | Labels | Meaning |
@@ -169,6 +193,8 @@ server accepts a start.
 ## Alert rules
 
 All rules are in `deploy/prometheus/sutra-alerts.yml`. Route them to Slack with Alertmanager.
+
+The alerts for namespace limits and payload cleanup (`SutraNamespaceLimitRejections`, `SutraNamespaceNearOpenRunsLimit`, `SutraNamespaceNearStorageLimit`, `SutraOpenRunsCounterDrift`, `SutraPayloadCleanupStuck`, `SutraPayloadCleanupDeleteFailures`, `SutraPayloadSoftDeleteShort`, `SutraPayloadCleanupBlockedByLongTransaction`) are in the deploy repo, `deployment/sutra/prometheus/sutra-alerts.yml`. What to do for each one is in [Operating](../guides/operating.md).
 
 | Alert | Severity | Fires when | Means |
 |---|---|---|---|

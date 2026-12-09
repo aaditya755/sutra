@@ -81,6 +81,35 @@ SUTRA_USAGE_FLUSH_INTERVAL=10s
 SUTRA_STORAGE_INTERVAL=6h
 ```
 
+## Namespace limits settings
+
+These control how fast namespaces are checked against their limits. See [Namespace limits](../concepts/namespace-limits.md). The limits themselves are set with the API, not with env vars.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_LIMITS_CACHE_TTL` | `2s` | How long each replica caches a namespace's limits. A limit change can take this long to reach every replica. |
+
+## Payload cleanup settings
+
+These control the job that deletes unused payload files from GCS, and the restore check. See [Payload cleanup](../concepts/payload-cleanup.md) and the [Restore runbook](../guides/restore-runbook.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_PAYLOAD_GC` | `off` | `off` does nothing. `dry-run` scans and reports only. `on` deletes orphans. Any other value stops the server. `on` runs as `dry-run` unless `SUTRA_PAYLOAD_GC_GRACE` is at least `SUTRA_PITR_WINDOW` plus one day. |
+| `SUTRA_PAYLOAD_GC_GRACE` | `216h` | An object must have no reference, and be older than this, before it can be deleted. Keep it at least `SUTRA_PITR_WINDOW` plus one day. |
+| `SUTRA_PAYLOAD_GC_INTERVAL` | `1h` | Time between passes. Must be positive. |
+| `SUTRA_PAYLOAD_GC_SLICE` | `5m` | Most time one pass may take. The next pass continues where this one stopped. Must be positive. |
+| `SUTRA_PAYLOAD_GC_PAGE` | `500` | Objects or rows per step. Must be from 1 to 10000. |
+| `SUTRA_PITR_WINDOW` | `168h` | The oldest point the database could be restored to: the larger of the Cloud SQL PITR window and the automated backup retention. Set it to the real value for your instance. Used to check the grace period and the bucket's soft-delete retention. Must not be negative. |
+
+Example: a dry run for the first week:
+
+```bash
+SUTRA_PAYLOAD_GC=dry-run
+SUTRA_PAYLOAD_GC_GRACE=216h
+SUTRA_PITR_WINDOW=168h
+```
+
 ## Worker settings (SDK, not env vars)
 
 Workers do not read `SUTRA_*` variables. Their settings are Go options, set in code. See [Task queues, workers and leases](../concepts/queues-workers-leases.md).

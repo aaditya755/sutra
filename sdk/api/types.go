@@ -75,6 +75,9 @@ func (e *Error) Error() string {
 type APIError struct {
 	Code    string `json:"code"` // e.g. NOT_FOUND, ALREADY_STARTED, LEASE_LOST, BAD_REQUEST
 	Message string `json:"message"`
+	// RetryAfterMS is set on 429 responses: wait at least this long before retrying
+	// (the Retry-After header carries the same, rounded up to whole seconds).
+	RetryAfterMS int64 `json:"retry_after_ms,omitempty"`
 }
 
 // ---- client API ----
@@ -514,4 +517,50 @@ type ArchivedRun struct {
 	ClosedAt      time.Time `json:"closed_at"`
 	Object        string    `json:"object,omitempty"`
 	ParquetObject string    `json:"parquet_object,omitempty"`
+}
+
+// ---- namespace limits (docs/concepts/namespace-limits.md) ----
+
+// Error codes of 429 responses: a namespace limit stopped a new run.
+const (
+	CodeNamespaceStartRateLimited = "NAMESPACE_START_RATE_LIMITED"
+	CodeNamespaceOpenRunsLimit    = "NAMESPACE_OPEN_RUNS_LIMIT"
+	CodeNamespaceStorageLimit     = "NAMESPACE_STORAGE_LIMIT"
+)
+
+// NamespaceLimits caps what clients of one namespace can start. A nil field means no
+// limit (the default). Only external starts are limited (start workflow, and
+// signal-with-start when it starts a run); child workflows, continue-as-new, schedule
+// fires and backfills are never rejected but do count toward open runs.
+type NamespaceLimits struct {
+	// MaxStartRate: external starts per second, shared by every server replica.
+	MaxStartRate *float64 `json:"max_start_rate"`
+	// StartBurst: starts allowed at once after a quiet period. Default: one second of
+	// MaxStartRate (at least 1).
+	StartBurst *int `json:"start_burst"`
+	// MaxOpenRuns: QUEUED + RUNNING runs (BLOCKED runs are RUNNING).
+	MaxOpenRuns *int64 `json:"max_open_runs"`
+	// MaxStorageBytes: Postgres bytes of the namespace from the hourly storage
+	// measurement (a soft limit: it lags by up to SUTRA_STORAGE_INTERVAL).
+	MaxStorageBytes *int64 `json:"max_storage_bytes"`
+}
+
+// NamespaceLimitsStatus is GET /namespaces/{ns}/limits: the limits and current use.
+type NamespaceLimitsStatus struct {
+	Namespace string          `json:"namespace"`
+	Limits    NamespaceLimits `json:"limits"`
+	// OpenRuns is the exact count right now.
+	OpenRuns int64 `json:"open_runs"`
+	// StorageBytes is the latest measurement (nil until the first one).
+	StorageBytes      *int64     `json:"storage_bytes,omitempty"`
+	StorageMeasuredAt *time.Time `json:"storage_measured_at,omitempty"`
+	// StartsRejectedToday counts 429s today (UTC) by error code (from usage counts,
+	// up to SUTRA_USAGE_FLUSH_INTERVAL late).
+	StartsRejectedToday map[string]int64 `json:"starts_rejected_today,omitempty"`
+}
+
+// RecountOpenRunsResponse is POST /namespaces/{ns}/limits/recount.
+type RecountOpenRunsResponse struct {
+	Before int64 `json:"before"`
+	After  int64 `json:"after"`
 }

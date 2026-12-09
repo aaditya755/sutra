@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useNamespace, namespaceKeys } from "../namespace/namespaceStore";
 import { settingsApi } from "./api";
-import type { CreateAPIKeyRequest } from "../../types/sutra.types";
+import type { CreateAPIKeyRequest, NamespaceLimits } from "../../types/sutra.types";
 
 const keysKey = (ns: string) => ["api-keys", ns] as const;
 
@@ -45,6 +45,43 @@ export function useSetRetention() {
     onSuccess: (_d, days) => {
       toast.success(`Retention for ${ns} set to ${days} day${days === 1 ? "" : "s"}`);
       void qc.invalidateQueries({ queryKey: namespaceKeys.list });
+    },
+  });
+}
+
+const limitsKey = (ns: string) => ["namespace-limits", ns] as const;
+
+/** Limits and current use; refreshes every 15 seconds. */
+export function useNamespaceLimits() {
+  const ns = useNamespace();
+  return useQuery({
+    queryKey: limitsKey(ns),
+    queryFn: () => settingsApi.limits(ns),
+    enabled: !!ns && ns !== "*",
+    refetchInterval: 15_000,
+  });
+}
+
+export function useSetNamespaceLimits() {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (limits: NamespaceLimits) => settingsApi.setLimits(ns, limits),
+    onSuccess: (st) => {
+      qc.setQueryData(limitsKey(ns), st);
+      toast.success(`Limits for ${ns} saved. Every server applies them within a few seconds.`);
+    },
+  });
+}
+
+export function useRecountOpenRuns() {
+  const ns = useNamespace();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => settingsApi.recountOpenRuns(ns),
+    onSuccess: (r) => {
+      toast.success(r.before === r.after ? `Open runs recounted: ${r.after.toLocaleString()} (no change).` : `Open runs recounted: was ${r.before.toLocaleString()}, now ${r.after.toLocaleString()}.`);
+      void qc.invalidateQueries({ queryKey: limitsKey(ns) });
     },
   });
 }

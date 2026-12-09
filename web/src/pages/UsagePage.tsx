@@ -18,6 +18,7 @@ import { ACTION_METRICS, USAGE_METRICS, type UsageResponse } from "@/types/sutra
 import { useNamespace } from "@/feature/namespace/namespaceStore";
 import { useUsage } from "@/feature/usage/hooks";
 import { ActionsChart } from "@/feature/usage/components/ActionsChart";
+import { LimitsPanel } from "@/feature/usage/components/LimitsPanel";
 import { ACTION_GROUPS, METRIC_INFO, daySpan, fillDays, formatMBHours, groupValues, percentChange, previousMonth, thisMonth } from "@/feature/usage/usage";
 
 type Period = "this" | "previous" | "custom";
@@ -189,6 +190,8 @@ function UsageBody({ data }: { data: UsageResponse }) {
         </Table>
       </SectionCard>
       </div>
+
+      <LimitsPanel />
 
       <section className="space-y-3" aria-labelledby="storage-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

@@ -63,6 +63,7 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 		} else if ctx.Err() == nil {
 			log.Debug("storage measured", "took", time.Since(start))
 		}
+		checkOpenRunDrift(ctx, db, log)
 		// The next pass starts a full interval after this one ended, so a slow pass on a
 		// big database never runs back to back. Waiting (up to an hour) is not a stall.
 		supervisor.Idle(ctx)
@@ -70,6 +71,29 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 		case <-ctx.Done():
 			return
 		case <-time.After(interval):
+		}
+	}
+}
+
+// checkOpenRunDrift compares the open-run counter (used by the open-runs limit) with
+// the runs table. The counter changes in the same transaction as each run, so any
+// difference is a bug: it is logged and exported (alert SutraOpenRunsCounterDrift);
+// POST /namespaces/{ns}/limits/recount repairs it.
+func checkOpenRunDrift(ctx context.Context, db *store.DB, log *slog.Logger) {
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	drift, err := db.OpenRunDrift(qctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Warn("open-run counter check failed", "error", err)
+		}
+		return
+	}
+	metrics.NamespaceOpenRunsDrift.Reset()
+	for ns, d := range drift {
+		metrics.NamespaceOpenRunsDrift.WithLabelValues(ns).Set(float64(d))
+		if d != 0 {
+			log.Error("open-run counter differs from the runs table; recount with POST /api/v1/namespaces/{ns}/limits/recount", "ns", ns, "counter_minus_real", d)
 		}
 	}
 }

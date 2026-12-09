@@ -958,6 +958,19 @@ Response, `200`: `Backfill` (status `CANCELED`).
 
 Errors: `404 NOT_FOUND` if the backfill does not exist.
 
+### 39. Export a replay history
+
+`GET /api/v1/namespaces/{ns}/workflows/{wid}/history/export`
+
+Query:
+- `run_id`: the run to export. Empty = the newest run of this workflow ID (live runs first, then archived).
+
+Any key for the namespace can call it. It works for archived runs too.
+
+Response, `200`: a history document. `format` is `sutra.history` and `version` is `1`. It has the run, its steps (outputs and errors resolved), and its signals. Step inputs, heartbeat details and retry options are left out. The SDK reads it with `Client.ExportHistory`, and `sutra-history` saves it. See [Replay testing](../guides/replay-testing.md).
+
+Errors: `404 NOT_FOUND` if the workflow or run is unknown.
+
 ## Bulk operations
 
 Cancel, terminate or signal many runs at once, like Temporal batch operations (`temporal workflow terminate --query ...`). The server keeps track of the operation, so it survives restarts and runs on every replica; each run is acted on at most once.
@@ -1026,3 +1039,66 @@ Errors: `400` for a bad action, both or neither of filter/run_ids, a missing `ex
 `status`: `PENDING` (not started yet), `RUNNING`, `COMPLETED`, `CANCELED`. (`FAILED` is reserved; today an operation always completes and reports failed items in `failed`.)
 
 Metric: `sutra_bulk_items_total{action, result}` counts items finished on each replica (`succeeded`, `skipped`, `failed`).
+
+## Namespace limits
+
+Limits are per namespace. See [Namespace limits](../concepts/namespace-limits.md).
+
+### Read limits
+
+`GET /api/v1/namespaces/{ns}/limits`
+
+Any key for the namespace. Response, `200`:
+
+```json
+{"namespace": "billing",
+ "limits": {"max_start_rate": 50, "start_burst": 100, "max_open_runs": 20000, "max_storage_bytes": null},
+ "open_runs": 1834, "storage_bytes": 2100000000, "storage_measured_at": "2026-12-08T09:00:00Z",
+ "starts_rejected_today": {"NAMESPACE_START_RATE_LIMITED": 12}}
+```
+
+`open_runs` is exact. `storage_bytes` and `storage_measured_at` are missing until the first storage measurement. `starts_rejected_today` is from usage counts, up to `SUTRA_USAGE_FLUSH_INTERVAL` late.
+
+### Set limits
+
+`PUT /api/v1/namespaces/{ns}/limits`
+
+Global admin key only. A namespace admin key gets `403 PERMISSION_DENIED`.
+
+Body: the four fields. A field left out, or `null`, has no limit.
+
+| Field | Type | Rule |
+|---|---|---|
+| `max_start_rate` | number | More than 0, and at most 1,000,000 per second |
+| `start_burst` | integer | 1 to 1,000,000. Needs `max_start_rate`. Default: one second of the rate (at least 1). |
+| `max_open_runs` | integer | 0 or more |
+| `max_storage_bytes` | integer | 0 or more |
+
+Response, `200`: the same shape as read limits.
+
+Errors: `400 BAD_REQUEST` for a bad value. `403 PERMISSION_DENIED` for a non-global key.
+
+### Recount open runs
+
+`POST /api/v1/namespaces/{ns}/limits/recount`
+
+Global admin key only (`403 PERMISSION_DENIED` otherwise). Sets the open-run counter to the real number of open runs.
+
+Response, `200`: `{"before": 1834, "after": 1834}`.
+
+### Limit errors (429)
+
+A start over a limit returns `429 Too Many Requests`, with a `Retry-After` header (whole seconds) and `retry_after_ms` in the body:
+
+```json
+{"code": "NAMESPACE_START_RATE_LIMITED", "message": "...", "retry_after_ms": 240}
+```
+
+| Code | Meaning |
+|---|---|
+| `NAMESPACE_START_RATE_LIMITED` | Too many starts per second |
+| `NAMESPACE_OPEN_RUNS_LIMIT` | Too many open runs |
+| `NAMESPACE_STORAGE_LIMIT` | Storage over the limit |
+
+Only external starts are refused. A retry with the same request ID is not refused again. The SDK waits and retries for `ClientOptions.RetryFor`, then returns `*NamespaceLimitError`.
+

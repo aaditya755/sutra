@@ -30,6 +30,8 @@ sutra/
 │   ├── archiver/             Moves old history to GCS, manages partitions
 │   ├── store/                All SQL (Postgres). No SQL anywhere else.
 │   ├── payload/              Small payloads inline, big ones in GCS
+│   ├── payloadgc/            Restore-safe cleanup of unused payload files in GCS (and `verify-payloads`)
+│   ├── limits/               Namespace limits: start-rate token bucket and open-run counter
 │   ├── auth/                 Namespaces and API keys
 │   ├── metrics/              Prometheus metrics
 │   ├── usage/                Writes usage counts to Postgres, measures storage
@@ -38,6 +40,8 @@ sutra/
 ├── migrations/               SQL schema changes, numbered: 0001_init.sql, 0002_...
 │
 ├── sdk/                      Public Go SDK: import "github.com/debrajrout/sutra/sdk"
+│   ├── cmd/
+│   │   └── sutra-history/    Downloads replay histories to a folder (see the replay testing guide)
 │   └── sutratest/            Test kit for apps: in-memory engine with time skipping
 │
 ├── web/                      Sutra console (React). Same stack and layout as other-console.

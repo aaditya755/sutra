@@ -36,6 +36,17 @@ type Config struct {
 	StorageInterval         time.Duration // how often per-namespace storage is measured (0 = never)
 	StartupDBWait           time.Duration // how long the server keeps retrying the database at start
 
+	// Namespace limits (docs/concepts/namespace-limits.md).
+	LimitsCacheTTL time.Duration // how long each replica caches a namespace's limits
+
+	// Payload cleanup and restore safety (docs/concepts/payload-cleanup.md).
+	PayloadGC         string        // SUTRA_PAYLOAD_GC: off (default) | dry-run | on
+	PayloadGCGrace    time.Duration // objects must be unreferenced (and older than) this long before they are deleted
+	PayloadGCInterval time.Duration // time between cleanup passes
+	PayloadGCSlice    time.Duration // most time one pass may take
+	PayloadGCPage     int           // objects / rows per step
+	PITRWindow        time.Duration // oldest point the database could be restored to: max(PITR window, backup retention)
+
 	// Background loop supervision (docs/concepts/health-and-supervision.md).
 	LoopDownAfter  time.Duration // a loop that keeps crashing this long counts as unhealthy
 	LoopFatalAfter time.Duration // unhealthy this long: the process exits (if LoopFatalExit)
@@ -88,6 +99,17 @@ func Load() (Config, error) {
 	if c.HistoryMaxAttemptEvents, err = envInt("SUTRA_HISTORY_MAX_ATTEMPT_EVENTS", 50); err != nil {
 		return c, err
 	}
+	switch c.PayloadGC = env("SUTRA_PAYLOAD_GC", "off"); c.PayloadGC {
+	case "off", "dry-run", "on":
+	default:
+		return c, fmt.Errorf("SUTRA_PAYLOAD_GC must be off, dry-run or on, got %q", c.PayloadGC)
+	}
+	if c.PayloadGCPage, err = envInt("SUTRA_PAYLOAD_GC_PAGE", 500); err != nil {
+		return c, err
+	}
+	if c.PayloadGCPage < 1 || c.PayloadGCPage > 10000 {
+		return c, fmt.Errorf("SUTRA_PAYLOAD_GC_PAGE must be between 1 and 10000")
+	}
 	if c.LoopFatalExit, err = strconv.ParseBool(env("SUTRA_LOOP_FATAL_EXIT", "true")); err != nil {
 		return c, fmt.Errorf("SUTRA_LOOP_FATAL_EXIT: %w", err)
 	}
@@ -112,11 +134,19 @@ func Load() (Config, error) {
 		{"SUTRA_STORAGE_INTERVAL", time.Hour, &c.StorageInterval},
 		{"SUTRA_STARTUP_DB_WAIT", 2 * time.Minute, &c.StartupDBWait},
 		{"SUTRA_LOOP_DOWN_AFTER", 5 * time.Minute, &c.LoopDownAfter},
+		{"SUTRA_LIMITS_CACHE_TTL", 2 * time.Second, &c.LimitsCacheTTL},
 		{"SUTRA_LOOP_FATAL_AFTER", 5 * time.Minute, &c.LoopFatalAfter},
+		{"SUTRA_PAYLOAD_GC_GRACE", 9 * 24 * time.Hour, &c.PayloadGCGrace},
+		{"SUTRA_PAYLOAD_GC_INTERVAL", time.Hour, &c.PayloadGCInterval},
+		{"SUTRA_PAYLOAD_GC_SLICE", 5 * time.Minute, &c.PayloadGCSlice},
+		{"SUTRA_PITR_WINDOW", 7 * 24 * time.Hour, &c.PITRWindow},
 	} {
 		if *d.dest, err = envDuration(d.key, d.def); err != nil {
 			return c, err
 		}
+	}
+	if c.PayloadGCInterval <= 0 || c.PayloadGCSlice <= 0 || c.PayloadGCGrace < 0 || c.PITRWindow < 0 {
+		return c, fmt.Errorf("SUTRA_PAYLOAD_GC_INTERVAL and SUTRA_PAYLOAD_GC_SLICE must be positive; SUTRA_PAYLOAD_GC_GRACE and SUTRA_PITR_WINDOW must not be negative")
 	}
 	return c, nil
 }

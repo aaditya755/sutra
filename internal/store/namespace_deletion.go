@@ -104,6 +104,8 @@ func (db *DB) FinishNamespaceDeletion(ctx context.Context, ns string) error {
 			`DELETE FROM namespace_storage WHERE ns = $1`,
 			`DELETE FROM queues WHERE ns = $1`,
 			`DELETE FROM concurrency_groups WHERE ns = $1`,
+			`DELETE FROM namespace_open_runs WHERE ns = $1`, // limits state (0015)
+			`DELETE FROM namespace_start_buckets WHERE ns = $1`,
 			`UPDATE namespaces SET deleted_at = now() WHERE name = $1`,
 		} {
 			if _, err := tx.tx.Exec(ctx, query, ns); err != nil {

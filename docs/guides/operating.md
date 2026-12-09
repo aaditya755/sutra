@@ -239,3 +239,24 @@ curl -s -X POST http://localhost:7233/api/v1/namespaces/billing/schedules/daily-
 ```
 
 It starts one run now and ignores the overlap policy.
+
+## Namespace limits
+
+Limits stop one namespace from using up the server. A start over a limit gets `429`, and the SDK waits and retries. Set and read limits with the API, and see the counts in the console Settings and Usage pages. See [Namespace limits](../concepts/namespace-limits.md).
+
+- If `NAMESPACE_START_RATE_LIMITED` or `NAMESPACE_OPEN_RUNS_LIMIT` keeps firing, the namespace is over its limit. Check whether the traffic is real. Raise the limit only if it is.
+- If `SutraOpenRunsCounterDrift` fires, run the recount (`POST .../limits/recount`, global admin key). Then find out why the counter drifted.
+
+## Payload cleanup and restores
+
+The cleanup job is off by default. Turn it on in two steps: `dry-run` first, then `on`. The grace period is 9 days by default, and must be at least the restore window plus one day. Before any database restore, turn it off and check the payload references afterwards. The full steps are in the [Restore runbook](restore-runbook.md).
+
+- `SutraPayloadCleanupStuck`: the job is not finishing passes. Check the logs for the job's errors, and whether the backfill is done.
+- `SutraPayloadCleanupDeleteFailures`: deletes are failing. Check the bucket's permissions and the logs.
+- `SutraPayloadCleanupBlockedByLongTransaction`: the job could not confirm orphans in 3 or more passes, because a database transaction stayed open a long time. Check `pg_stat_activity` for old `xact_start` values (idle transactions, stuck reports) and end them.
+- `SutraPayloadSoftDeleteShort`: the bucket keeps deleted files for less time than the PITR window. Run `gcloud storage buckets update gs://BUCKET --soft-delete-duration=7d` (see the runbook), then check the alert clears.
+
+## Replay checks
+
+Before you deploy a workflow change, replay real histories against it. See [Replay testing](replay-testing.md).
+

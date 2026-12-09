@@ -77,7 +77,10 @@ type WorkflowInfo struct {
 func GetWorkflowInfo(ctx Context) WorkflowInfo { return ctx.env.info }
 
 // nonDeterminismError is raised when workflow code makes a different call than the journal recorded.
-type nonDeterminismError struct{ msg string }
+type nonDeterminismError struct {
+	msg string
+	seq int // the journal step it is about (0 = not about one step, e.g. a version check)
+}
 
 func (e nonDeterminismError) Error() string { return "non-deterministic workflow: " + e.msg }
 
@@ -220,6 +223,7 @@ type wfEnv struct {
 	startState     []byte
 	root           *scope
 	cancelSeen     bool
+	historyClosed  bool // replaying a closed run's history (Replayer): there is no "later"
 }
 
 func newEnv(t *api.WorkflowTask) *wfEnv {
@@ -335,7 +339,7 @@ func (e *wfEnv) step(kind, name string) (int, *api.Step) {
 		return seq, nil
 	}
 	if s.Kind != kind || s.Name != name {
-		panic(nonDeterminismError{fmt.Sprintf("step %d: journal has %s %q but code now calls %s %q", seq, s.Kind, s.Name, kind, name)})
+		panic(nonDeterminismError{msg: fmt.Sprintf("step %d: journal has %s %q but code now calls %s %q", seq, s.Kind, s.Name, kind, name), seq: seq})
 	}
 	return seq, &s
 }
@@ -601,19 +605,21 @@ func GetVersion(ctx Context, changeID string, minSupported, maxSupported int) in
 	e := ctx.env
 	if v, ok := e.versions[changeID]; ok {
 		if v < minSupported || v > maxSupported {
-			panic(nonDeterminismError{fmt.Sprintf("version %d of %q is no longer supported (code supports %d..%d)", v, changeID, minSupported, maxSupported)})
+			panic(nonDeterminismError{msg: fmt.Sprintf("version %d of %q is no longer supported (code supports %d..%d)", v, changeID, minSupported, maxSupported)})
 		}
 		return v
 	}
 	v := maxSupported
-	if e.maxSeq >= e.nextSeq {
-		v = DefaultVersion // this run already went past here with the old code
+	if e.maxSeq >= e.nextSeq || e.historyClosed {
+		// This run already went past here with the old code (or, for a closed run's
+		// history, closed without ever reaching this point).
+		v = DefaultVersion
 	} else {
 		e.commands = append(e.commands, api.Command{Kind: api.CmdSetVersion, Name: changeID, Version: v})
 	}
 	e.versions[changeID] = v
 	if v < minSupported {
-		panic(nonDeterminismError{fmt.Sprintf("run predates change %q and the old code path (DefaultVersion) was removed", changeID)})
+		panic(nonDeterminismError{msg: fmt.Sprintf("run predates change %q and the old code path (DefaultVersion) was removed", changeID)})
 	}
 	return v
 }

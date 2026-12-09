@@ -608,6 +608,37 @@ export interface UsageResponse {
   flush_interval_ms: number;
 }
 
+// ---- namespace limits (sdk/api/types.go, docs/concepts/namespace-limits.md) ----
+
+/** Per-namespace limits on new runs. null = no limit. */
+export interface NamespaceLimits {
+  /** External starts per second, shared by every server replica. */
+  max_start_rate: number | null;
+  /** Starts allowed at once; null = one second of max_start_rate. Needs max_start_rate. */
+  start_burst: number | null;
+  /** QUEUED + RUNNING (including BLOCKED) runs. */
+  max_open_runs: number | null;
+  /** Postgres bytes, from the hourly storage measurement (a soft limit). */
+  max_storage_bytes: number | null;
+}
+
+export interface NamespaceLimitsStatus {
+  namespace: string;
+  limits: NamespaceLimits;
+  open_runs: number;
+  storage_bytes?: number | null;
+  storage_measured_at?: Timestamp | null;
+  /** Starts refused today (UTC) by error code. */
+  starts_rejected_today?: Partial<Record<NamespaceLimitCode, number>>;
+}
+
+export type NamespaceLimitCode = "NAMESPACE_START_RATE_LIMITED" | "NAMESPACE_OPEN_RUNS_LIMIT" | "NAMESPACE_STORAGE_LIMIT";
+
+export interface RecountOpenRunsResponse {
+  before: number;
+  after: number;
+}
+
 // ---- schedule backfill (sdk/api/workflow_ops.go) ----
 
 export type BackfillStatus = "RUNNING" | "COMPLETED" | "CANCELED";

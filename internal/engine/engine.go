@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/debrajrout/sutra/internal/limits"
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/store"
@@ -33,6 +34,8 @@ const (
 type Error struct {
 	Code string
 	Msg  string
+	// RetryAfter is set on namespace-limit errors (HTTP 429 + Retry-After).
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Msg }
@@ -46,6 +49,8 @@ type Engine struct {
 	Log               *slog.Logger
 	WorkflowTaskLease time.Duration
 	Payloads          *payload.Store // nil = keep every payload inline
+	// Limits checks per-namespace limits on external starts (nil = no limits).
+	Limits *limits.Limiter
 	// UsageFlushInterval is how often usage counts are written (shown on the usage page).
 	UsageFlushInterval time.Duration
 
@@ -139,7 +144,24 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 	if err := e.EnsureNamespace(ctx, ns); err != nil {
 		return api.StartWorkflowResponse{}, err
 	}
-	var err error
+	// Namespace limits are checked before the payload upload, so a flood that is
+	// refused costs no GCS writes. A retry of a start that already succeeded gets its
+	// run back, never a 429.
+	permit, limited, err := e.checkStartLimits(ctx, ns, func() (*api.StartWorkflowResponse, error) {
+		return e.earlierStart(ctx, ns, req.WorkflowID, req.RequestID)
+	})
+	if err != nil || limited != nil {
+		if limited != nil {
+			return *limited, nil
+		}
+		return api.StartWorkflowResponse{}, err
+	}
+	created := false
+	defer func() {
+		if !created {
+			e.refundStart(permit)
+		}
+	}()
 	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
 		return api.StartWorkflowResponse{}, err
 	}
@@ -197,6 +219,60 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 		err = attempt()
 	}
 	metrics.WorkflowStartTransactionDuration.Observe(time.Since(transactionStarted).Seconds())
+	created = err == nil && resp.Started
+	return resp, err
+}
+
+// checkStartLimits checks the namespace limits for one external start. When a limit
+// refuses it, earlier (if not nil) may still answer with the response of an earlier
+// identical call; otherwise the result is a 429 error. (nil, nil) = go ahead; the
+// permit holds the start token taken, if any (give it back with refundStart).
+func (e *Engine) checkStartLimits(ctx context.Context, ns string, earlier func() (*api.StartWorkflowResponse, error)) (limits.Permit, *api.StartWorkflowResponse, error) {
+	if e.Limits == nil {
+		return limits.Permit{}, nil, nil
+	}
+	permit, rej, err := e.Limits.CheckStart(ctx, ns)
+	if err != nil || rej == nil {
+		return permit, nil, err
+	}
+	if earlier != nil {
+		if resp, err := earlier(); err != nil || resp != nil {
+			return limits.Permit{}, resp, err
+		}
+	}
+	metrics.NamespaceLimitRejections.WithLabelValues(ns, rej.Code).Inc()
+	e.DB.Usage.Add(ns, api.UsageStartsRejectedPrefix+rej.Code, 1)
+	return limits.Permit{}, nil, &Error{Code: rej.Code, Msg: rej.Message, RetryAfter: rej.RetryAfter}
+}
+
+// refundStart gives back the start token of a call that did not create a run.
+func (e *Engine) refundStart(p limits.Permit) {
+	if e.Limits != nil {
+		e.Limits.Refund(p)
+	}
+}
+
+// earlierStart answers a refused start the way the start transaction would have, if it
+// can without creating a run: the run of an earlier call with the same request ID, or
+// ALREADY_STARTED when the workflow ID is running. nil = it would create a run.
+func (e *Engine) earlierStart(ctx context.Context, ns, workflowID, requestID string) (*api.StartWorkflowResponse, error) {
+	var resp *api.StartWorkflowResponse
+	err := e.DB.InTx(ctx, func(tx *store.Tx) error {
+		if requestID != "" {
+			if id, err := tx.FindRunByRequestID(ctx, ns, workflowID, requestID); err == nil {
+				resp = &api.StartWorkflowResponse{RunID: id.String(), Started: false}
+				return nil
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+		if id, err := tx.OpenRunID(ctx, ns, workflowID); err == nil {
+			return errf(CodeAlreadyStarted, "workflow %q is already running (run %s)", workflowID, id)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return nil
+	})
 	return resp, err
 }
 

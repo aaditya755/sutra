@@ -57,4 +57,5 @@ Local testing: the Docker setup runs `fake-gcs-server`. Tests set `STORAGE_EMULA
 
 - [Settings](../reference/settings.md): all the settings above
 - [Activities](activities.md): input and output
+- [Payload cleanup](payload-cleanup.md): how unused payload files are deleted safely, and the reference map
 - [Workflows and the step journal](workflows-and-journal.md)

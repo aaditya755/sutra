@@ -17,6 +17,7 @@ services:
       SUTRA_SCHEDULER_INTERVAL: 200ms
       SUTRA_ARCHIVE_INTERVAL: 2s
       SUTRA_AUTH_CACHE_TTL: 1s
+      SUTRA_LIMITS_CACHE_TTL: 1s
       # Small values so history-cap, usage and storage tests run fast.
       SUTRA_HISTORY_MAX_ATTEMPT_EVENTS: "5"
       SUTRA_USAGE_FLUSH_INTERVAL: 1s
@@ -48,3 +49,28 @@ services:
       SUTRA_LOOP_DOWN_AFTER: 8s
       SUTRA_LOOP_FATAL_AFTER: 8s
       SUTRA_AUTH_CACHE_TTL: 1s
+
+  # A server with the payload cleanup loop on, in dry-run (test/e2e/payload_gc_test.go,
+  # TestPG2). Not behind the load balancer; started only by that test. Dry-run on the
+  # shared bucket, so it can never delete another test's objects.
+  sutra-gc:
+    image: sutra:dev
+    profiles: ["gc"]
+    ports: ["7240:7233"]
+    restart: "no"
+    environment:
+      SUTRA_DATABASE_URL: "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"
+      SUTRA_DB_MAX_CONNS: "10"
+      SUTRA_LOG_LEVEL: info
+      SUTRA_POLL_TIMEOUT: 10s
+      SUTRA_SHUTDOWN_GRACE: 3s
+      SUTRA_GCS_BUCKET: sutra-e2e
+      SUTRA_PAYLOAD_INLINE_MAX: "1024"
+      STORAGE_EMULATOR_HOST: fake-gcs:4443
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+      SUTRA_PAYLOAD_GC: dry-run
+      SUTRA_PAYLOAD_GC_GRACE: 2s
+      SUTRA_PAYLOAD_GC_INTERVAL: 1s
+      SUTRA_PAYLOAD_GC_SLICE: 10s
+      SUTRA_PITR_WINDOW: 2s
+      SUTRA_ARCHIVE_INTERVAL: 1h

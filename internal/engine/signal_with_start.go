@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/debrajrout/sutra/internal/limits"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -34,7 +35,12 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 	if err := e.EnsureNamespace(ctx, ns); err != nil {
 		return resp, err
 	}
-	var err error
+	// Namespace limits apply only when this call would start a run. A retry of a call
+	// that already succeeded gets its earlier answer, never a 429.
+	permit, err := e.signalWithStartLimits(ctx, ns, workflowID, req.RequestID, &resp)
+	if err != nil || resp.RunID != "" {
+		return resp, err
+	}
 	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
 		return resp, err
 	}
@@ -102,5 +108,52 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 		// Another caller started the run at the same moment. Run again: now we signal it.
 		err = attempt()
 	}
+	if err != nil || !resp.Started {
+		e.refundStart(permit) // no-op when no token was taken
+	}
 	return resp, err
+}
+
+// signalWithStartLimits checks the namespace limits when no run of workflowID is open
+// (the call would start one). A refused call whose request ID already succeeded gets
+// that answer in resp instead of the error. The permit holds the start token spent, if any.
+// Checked before the transaction (a check inside it would hold its connection while
+// waiting for the shared bucket); a run that closes in between may start unchecked.
+func (e *Engine) signalWithStartLimits(ctx context.Context, ns, workflowID, requestID string, resp *api.SignalWithStartResponse) (limits.Permit, error) {
+	if e.Limits == nil {
+		return limits.Permit{}, nil
+	}
+	open := false
+	err := e.DB.InTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.OpenRunID(ctx, ns, workflowID)
+		open = err == nil
+		if errors.Is(err, store.ErrNotFound) {
+			err = nil
+		}
+		return err
+	})
+	if err != nil || open {
+		return limits.Permit{}, err
+	}
+	permit, _, err := e.checkStartLimits(ctx, ns, func() (*api.StartWorkflowResponse, error) {
+		if requestID == "" {
+			return nil, nil
+		}
+		var found *api.StartWorkflowResponse
+		err := e.DB.InTx(ctx, func(tx *store.Tx) error {
+			id, started, err := tx.FindSignalByRequestID(ctx, ns, workflowID, requestID)
+			if err == nil {
+				found = &api.StartWorkflowResponse{RunID: id.String(), Started: started}
+				*resp = api.SignalWithStartResponse{RunID: id.String(), Started: started}
+			} else if errors.Is(err, store.ErrNotFound) {
+				err = nil
+			}
+			return err
+		})
+		return found, err
+	})
+	if err != nil || resp.RunID != "" {
+		return limits.Permit{}, err
+	}
+	return permit, nil
 }

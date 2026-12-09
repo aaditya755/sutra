@@ -193,6 +193,9 @@ const (
 	UsageWorkflowTasks         = "workflow_tasks" // engine work, not an action
 	UsageEvents                = "events"         // history events written
 	UsagePayloadBytesOffloaded = "payload_bytes_offloaded"
+	// Starts rejected by a namespace limit (HTTP 429), by error code: the metric name is
+	// "starts_rejected." + the code, e.g. starts_rejected.NAMESPACE_START_RATE_LIMITED.
+	UsageStartsRejectedPrefix = "starts_rejected."
 	// Storage over time, from the periodic storage measurement (byte-hours per UTC day).
 	// Divide by 1,048,576 for MB-hours. Not actions.
 	UsageStorageActiveByteHours   = "storage_active_byte_hours"

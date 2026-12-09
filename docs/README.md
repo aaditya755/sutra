@@ -5,6 +5,7 @@ Start here. Every page is in simple English. If something is unclear, fix the do
 ## Design
 - [Architecture](ARCHITECTURE.md): the full design and why
 - [Decisions](decisions/): short records of the important choices, for example [0004 retention by archive and delete](decisions/0004-retention-by-archive-and-delete.md), and [0005 event history in the state transaction](decisions/0005-event-history-in-the-state-transaction.md)
+- [0006 namespace limits](decisions/0006-namespace-limits.md) and [0007 restore-safe payload cleanup](decisions/0007-restore-safe-payload-cleanup.md)
 - [Changelog](CHANGELOG.md)
 
 ## Concepts (how it works)
@@ -33,6 +34,8 @@ Written as each feature is built. Status shows the build phase.
 | [Timeouts and deadlines](concepts/timeouts-and-deadlines.md) | Done |
 | [Search and bulk operations](concepts/search-and-bulk-operations.md) | Done |
 | [Health and supervision](concepts/health-and-supervision.md) | Done |
+| [Namespace limits](concepts/namespace-limits.md) | Done |
+| [Payload cleanup (restore-safe)](concepts/payload-cleanup.md) | Done |
 
 ## Guides (how to do things)
 | Page | Status |
@@ -42,6 +45,8 @@ Written as each feature is built. Status shows the build phase.
 | [Moving from Temporal](guides/moving-from-temporal.md) | Done (Phase 2) |
 | Deploying on GKE | Phase 3 (in progress) |
 | [Operating: alerts, BLOCKED runs, backlogs](guides/operating.md) | Done (Phase 3) |
+| [Replay testing](guides/replay-testing.md) | Done |
+| [Restore runbook (database and payload files)](guides/restore-runbook.md) | Done |
 
 ## Reference
 - [Folder structure](reference/folder-structure.md)

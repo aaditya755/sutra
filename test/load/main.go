@@ -28,7 +28,7 @@ import (
 )
 
 var (
-	scenario = flag.String("scenario", "all", "comma list of L1..L9, C, or all (= L1–L8)")
+	scenario = flag.String("scenario", "all", "comma list of L1..L18, B1..B4, C, or all (every L except L9)")
 	n        = flag.Int("n", 5000, "workflows for L1/L4")
 	timers   = flag.Int("timers", 20000, "sleeping workflows for L2")
 	workers  = flag.Int("workers", 4, "worker processes")
@@ -112,6 +112,10 @@ func main() {
 	run("L12", l12)
 	run("L13", l13)
 	run("L14", l14)
+	run("L15", l15) // namespace limits (limits.go)
+	run("L16", l16)
+	run("L17", l17)
+	run("L18", l18) // payload reference fan-out (payload_fanout.go)
 	run("B1", b1)
 	run("B2", b2)
 	run("B3", b3)
