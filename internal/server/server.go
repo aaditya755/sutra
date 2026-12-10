@@ -87,7 +87,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}
 
-	db, err := store.Open(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	db, err := store.Open(ctx, cfg.DatabaseURL, cfg.DBMaxConns, cfg.DBNamespaceLockMaxConns)
 	if err != nil {
 		stopHTTP()
 		return err

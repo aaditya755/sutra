@@ -119,6 +119,11 @@ func MakeRef(name string) []byte { return append(append([]byte{}, refPrefix...),
 // the caller passes 0 (SUTRA_PAYLOAD_CONCURRENCY).
 const DefaultConcurrency = 16
 
+// NeedsUpload reports whether an inline payload will be sent to GCS by PutAll.
+func (s *Store) NeedsUpload(data []byte) bool {
+	return s.HasBucket() && len(data) > s.InlineMax && !IsRef(data)
+}
+
 // PutAll is Put for many payloads at once, with at most conc uploads running. Each
 // *items[i] is replaced by what to store in Postgres. All or nothing: the first
 // error cancels the uploads still running, starts no new ones, waits for every
@@ -137,7 +142,7 @@ func (s *Store) PutAll(ctx context.Context, ns string, items []*[]byte, conc int
 		if s.Max > 0 && len(*it) > s.Max {
 			return ErrTooLarge
 		}
-		if len(*it) > s.InlineMax && s.HasBucket() {
+		if s.NeedsUpload(*it) {
 			big = append(big, i)
 		}
 	}

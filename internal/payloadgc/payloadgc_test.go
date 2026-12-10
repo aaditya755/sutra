@@ -116,7 +116,7 @@ func openTestDB(t *testing.T) *store.DB {
 	if dbErr != nil {
 		t.Fatal(dbErr)
 	}
-	db, err := store.Open(ctx, dbURL, 20)
+	db, err := store.Open(ctx, dbURL, 20, 8)
 	if err != nil {
 		t.Fatal(err)
 	}

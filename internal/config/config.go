@@ -10,24 +10,25 @@ import (
 )
 
 type Config struct {
-	HTTPAddr          string
-	DatabaseURL       string
-	DBMaxConns        int32
-	PayloadMax        int           // max bytes for any single payload
-	PayloadInlineMax  int           // payloads up to this size stay in Postgres; bigger ones go to GCS
-	GCSBucket         string        // bucket for big payloads ("" = keep everything inline; dev only)
-	PollTimeout       time.Duration // how long a long poll waits for a task
-	WorkflowTaskLease time.Duration // how long a worker may hold a workflow task without finishing it
-	TimerInterval     time.Duration // how often due timers are checked
-	ReaperInterval    time.Duration // how often expired leases are checked
-	ShutdownGrace     time.Duration
-	SchedulerInterval time.Duration // how often due schedules are checked
-	ArchiveInterval   time.Duration // how often the retention archiver runs
-	MetricsInterval   time.Duration // how often database gauges are refreshed
-	AuthOff           bool          // SUTRA_AUTH=off: no API keys (local dev only)
-	AuthCacheTTL      time.Duration // how long key lookups are cached
-	BootstrapAdminKey string        // ensures a super-admin key with this value exists
-	LogLevel          string
+	HTTPAddr                string
+	DatabaseURL             string
+	DBMaxConns              int32
+	DBNamespaceLockMaxConns int32
+	PayloadMax              int           // max bytes for any single payload
+	PayloadInlineMax        int           // payloads up to this size stay in Postgres; bigger ones go to GCS
+	GCSBucket               string        // bucket for big payloads ("" = keep everything inline; dev only)
+	PollTimeout             time.Duration // how long a long poll waits for a task
+	WorkflowTaskLease       time.Duration // how long a worker may hold a workflow task without finishing it
+	TimerInterval           time.Duration // how often due timers are checked
+	ReaperInterval          time.Duration // how often expired leases are checked
+	ShutdownGrace           time.Duration
+	SchedulerInterval       time.Duration // how often due schedules are checked
+	ArchiveInterval         time.Duration // how often the retention archiver runs
+	MetricsInterval         time.Duration // how often database gauges are refreshed
+	AuthOff                 bool          // SUTRA_AUTH=off: no API keys (local dev only)
+	AuthCacheTTL            time.Duration // how long key lookups are cached
+	BootstrapAdminKey       string        // ensures a super-admin key with this value exists
+	LogLevel                string
 
 	// History and usage (docs/concepts/event-history.md, docs/concepts/usage.md).
 	HistoryOff              bool          // SUTRA_HISTORY=off: write no events
@@ -73,6 +74,9 @@ func Load() (Config, error) {
 	}
 	var err error
 	if c.DBMaxConns, err = envInt32("SUTRA_DB_MAX_CONNS", 20); err != nil {
+		return c, err
+	}
+	if c.DBNamespaceLockMaxConns, err = envInt32("SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS", 8); err != nil {
 		return c, err
 	}
 	if c.PayloadMax, err = envInt("SUTRA_PAYLOAD_MAX", 10<<20); err != nil {
@@ -214,8 +218,15 @@ func envInt(k string, def int) (int, error) {
 }
 
 func envInt32(k string, def int32) (int32, error) {
-	n, err := envInt(k, int(def))
-	return int32(n), err
+	v := env(k, "")
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive 32-bit integer", k)
+	}
+	return int32(n), nil
 }
 
 func envDuration(k string, def time.Duration) (time.Duration, error) {

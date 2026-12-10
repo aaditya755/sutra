@@ -63,14 +63,14 @@ Sutra handles this in three parts.
 
 - Each upload request holds up to `StageBatchBytes` (default 4 MiB).
 - Up to `StageConcurrency` requests run at once (default 4).
-- The worker renews the task lease while it uploads. `StageTimeout` (default 5m) is the time limit for all of it.
+- The worker's single heartbeat renews the task lease while it uploads. `StageTimeout` (default 5m) is the time limit for all staging uploads.
 - If the server does not have the staging endpoint, or does not have `/complete-staged` (an older server during a rolling deploy or after a rollback: it replies 404), the worker puts the payloads back inline and sends the completion to `/complete` the old way. Refs are never sent to `/complete`: an old server would ignore them and commit empty payloads. A new server refuses refs on `/complete` (400), and `/complete-staged` refuses unknown fields.
 - One task lease may stage at most `SUTRA_STAGE_MAX_BYTES` (default 1 GiB). More is refused with 413.
 - Offloaded bytes are counted in usage when the completion commits, not at upload.
 
 **Parallel transfers.** The server runs the GCS uploads for one completion's big payloads in parallel. It also reads a task's payloads in parallel. At most `SUTRA_PAYLOAD_CONCURRENCY` (default 16, from 1 to 256) run at once. If one transfer fails, the rest are canceled and the whole request fails. Nothing is written.
 
-The worker keeps renewing its task lease while it waits for the completion response, up to `MaxWorkflowTaskTime` (default 1 minute for the whole task). This gives slow uploads time to finish before another worker can claim the task. If the lease expires, only a worker with a current lease can commit.
+The same heartbeat covers replay, staging, and the completion response. Replay is bounded by `MaxWorkflowTaskTime` (default 1m), staging by `StageTimeout` (default 5m), and the final save by `WorkflowTaskCompletionTimeout` (default 2m). A lease loss or timeout stops the work. The server rejects an already-stale claim before GCS uploads and checks the lease again when saving, so only a current lease can commit.
 
 **Crash safety.** Staging writes no database rows. If a worker crashes after an upload, nothing points to that file. The [payload cleanup](payload-cleanup.md) deletes it after its grace period. The completion is still one transaction with a lease check. So it applies fully or not at all.
 

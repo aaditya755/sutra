@@ -54,7 +54,7 @@ func openTestDB(t *testing.T, name string) *DB {
 	if testDBErr != nil {
 		t.Fatal(testDBErr)
 	}
-	db, err := Open(ctx, testDBURL, 30)
+	db, err := Open(ctx, testDBURL, 30, 8)
 	if err != nil {
 		t.Fatal(err)
 	}

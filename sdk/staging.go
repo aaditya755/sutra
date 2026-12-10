@@ -61,13 +61,8 @@ func (w *Worker) stagePayloads(ctx context.Context, t *api.WorkflowTask, req *ap
 	if len(slots) == 0 {
 		return nil, nil
 	}
-	// Keep the lease alive while uploading.
 	sctx, cancel := context.WithTimeout(ctx, w.opts.StageTimeout)
 	defer cancel()
-	go func() {
-		defer w.recoverTask("renewing a workflow task lease while staging", nil)
-		w.workflowTaskHeartbeats(sctx, t)
-	}()
 	// Batches of up to StageBatchBytes, StageConcurrency requests at once; the first
 	// error stops the rest and nothing of the request is changed.
 	var batches [][]int

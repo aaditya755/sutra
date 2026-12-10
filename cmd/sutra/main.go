@@ -67,7 +67,7 @@ func main() {
 }
 
 func migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	db, err := store.Open(ctx, cfg.DatabaseURL, 2)
+	db, err := store.Open(ctx, cfg.DatabaseURL, 2, cfg.DBNamespaceLockMaxConns)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func verifyPayloads(ctx context.Context, cfg config.Config, args []string) (miss
 	if cfg.GCSBucket == "" {
 		return false, fmt.Errorf("SUTRA_GCS_BUCKET is not set: there are no payload objects to check")
 	}
-	db, err := store.Open(ctx, cfg.DatabaseURL, int32(*conc+2))
+	db, err := store.Open(ctx, cfg.DatabaseURL, int32(*conc+2), cfg.DBNamespaceLockMaxConns)
 	if err != nil {
 		return false, err
 	}

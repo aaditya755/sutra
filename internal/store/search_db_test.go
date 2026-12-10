@@ -22,7 +22,7 @@ func TestSearchSpeedOnBigTable(t *testing.T) {
 		t.Skip("SUTRA_SEARCH_DB not set")
 	}
 	ctx := context.Background()
-	db, err := Open(ctx, url, 4)
+	db, err := Open(ctx, url, 4, 8)
 	if err != nil {
 		t.Fatal(err)
 	}

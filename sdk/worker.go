@@ -30,8 +30,8 @@ type WorkerOptions struct {
 	MaxConcurrentActivities int
 	// MaxConcurrentWorkflowTasks is how many workflow tasks run at once. Default 10.
 	MaxConcurrentWorkflowTasks int
-	// ShutdownGrace is how long Stop waits for running activities before
-	// canceling them and handing them back to Sutra. Default 10s.
+	// ShutdownGrace is how long Stop waits for running tasks before canceling
+	// activities and workflow task network requests. Default 10s.
 	ShutdownGrace time.Duration
 	// WorkflowTaskHeartbeat is how often a running workflow task renews its lease. Default 5s
 	// (keep it well below the server's SUTRA_WORKFLOW_TASK_LEASE).
@@ -39,6 +39,9 @@ type WorkerOptions struct {
 	// MaxWorkflowTaskTime stops renewing the lease of workflow code that runs longer
 	// than this (a bug, e.g. an endless loop), so another worker can try. Default 1m.
 	MaxWorkflowTaskTime time.Duration
+	// WorkflowTaskCompletionTimeout bounds the final save after workflow replay and
+	// any staged uploads. The worker renews the lease during this time. Default 2m.
+	WorkflowTaskCompletionTimeout time.Duration
 	// Identity shows up as the task's owner. Default hostname:pid:random.
 	Identity string
 	// HealthStallAfter: a poll loop with a free slot that finishes no poll attempt for
@@ -137,6 +140,9 @@ func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
 	}
 	if opts.MaxWorkflowTaskTime <= 0 {
 		opts.MaxWorkflowTaskTime = time.Minute
+	}
+	if opts.WorkflowTaskCompletionTimeout <= 0 {
+		opts.WorkflowTaskCompletionTimeout = 2 * time.Minute
 	}
 	if opts.ShutdownGrace <= 0 {
 		opts.ShutdownGrace = 10 * time.Second
@@ -264,9 +270,9 @@ func InterruptCh() <-chan struct{} {
 
 // Stop shuts down gracefully:
 //  1. stop asking for new tasks;
-//  2. let workflow tasks finish (they are short);
-//  3. give running activities up to ShutdownGrace to finish;
-//  4. cancel the rest and hand them back to Sutra at once (no wait for a timeout).
+//  2. give running tasks up to ShutdownGrace to finish;
+//  3. cancel remaining activity work and workflow requests. Canceled workflow
+//     tasks can be claimed again after their leases expire.
 func (w *Worker) Stop() {
 	w.shutdownMu.Lock()
 	if w.stopped {
@@ -384,7 +390,7 @@ func (w *Worker) pollWorkflowTask() bool {
 }
 
 func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
-	ctx, span := tracer().Start(withTraceParent(context.Background(), t.TraceParent), "sutra.WorkflowTask "+t.Run.WorkflowType,
+	ctx, span := tracer().Start(withTraceParent(w.actCtx, t.TraceParent), "sutra.WorkflowTask "+t.Run.WorkflowType,
 		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attribute.String("sutra.workflow_id", t.Run.WorkflowID),
 			attribute.String("sutra.run_id", t.Run.RunID), attribute.Int("sutra.task_number", t.TaskNumber), attribute.Bool("sutra.partial", t.Partial)))
 	defer span.End()
@@ -402,21 +408,26 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 			Message: fmt.Sprintf("workflow type %q is not registered on this worker", t.Run.WorkflowType)})
 		return
 	}
-	// Keep the lease alive while the workflow code runs (up to MaxWorkflowTaskTime).
-	hbCtx, stopHB := context.WithTimeout(ctx, w.opts.MaxWorkflowTaskTime)
-	go func() {
+	// One heartbeat owns the lease across replay, staging, and the final save.
+	// The replay timer still cuts off workflow code that does not return.
+	taskCtx, cancelTask := context.WithCancelCause(ctx)
+	defer cancelTask(nil)
+	replayTimer := time.AfterFunc(w.opts.MaxWorkflowTaskTime, func() {
+		cancelTask(context.DeadlineExceeded)
+	})
+	defer replayTimer.Stop()
+	go func(task *api.WorkflowTask) {
 		defer w.recoverTask("renewing a workflow task lease", nil)
-		w.workflowTaskHeartbeats(hbCtx, t)
-	}()
-	finished := w.watchOverdue(hbCtx.Done(), &w.overdueWFs, "workflow task "+t.Run.WorkflowType)
+		w.workflowTaskHeartbeats(taskCtx, task, cancelTask)
+	}(t)
+	finished := sync.OnceFunc(w.watchOverdue(taskCtx.Done(), &w.overdueWFs, "workflow task "+t.Run.WorkflowType))
+	defer finished()
 	if t.Partial && cached == nil {
 		// The server sent only what is new, but this worker no longer has the run
 		// (evicted, restarted): get the full journal for the same lease.
-		full, err := w.fullTask(ctx, t)
+		full, err := w.fullTask(taskCtx, t)
 		if err != nil {
-			finished()
-			stopHB()
-			if !IsLeaseLost(err) {
+			if !IsLeaseLost(err) && !errors.Is(context.Cause(taskCtx), errLeaseLost) {
 				w.log.Warn("get the full workflow task failed; the task is retried after its lease", "workflow_id", t.Run.WorkflowID, "error", err)
 			}
 			return
@@ -450,11 +461,16 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		defer w.observeWorkflowReplay(sample)
 	}
 	finished()
-	if failure != nil {
-		stopHB()
+	defer func() {
 		if keep != nil {
 			keep.env.disp.close()
 		}
+	}()
+	if !replayTimer.Stop() || taskCtx.Err() != nil {
+		return // replay ran out of time, the lease was lost, or the worker stopped
+	}
+	if failure != nil {
+		cancelTask(nil)
 		tracingError(span, failure)
 		w.failWorkflowTask(ctx, t, failure)
 		return
@@ -462,32 +478,25 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 	if keep != nil {
 		req.StickyID = w.stickyID
 	}
-	// Big completions upload their payloads first (the lease is renewed meanwhile).
-	undo, err := w.stagePayloads(ctx, t, req)
+	undo, err := w.stagePayloads(taskCtx, t, req)
 	if err != nil {
-		stopHB()
-		if keep != nil {
-			keep.env.disp.close()
-		}
-		if !IsLeaseLost(err) {
+		cancelTask(nil)
+		tracingError(span, err)
+		if !IsLeaseLost(err) && !errors.Is(context.Cause(taskCtx), errLeaseLost) {
 			w.log.Warn("stage payloads failed; the task is retried after its lease", "workflow_id", t.Run.WorkflowID, "error", err)
 		}
-		tracingError(span, err)
 		return
 	}
-	// Keep renewing the lease until the server answers: a completion can take longer
-	// than the lease (the server uploads inline payloads over the inline limit first).
-	// If the lease lapsed meanwhile, another worker would claim the task and send a
-	// second completion, and so on (fencing makes only one win, but each one redoes
-	// all the uploads). The heartbeat carries the lease token, so fencing is unchanged.
-	err = w.completeTask(ctx, t, req, undo)
-	stopHB()
+	if taskCtx.Err() != nil {
+		return
+	}
+	completeCtx, stopComplete := context.WithTimeout(taskCtx, w.opts.WorkflowTaskCompletionTimeout)
+	defer stopComplete()
+	err = w.completeTask(completeCtx, t, req, undo)
+	cancelTask(nil)
 	if err != nil {
-		if keep != nil {
-			keep.env.disp.close() // outcome unknown or refused: never reuse this state
-		}
 		tracingError(span, err)
-		if !IsLeaseLost(err) {
+		if !IsLeaseLost(err) && !errors.Is(context.Cause(taskCtx), errLeaseLost) {
 			w.log.Warn("complete workflow task failed", "workflow_id", t.Run.WorkflowID, "error", err)
 		}
 		return
@@ -495,6 +504,7 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 	if keep != nil {
 		keep.env.settle(t.TaskNumber)
 		w.cache.put(&cachedRun{runID: t.Run.RunID, taskNumber: t.TaskNumber, out: keep})
+		keep = nil // the cache now owns the replay state
 	}
 }
 
@@ -534,7 +544,7 @@ func (w *Worker) observeWorkflowReplay(sample WorkflowReplayObservation) {
 	w.opts.ObserveWorkflowReplay(sample)
 }
 
-func (w *Worker) workflowTaskHeartbeats(ctx context.Context, t *api.WorkflowTask) {
+func (w *Worker) workflowTaskHeartbeats(ctx context.Context, t *api.WorkflowTask, cancel context.CancelCauseFunc) {
 	tick := time.NewTicker(w.opts.WorkflowTaskHeartbeat)
 	defer tick.Stop()
 	for {
@@ -546,6 +556,7 @@ func (w *Worker) workflowTaskHeartbeats(ctx context.Context, t *api.WorkflowTask
 		_, err := w.c.t.once(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/heartbeat", t.TaskID),
 			mustJSON(api.WorkflowTaskHeartbeatRequest{LeaseToken: t.LeaseToken}), nil)
 		if IsLeaseLost(err) {
+			cancel(errLeaseLost)
 			return
 		}
 	}

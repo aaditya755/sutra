@@ -30,7 +30,7 @@ type DB struct {
 	StickyTimeout time.Duration
 }
 
-func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
+func Open(ctx context.Context, url string, maxConns, namespaceLockMaxConns int32) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
@@ -41,7 +41,10 @@ func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	locks, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
+	lockCfg := cfg.Copy()
+	lockCfg.MaxConns = namespaceLockMaxConns
+	lockCfg.MinConns, lockCfg.MinIdleConns = 0, 0
+	locks, err := pgxpool.NewWithConfig(ctx, lockCfg)
 	if err != nil {
 		pool.Close()
 		return nil, err

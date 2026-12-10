@@ -48,6 +48,7 @@ So one workflow can call activities on another queue, for example a `download` q
 | `Identity` | Name shown as the owner of a task | `hostname:pid:random` |
 | `WorkflowTaskHeartbeat` | How often a running workflow task renews its lease | 5 seconds |
 | `MaxWorkflowTaskTime` | Renewal stops after this long, so a stuck replay can be handed over | 1 minute |
+| `WorkflowTaskCompletionTimeout` | Maximum time for the final save after replay and staged uploads | 2 minutes |
 | `Logger` | Where logs go | `slog.Default()` |
 
 The worker starts 2 pollers for workflow tasks (only if it registered workflows) and 2 pollers for activities (only if it registered activities).
@@ -72,6 +73,8 @@ When a worker takes a task, Sutra gives it a lease:
 
 Every call the worker makes for a task (complete, fail, heartbeat, release) carries the lease token. The server checks that the token still matches. If the lease has run out, or another worker now holds the task, the server answers **409 `LEASE_LOST`**.
 
+Workflow heartbeats, and activity heartbeats or completions whose payloads stay inline, use the primary database pool only. Requests that write payloads to GCS still take the namespace lock and use the separate lock pool.
+
 This stops a **zombie worker**. Imagine a worker that freezes, loses its lease, and wakes up later. Its late result is rejected. The journal does not change.
 
 The SDK handles `LEASE_LOST` for you: it drops the late result and logs a message.
@@ -91,13 +94,14 @@ Workflow code runs on a worker. If it is slow, the 30-second lease could run out
 
 ```go
 w := sutra.NewWorker(c, "orders", sutra.WorkerOptions{
-    WorkflowTaskHeartbeat: 5 * time.Second,  // keep well below the server lease (30s)
-    MaxWorkflowTaskTime:   time.Minute,      // stop renewing after this, so a stuck task can move
+    WorkflowTaskHeartbeat:          5 * time.Second,
+    MaxWorkflowTaskTime:             time.Minute,
+    WorkflowTaskCompletionTimeout: 2 * time.Minute,
 })
 ```
 
 - Slow workflow code keeps its task. No second worker takes it.
-- If the code runs longer than `MaxWorkflowTaskTime` (for example, an endless loop), renewal stops. The lease then runs out, and another worker can try.
+- One heartbeat covers replay, staging uploads, and the final save. If replay runs longer than `MaxWorkflowTaskTime`, renewal stops and the lease can expire. Workflow code that is still running holds its worker slot until it returns. The final save has its own `WorkflowTaskCompletionTimeout` bound.
 - The heartbeat call is `POST /api/v1/namespaces/{ns}/workflow-tasks/{id}/heartbeat`. If the lease is already lost, the worker stops heartbeating.
 
 ## Graceful stop
@@ -105,11 +109,10 @@ w := sutra.NewWorker(c, "orders", sutra.WorkerOptions{
 `Worker.Stop()` (or `Run` after SIGTERM) does this, in order:
 
 1. Stops asking for new tasks.
-2. Waits for running workflow tasks to finish. They are short.
-3. Waits up to `ShutdownGrace` for running activities to finish.
-4. After the grace time, cancels the rest of the activities and **releases** them. The server puts each one back in the queue at once. Another worker takes it right away.
+2. Waits up to `ShutdownGrace` for running tasks to finish.
+3. When the grace time ends, cancels workflow-task network requests and remaining activities. Activities that return on cancellation are **released** and can be claimed immediately. An unfinished workflow task can be claimed again after its lease expires.
 
-A release does not count as a failed attempt. This is why a rolling deploy does not wait for heartbeat timeouts.
+A released activity keeps its attempt number. A worker can resume it immediately during a rolling deploy.
 
 Keep the grace time below your pod or process shutdown limit. In Docker or Kubernetes, the default kill timeout is often 30 seconds.
 
@@ -138,7 +141,7 @@ Example: a retry due at 10:00:05.000 starts at about 10:00:05.010 (wake-ups fire
 
 ## Limits
 
-- Workflow code that runs longer than `MaxWorkflowTaskTime` loses its lease. Keep each replay quick.
+- Workflow replay can renew its lease for `MaxWorkflowTaskTime` (1 minute by default). Keep each replay quick.
 - One worker listens to one queue. Run more workers to scale up. Use `MaxConcurrent...` to control how much each one does.
 - Queue limits (max running tasks, max rate, pause) apply to activity tasks. Set them with `SetQueueLimits`. See [Concurrency and queue limits](concurrency-and-queue-limits.md).
 - Concurrency groups limit how many **runs** of a group run at once. They are not per queue.

@@ -10,7 +10,8 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 |---|---|---|
 | `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
 | `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=require` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=require`. Use `sslmode=require` or stricter outside local dev. |
-| `SUTRA_DB_MAX_CONNS` | `20` | Max connections per pool, per server process. Sutra uses a second, lazily opened pool for namespace deletion locks so a lock holder can still acquire a connection for workflow data. |
+| `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the primary pool, per server process. Guarded writes and deletion use a separate namespace-lock pool. |
+| `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS` | `8` | Max connections in the separate namespace-lock pool, per server process. It is used by guarded writes and namespace deletion; workflow-task heartbeat renewals use the primary pool without taking a namespace lock. |
 | `SUTRA_STARTUP_DB_WAIT` | `2m` | How long the server keeps retrying the database at start before it exits. Retries wait 1s, 2s, 4s, up to 10s between tries. |
 | `SUTRA_PAYLOAD_MAX` | `10485760` (10 MB) | Max size of one payload (request body, minus 64 KB of slack). Larger bodies get `413 PAYLOAD_TOO_LARGE`. |
 | `SUTRA_POLL_TIMEOUT` | `60s` | How long a worker's poll waits for a task before it gets `204`. Also the cap for `?wait=` on `GET workflow`. |
@@ -150,6 +151,7 @@ Workers do not read `SUTRA_*` variables. Their settings are Go options, set in c
 | `WorkerOptions.ShutdownGrace` | 10s |
 | `WorkerOptions.WorkflowTaskHeartbeat` | 5s |
 | `WorkerOptions.MaxWorkflowTaskTime` | 1m |
+| `WorkerOptions.WorkflowTaskCompletionTimeout` | 2m. Time limit for the final save after replay and staged uploads. |
 | `WorkerOptions.StickyCacheSize` | 0 (off). How many runs the worker keeps in memory for sticky workers. |
 | `WorkerOptions.StagePayloadsOver` | 4 MiB. A completion bigger than this stages its big payloads first. |
 | `WorkerOptions.StageMinPayload` | 16 KiB. Smaller payloads stay inline when staging. |
@@ -165,6 +167,7 @@ Workers do not read `SUTRA_*` variables. Their settings are Go options, set in c
 SUTRA_HTTP_ADDR=:7233
 SUTRA_DATABASE_URL=postgres://<user>:<password>@<private-ip>:5432/sutra?sslmode=require
 SUTRA_DB_MAX_CONNS=40
+SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS=8
 SUTRA_POLL_TIMEOUT=60s
 SUTRA_WORKFLOW_TASK_LEASE=30s
 SUTRA_TIMER_INTERVAL=500ms
@@ -174,6 +177,8 @@ SUTRA_LOG_LEVEL=info
 ```
 
 Do not commit real passwords. Keep them in your secret store.
+
+With the shipped primary-pool value of 40 and the default namespace-lock pool of 8, six production pods use 288 steady connections (240 primary plus 48 lock-pool connections). A rolling update with `maxSurge: 25%` rounds up to two extra pods, for 384 connections at peak (320 primary plus 64 lock-pool connections) before spare capacity and migrations.
 
 ## Notes
 

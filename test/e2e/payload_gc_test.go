@@ -312,7 +312,7 @@ func TestPG3_RestoreVerify(t *testing.T) {
 
 	// "Restore": the snapshot. Verify lists the 4 missing references by run.
 	snapDSN := replaceDB(dbURL, snap)
-	snapDB, err := store.Open(bg, snapDSN, 20)
+	snapDB, err := store.Open(bg, snapDSN, 20, 8)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -259,9 +259,18 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 	}
 	// Move big payloads to GCS before the transaction: in parallel, all or nothing.
 	items := make([]*[]byte, 0, 2*len(req.Commands))
+	needsUpload := false
 	for i := range req.Commands {
 		c := &req.Commands[i]
 		items = append(items, (*[]byte)(&c.Input), (*[]byte)(&c.Output))
+		needsUpload = needsUpload || e.Payloads.NeedsUpload(c.Input) || e.Payloads.NeedsUpload(c.Output)
+	}
+	if needsUpload {
+		// Skip GCS work for a lease that is already expired. Check the lease
+		// again in the completion transaction because it can expire mid-upload.
+		if _, err := e.DB.LeasedWorkflowTask(ctx, ns, taskID, token); err != nil {
+			return leaseLost(err)
+		}
 	}
 	if err := e.putAll(ctx, ns, items); err != nil {
 		return err

@@ -182,39 +182,51 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 			ns = id.Namespace
 		}
 		if ns != "" && pattern != "DELETE /api/v1/namespaces/{ns}" {
-			ctx := r.Context()
-			check := func() bool {
-				closed, err := h.Engine.DB.NamespaceClosed(ctx, ns)
-				if err != nil {
-					h.writeErr(sw, err)
-					return false
-				}
-				if closed {
-					code := engine.CodeConflict
-					if id.Namespace != "*" {
-						code = "UNAUTHENTICATED"
-					}
-					h.writeErr(sw, &engine.Error{Code: code, Msg: store.ErrNamespaceClosed.Error()})
-				}
-				return !closed
-			}
-			if !check() {
+			if !h.namespaceOpen(sw, r.Context(), ns, id) {
 				return
 			}
-			if r.Method != http.MethodGet && !strings.HasSuffix(pattern, "/poll") {
-				release, err := h.Engine.DB.LockNamespace(ctx, ns, false)
-				if err != nil {
-					h.writeErr(sw, err)
+			// Heartbeats and inline activity completions only touch live tasks.
+			// The activity handlers separately lock for payloads sent to GCS.
+			taskUpdate := strings.HasSuffix(pattern, "/heartbeat") || strings.HasSuffix(pattern, "/activity-tasks/{id}/complete")
+			if r.Method != http.MethodGet && !strings.HasSuffix(pattern, "/poll") && !taskUpdate {
+				release, ok := h.lockNamespaceWrite(sw, r.Context(), ns, id)
+				if !ok {
 					return
 				}
 				defer release()
-				if !check() {
-					return
-				}
 			}
 		}
 		fn(sw, r.WithContext(auth.With(r.Context(), id)))
 	})
+}
+
+func (h *Handler) namespaceOpen(w http.ResponseWriter, ctx context.Context, ns string, id *auth.Identity) bool {
+	closed, err := h.Engine.DB.NamespaceClosed(ctx, ns)
+	if err != nil {
+		h.writeErr(w, err)
+		return false
+	}
+	if closed {
+		code := engine.CodeConflict
+		if id.Namespace != "*" {
+			code = "UNAUTHENTICATED"
+		}
+		h.writeErr(w, &engine.Error{Code: code, Msg: store.ErrNamespaceClosed.Error()})
+	}
+	return !closed
+}
+
+func (h *Handler) lockNamespaceWrite(w http.ResponseWriter, ctx context.Context, ns string, id *auth.Identity) (func(), bool) {
+	release, err := h.Engine.DB.LockNamespace(ctx, ns, false)
+	if err != nil {
+		h.writeErr(w, err)
+		return nil, false
+	}
+	if !h.namespaceOpen(w, ctx, ns, id) {
+		release()
+		return nil, false
+	}
+	return release, true
 }
 
 type codeWriter struct {
@@ -626,6 +638,11 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !ok || !h.decode(w, r, &req) {
 		return
 	}
+	release, ok := h.lockActivityPayload(w, r, req.Details)
+	if !ok {
+		return
+	}
+	defer release()
 	resp, err := h.Engine.Heartbeat(r.Context(), r.PathValue("ns"), id, req)
 	h.reply(w, resp, err)
 }
@@ -636,7 +653,21 @@ func (h *Handler) completeActivity(w http.ResponseWriter, r *http.Request) {
 	if !ok || !h.decode(w, r, &req) {
 		return
 	}
+	release, ok := h.lockActivityPayload(w, r, req.Output)
+	if !ok {
+		return
+	}
+	defer release()
 	h.reply(w, struct{}{}, h.Engine.CompleteActivity(r.Context(), r.PathValue("ns"), id, req))
+}
+
+// Inline activity updates can only change a live task and do not create GCS
+// objects. Offloads still need the lock so namespace deletion cannot miss them.
+func (h *Handler) lockActivityPayload(w http.ResponseWriter, r *http.Request, data []byte) (func(), bool) {
+	if !h.Engine.Payloads.NeedsUpload(data) {
+		return func() {}, true
+	}
+	return h.lockNamespaceWrite(w, r.Context(), r.PathValue("ns"), auth.From(r.Context()))
 }
 
 func (h *Handler) failActivity(w http.ResponseWriter, r *http.Request) {
