@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- 2026-12-10: Settings > API keys now shows active keys by default. Admins can check **Show revoked keys** to include revoked records when any exist.
 - 2026-12-10: `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS` caps the namespace-lock pool at 8 connections by default. `SUTRA_DB_MAX_CONNS` caps the primary pool separately. Workflow heartbeats and inline activity updates can continue while namespace lock connections are busy.
 - 2026-12-10: SDK workflow tasks use one heartbeat across replay, staging, and the final save. `WorkflowTaskCompletionTimeout` caps the final save at 2 minutes by default. The server checks the lease before uploading inline payloads to GCS and checks it again before saving.
 - 2026-12-10: Go workers renew a workflow task's lease while waiting for completion. This gives slow GCS uploads time to finish before another worker can claim the same task.

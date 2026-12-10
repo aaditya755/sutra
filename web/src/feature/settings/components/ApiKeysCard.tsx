@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -21,15 +22,28 @@ export function ApiKeysCard() {
   const revoke = useRevokeApiKey();
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<APIKey | null>(null);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const showRevokedId = useId();
+  const allKeys = keys.data ?? [];
+  const activeKeys = allKeys.filter((key) => !key.revoked_at);
+  const visibleKeys = showRevoked ? allKeys : activeKeys;
 
   return (
     <SectionCard
       title="API keys"
       padded={false}
       actions={
-        <Button size="sm" onClick={() => setCreating(true)}>
-          <Plus /> Create key
-        </Button>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {activeKeys.length < allKeys.length && !keys.isError && (
+            <label htmlFor={showRevokedId} className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <Checkbox id={showRevokedId} checked={showRevoked} onCheckedChange={(checked) => setShowRevoked(checked === true)} />
+              Show revoked keys
+            </label>
+          )}
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus /> Create key
+          </Button>
+        </div>
       }
     >
       {keys.isLoading ? (
@@ -40,9 +54,13 @@ export function ApiKeysCard() {
         <div className="p-4">
           <ErrorCard title="API keys couldn't be loaded" error={keys.error} onRetry={() => keys.refetch()} />
         </div>
-      ) : (keys.data ?? []).length === 0 ? (
+      ) : visibleKeys.length === 0 ? (
         <div className="p-4">
-          <EmptyState icon={<KeyRound />} title="No API keys" description="Create a key for each worker, service or person that talks to Sutra." />
+          <EmptyState
+            icon={<KeyRound />}
+            title={allKeys.length ? "No active API keys" : "No API keys"}
+            description={allKeys.length ? "Turn on Show revoked keys to see past keys." : "Create a key for each worker, service or person that talks to Sutra."}
+          />
         </div>
       ) : (
         <Table>
@@ -58,7 +76,7 @@ export function ApiKeysCard() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(keys.data ?? []).map((k) => (
+            {visibleKeys.map((k) => (
               <TableRow key={k.id} className={cn(k.revoked_at && "opacity-60")}>
                 <TableCell className="pl-4 font-medium">
                   {k.name}

@@ -70,6 +70,8 @@ The `key` is shown **once**. Sutra stores only its SHA-256 hash. If you lose it,
 
 List keys with `GET .../api-keys`. Each row shows the name, role, a short `prefix` (the first characters, so you can recognise it), when it was last used, and whether it was revoked.
 
+In the console’s Settings, the API keys table shows active keys by default. Admins can check **Show revoked keys** when revoked records exist.
+
 Revoke a key with `DELETE .../api-keys/{id}`. It stops working at once on the replica that handled the call. Other replicas stop it within the cache time (see below).
 
 ### Create a namespace
