@@ -113,10 +113,36 @@ Migration 0019 with 16 writers and a long open writing transaction: applied in *
 
 Source Postgres with WAL archiving and a base backup. Runs with GCS refs; payload cleanup in `on` mode (grace 40s) before and after the target time T. After T: 20 runs deleted, 10 added, cleanup kept passing. A second Postgres restored from base backup + WAL to T in 0.7s. `scripts/restore-drill.sh`: **30 references, 30 objects, 0 missing**. Control: with a 1s grace, the cleanup deleted the after-T orphans and the same drill exited 1 with exactly the 20 deleted runs' objects missing.
 
+## Review fixes (second commit, same day)
+
+An independent review of the first commit found one high and two medium problems, plus five low ones. All are fixed:
+
+| Finding | Fix | Test (fails before the fix) |
+|---|---|---|
+| HIGH: in a mixed-version deploy or after a rollback, an old server ignores `input_ref`/`output_ref` on `/complete` and commits empty inputs/results | refs go only to the new `.../complete-staged` route; on 404 the SDK puts payloads back inline and uses `/complete`; `/complete` refuses refs (400); `/complete-staged` refuses unknown fields | `TestCompleteStagedFallsBackOnOldServer` (fake old server decoding only the fields it knows); mutation checks: sending staged completions to `/complete`, and skipping the inline restore, both fail it. `TestStagedRefsOnlyOnStagedRoute`, e2e SC2 |
+| MEDIUM: staging unbounded; usage charged at upload | per-lease cap `SUTRA_STAGE_MAX_BYTES` (default 1 GiB, migration 0020, reserved before upload, reset on claim); usage counted in the completion's transaction | `TestReserveStagedBytesDB` (it also caught a bug in the first version of the cap query) |
+| MEDIUM: refs up to 48h old vs a grace as low as 24h | cleanup `on` needs grace >= 72h, else `dry-run` | `TestEffectiveModeNeedsGraceForStaging` (old table case "24h grace, no window = on" changed on purpose) |
+| LOW: sticky ID unbounded | must be a UUID (poll and completion) | `TestValidStickyID`, e2e SC2 (9,000-byte ID refused) |
+| LOW: cache put after `Stop` | cache closed on stop; put releases the run | `TestStickyPutAfterStopReleases` |
+| LOW: state event size was the ref length | `max(OutputSize, len(Output))` | covered by code review |
+| LOW: full error text on spans | cut to 256 bytes (server and SDK) | `TestSetErrorTruncates` |
+| LOW: callers could force 100% sampling | server sampler decides by trace ID with ratio `OTEL_TRACES_SAMPLER_ARG`, ignoring the remote sampled flag | `TestSamplerIgnoresRemoteSampledFlag` |
+
+Counts after the fixes:
+
+| Suite | PASS / FAIL / SKIP |
+|---|---|
+| Root, `-race`, parallel packages, shared DB, run 1 / run 2 | 139 / 0 / 1 each |
+| SDK, `-race`, run 1 / run 2 | 129 / 0 / 0 each |
+| e2e, sticky + tracing on | 112 / 0 / 3 |
+| e2e, sticky + tracing off | 108 / 0 / 7 |
+
+Load after the fixes (fresh fake GCS, lease 60s): L18 1,000 → commit 1.64–3.57s, 5,000 → 9.5–19.7s over three runs (the laptop and the filling fake GCS make this noisy; the L18 path only gained one usage row). L19: staging off still refused (0 steps); staging 1 at a time 5.96s, 4 at a time 8.84s to commit; both runs complete with 2,000 steps.
+
 ## Known limits
 
 - **Sticky:** when a worker dies, each of its cached runs waits one sticky timeout (default 5s) on its next task. A cached run holds its paused goroutines in the worker's memory (bounded by `StickyCacheSize`).
-- **Staging:** the completion carries the size of each staged payload as the worker reports it; usage and storage counters trust that number (the bytes were already counted as offloaded at staging time).
+- **Staging:** the completion carries the size of each staged payload as the worker reports it; usage trusts that number (bounded by `SUTRA_PAYLOAD_MAX` per payload). Staging is not counted against namespace storage limits until committed.
 - **Staging:** objects staged by a crashed attempt stay in the bucket until the payload cleanup deletes them (only when cleanup is on).
 - **Parallel uploads:** speed-up proven only with a latency model; the fake GCS serializes writes. Measure on real GCS (dev) before relying on numbers.
 - **Tracing:** spans are per HTTP request; long polls have no span; there are no spans for background loops (timers, reaper, archiver).

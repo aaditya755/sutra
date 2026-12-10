@@ -54,7 +54,7 @@ Only one replica runs the job at a time (a Postgres advisory lock).
 
 **Object names.** The name is read from the reference bytes as UTF-8, so it matches byte for byte the name Sutra wrote. Namespaces can hold any UTF-8 text (they are created on first use), for example `été`, `a\b` or emoji. Names like these are handled the same way as plain ones.
 
-**Why it is safe for restores.** An object is deleted only when both are true: it has been unreferenced for at least `SUTRA_PAYLOAD_GC_GRACE`, and it is older than that. The grace period must be at least `SUTRA_PITR_WINDOW` plus one day (`MinGraceMargin`). So any restore point inside the window still finds its objects. If `on` is set with a shorter grace, the job runs as `dry-run` and logs why.
+**Why it is safe for restores.** An object is deleted only when both are true: it has been unreferenced for at least `SUTRA_PAYLOAD_GC_GRACE`, and it is older than that. The grace period must be at least `SUTRA_PITR_WINDOW` plus one day (`MinGraceMargin`). So any restore point inside the window still finds its objects. It must also be at least 72 hours (`MinGraceForStaging`), because a staged payload reference ([big fan-outs](payloads-and-gcs.md#big-fan-outs)) may name an object up to 48 hours old. If `on` is set with a shorter grace, the job runs as `dry-run` and logs why.
 
 **The bucket's soft delete is the second safety net.** At startup, the server reads the bucket's soft-delete retention. If it is shorter than the PITR window, or the server cannot read it (for example, a `403`), it logs a warning and sets `sutra_payload_bucket_soft_delete_short` to `1`. See the [runbook](../guides/restore-runbook.md#before-you-start).
 
@@ -113,7 +113,7 @@ Every place that writes, reads or deletes a big payload. Use it to check a chang
 |---|---|
 | `off` (default) | Nothing is scanned or deleted. References are still recorded by the triggers. |
 | `dry-run` | The job scans, backfills and marks orphans. It logs and counts what it would delete. Nothing is deleted. |
-| `on` | The job deletes orphans after the grace period. If the grace is less than `SUTRA_PITR_WINDOW` plus one day, it runs as `dry-run`. |
+| `on` | The job deletes orphans after the grace period. If the grace is less than `SUTRA_PITR_WINDOW` plus one day, or less than 72 hours, it runs as `dry-run`. |
 
 ## Metrics and alerts
 

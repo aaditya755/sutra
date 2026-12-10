@@ -34,6 +34,9 @@ type stickyCache struct {
 	max int
 	ll  *list.List
 	m   map[string]*list.Element
+	// closed: the worker stopped; put releases the run at once instead of caching it
+	// (a task that finishes after Stop must not leave paused goroutines behind).
+	closed bool
 }
 
 // cachedRun is a workflow paused after task taskNumber.
@@ -64,6 +67,11 @@ func (c *stickyCache) take(runID string) *cachedRun {
 func (c *stickyCache) put(r *cachedRun) {
 	var evicted []*cachedRun
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		r.close()
+		return
+	}
 	if old, ok := c.m[r.runID]; ok { // cannot happen (take removes it); be safe
 		c.ll.Remove(old)
 		evicted = append(evicted, old.Value.(*cachedRun))
@@ -92,6 +100,7 @@ func (c *stickyCache) len() int {
 // clear drops every cached workflow (worker stopping).
 func (c *stickyCache) clear() {
 	c.mu.Lock()
+	c.closed = true
 	all := make([]*cachedRun, 0, c.ll.Len())
 	for el := c.ll.Front(); el != nil; el = el.Next() {
 		all = append(all, el.Value.(*cachedRun))

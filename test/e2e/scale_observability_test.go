@@ -204,12 +204,31 @@ func TestSC2_StagedRefEdgeCases(t *testing.T) {
 	good := staged.Payloads[0].Ref
 	today := time.Now().UTC()
 	complete := func(c api.Command) (int, string) {
-		return raw(t, "POST", fmt.Sprintf("/workflow-tasks/%d/complete", task.TaskID), api.CompleteWorkflowTaskRequest{
+		return raw(t, "POST", fmt.Sprintf("/workflow-tasks/%d/complete-staged", task.TaskID), api.CompleteWorkflowTaskRequest{
 			LeaseToken: task.LeaseToken, TaskNumber: task.TaskNumber, Commands: []api.Command{c}}, nil)
 	}
 	act := func(ref string, input json.RawMessage) api.Command {
-		return api.Command{Kind: api.CmdScheduleActivity, Seq: 1, Name: "Step", InputRef: ref, Input: input,
+		size := 0
+		if ref != "" {
+			size = staged.Payloads[0].Size
+		}
+		return api.Command{Kind: api.CmdScheduleActivity, Seq: 1, Name: "Step", InputRef: ref, InputSize: size, Input: input,
 			Activity: &api.ActivityOptions{Queue: q, StartToClose: api.Duration(10 * time.Second)}}
+	}
+	// References on the plain /complete route (the one old servers have): refused.
+	if code, body := raw(t, "POST", fmt.Sprintf("/workflow-tasks/%d/complete", task.TaskID), api.CompleteWorkflowTaskRequest{
+		LeaseToken: task.LeaseToken, TaskNumber: task.TaskNumber, Commands: []api.Command{act(good, nil)}}, nil); code != 400 {
+		t.Fatalf("refs on /complete: want 400, got %d %s", code, body)
+	}
+	// /complete-staged refuses unknown fields (a field this server does not know is
+	// never dropped silently).
+	if code, body := raw(t, "POST", fmt.Sprintf("/workflow-tasks/%d/complete-staged", task.TaskID),
+		map[string]any{"lease_token": task.LeaseToken, "task_number": task.TaskNumber, "commands": []any{}, "input_refs_v2": 1}, nil); code != 400 {
+		t.Fatalf("unknown field: want 400, got %d %s", code, body)
+	}
+	// A sticky ID that is not a UUID: refused (it would be stored and sent in NOTIFY).
+	if code, _ := raw(t, "POST", "/queues/"+q+"-none/workflow-tasks/poll", api.PollRequest{WorkerID: "raw", StickyID: strings.Repeat("x", 9000)}, nil); code != 400 {
+		t.Fatalf("bad sticky id on poll: %d", code)
 	}
 	for name, c := range map[string]api.Command{
 		"other namespace": act(strings.Replace(good, "payloads/default/", "payloads/other/", 1), nil),
@@ -217,6 +236,7 @@ func TestSC2_StagedRefEdgeCases(t *testing.T) {
 		"not a payload":   act("archive/default/x.parquet", nil),
 		"path trick":      act("payloads/default/"+today.Format("2006-01-02")+"/../../other/x", nil),
 		"both forms":      act(good, json.RawMessage(`"x"`)),
+		"zero size":       {Kind: api.CmdScheduleActivity, Seq: 1, Name: "Step", InputRef: good, Activity: &api.ActivityOptions{Queue: q}},
 	} {
 		if code, body := complete(c); code != 400 {
 			t.Fatalf("%s: want 400, got %d %s", name, code, body)

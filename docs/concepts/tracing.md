@@ -53,6 +53,12 @@ Tracing never changes how a workflow runs. If the collector is down or slow, spa
 | Tracing is off | No exporter runs. The HTTP layer does one boolean check per request. |
 | The app has no `TracerProvider` | The SDK's span work is small. A benchmark measured about 100 ns and 3 allocations per span. |
 
+## Sampling and what spans contain
+
+- The server keeps a share of traces set by `OTEL_TRACES_SAMPLER_ARG` (0 to 1, default 1), chosen by trace ID. It does **not** follow a caller's "sampled" flag, so a client cannot make the server record every request. Every replica makes the same choice for one trace. In production, set a small share, for example `0.05`.
+- Spans carry `sutra.workflow_id`, `sutra.run_id`, `sutra.namespace`, the queue, task number and step number. They do not carry inputs, outputs or signal payloads. If workflow IDs contain private data, keep that in mind when choosing where spans are sent.
+- When a task or request fails, the span gets at most 256 bytes of the error text (panic stacks and long workflow errors are cut).
+
 ## Limits
 
 - **Off by default.** Each service must be set up to send spans.

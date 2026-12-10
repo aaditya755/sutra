@@ -27,6 +27,7 @@ services:
       SUTRA_STICKY: ${E2E_STICKY:-on}
       SUTRA_STICKY_TIMEOUT: 2s
       SUTRA_PAYLOAD_CONCURRENCY: ${E2E_PAYLOAD_CONCURRENCY:-16}
+      SUTRA_STAGE_MAX_BYTES: "536870912"
       # Tracing on, sent to jaeger (profile "tracing"; start it for TestTR*). When jaeger
       # is not running, spans are dropped and counted; nothing else changes.
       SUTRA_TRACING: ${E2E_TRACING:-on}

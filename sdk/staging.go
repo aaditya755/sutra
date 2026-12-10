@@ -28,16 +28,19 @@ import (
 
 // stagePayloads replaces big Input/Output payloads of req with staged references when
 // the request would be too big to send as is.
-func (w *Worker) stagePayloads(ctx context.Context, t *api.WorkflowTask, req *api.CompleteWorkflowTaskRequest) error {
+//
+// It returns undo (nil when nothing was staged): undo puts the payloads back inline,
+// for a server that has no /complete-staged route (see completeTask).
+func (w *Worker) stagePayloads(ctx context.Context, t *api.WorkflowTask, req *api.CompleteWorkflowTaskRequest) (undo func(), err error) {
 	if w.opts.StagePayloadsOver < 0 {
-		return nil
+		return nil, nil
 	}
 	total := 0
 	for i := range req.Commands {
 		total += len(req.Commands[i].Input) + len(req.Commands[i].Output) + 256
 	}
 	if total <= w.opts.StagePayloadsOver {
-		return nil
+		return nil, nil
 	}
 	// Which payloads to upload: everything at least StageMinPayload bytes.
 	type slot struct {
@@ -56,7 +59,7 @@ func (w *Worker) stagePayloads(ctx context.Context, t *api.WorkflowTask, req *ap
 		}
 	}
 	if len(slots) == 0 {
-		return nil
+		return nil, nil
 	}
 	// Keep the lease alive while uploading.
 	sctx, cancel := context.WithTimeout(ctx, w.opts.StageTimeout)
@@ -123,26 +126,59 @@ func (w *Worker) stagePayloads(ctx context.Context, t *api.WorkflowTask, req *ap
 		}(b)
 	}
 	wg.Wait()
-	var apiErr *APIError
-	if errors.As(firstErr, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Code == "HTTP_ERROR" {
+	if isRouteMissing(firstErr) {
 		// A server without the staging endpoint: send the completion as before.
 		w.log.Warn("the server cannot stage payloads (older version); sending the completion as is", "workflow_id", t.Run.WorkflowID)
-		return nil
+		return nil, nil
 	}
 	if firstErr != nil {
-		return firstErr
+		return nil, firstErr
 	}
 	if err := sctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	staged := 0
+	var restore []func()
 	for i, sl := range slots {
 		if r := results[i]; r.Ref != "" {
-			*sl.size = len(*sl.data)
+			sl, data := sl, *sl.data
+			*sl.size = len(data)
 			*sl.ref, *sl.data = r.Ref, nil
+			restore = append(restore, func() { *sl.data, *sl.ref, *sl.size = data, "", 0 })
 			staged++
 		}
 	}
 	w.log.Debug("staged payloads", "workflow_id", t.Run.WorkflowID, "payloads", staged, "batches", len(batches), "took", time.Since(started))
-	return nil
+	if staged == 0 {
+		return nil, nil
+	}
+	return func() {
+		for _, f := range restore {
+			f()
+		}
+	}, nil
+}
+
+// completeTask sends a completion. One with staged references goes to
+// /complete-staged; a server without that route (older version, or a rollback) answers
+// 404, and the completion is sent again to /complete with the payloads inline. An old
+// server would silently ignore the *_ref fields on /complete and commit empty
+// payloads, so references are never sent there.
+func (w *Worker) completeTask(ctx context.Context, t *api.WorkflowTask, req *api.CompleteWorkflowTaskRequest, undo func()) error {
+	if undo != nil {
+		_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete-staged", t.TaskID), req, nil)
+		if !isRouteMissing(err) {
+			return err
+		}
+		w.log.Warn("the server cannot take staged payloads (older version); sending them inline", "workflow_id", t.Run.WorkflowID)
+		undo()
+	}
+	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete", t.TaskID), req, nil)
+	return err
+}
+
+// isRouteMissing: a 404 from the router (no such route), not a Sutra NOT_FOUND error.
+func isRouteMissing(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Code == "HTTP_ERROR"
 }

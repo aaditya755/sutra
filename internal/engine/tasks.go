@@ -139,12 +139,20 @@ func (e *Engine) StagePayloads(ctx context.Context, ns string, taskID int64, req
 	if err != nil {
 		return api.StagePayloadsResponse{}, err
 	}
-	if _, err := e.DB.LeasedWorkflowTask(ctx, ns, taskID, token); err != nil {
-		return api.StagePayloadsResponse{}, leaseLost(err)
-	}
 	data := make([][]byte, len(req.Payloads))
+	var total int64
 	for i, p := range req.Payloads {
 		data[i] = p
+		total += int64(len(p))
+	}
+	// Reserve the bytes against this lease's budget before uploading anything: a
+	// worker cannot fill the bucket by staging again and again (objects nobody
+	// references stay until the payload cleanup's grace has passed).
+	if err := e.DB.ReserveStagedBytes(ctx, ns, taskID, token, total, e.StageMaxBytes); errors.Is(err, store.ErrStageCap) {
+		metrics.PayloadsStaged.WithLabelValues("over_cap").Add(float64(len(data)))
+		return api.StagePayloadsResponse{}, errf(CodePayloadTooLarge, "this task has staged more than SUTRA_STAGE_MAX_BYTES (%d bytes) under its lease", e.StageMaxBytes)
+	} else if err != nil {
+		return api.StagePayloadsResponse{}, leaseLost(err)
 	}
 	names, err := e.Payloads.Stage(ctx, ns, data, e.PayloadConcurrency)
 	if errors.Is(err, payload.ErrTooLarge) {
@@ -166,8 +174,9 @@ func (e *Engine) StagePayloads(ctx context.Context, ns string, taskID int64, req
 		}
 	}
 	if uploaded > 0 {
+		// Usage is charged when a completion commits the references, not here:
+		// uploads of a retried or crashed attempt are never charged.
 		metrics.PayloadsStagedBytes.Add(float64(uploaded))
-		e.DB.Usage.Add(ns, api.UsagePayloadBytesOffloaded, uploaded)
 	}
 	return resp, nil
 }
@@ -175,7 +184,13 @@ func (e *Engine) StagePayloads(ctx context.Context, ns string, taskID int64, req
 // useStagedRefs turns the staged references of a completion into stored references.
 // Only references to objects of this namespace, written today or yesterday, in the
 // exact form the server writes, are accepted (payload.StagedRefOK).
-func useStagedRefs(ns string, cmds []api.Command, now time.Time) error {
+//
+// allowRefs is false on the plain /complete route: references are accepted only on
+// /complete-staged, a route old servers do not have (they answer 404 and the SDK sends
+// the payloads inline instead), so an old server can never commit a completion whose
+// payloads it does not understand. It returns the bytes the references stand for.
+func useStagedRefs(ns string, cmds []api.Command, now time.Time, allowRefs bool, maxSize int) (int64, error) {
+	var staged int64
 	for i := range cmds {
 		c := &cmds[i]
 		for _, f := range []struct {
@@ -190,29 +205,56 @@ func useStagedRefs(ns string, cmds []api.Command, now time.Time) error {
 				}
 				continue
 			}
+			if !allowRefs {
+				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
+				return 0, errf(CodeBadRequest, "command %d (seq %d) has %s_ref: send completions with staged references to .../complete-staged", i, c.Seq, f.what)
+			}
 			if len(*f.data) > 0 {
 				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
-				return errf(CodeBadRequest, "command %d (seq %d) has both %s and %s_ref", i, c.Seq, f.what, f.what)
+				return 0, errf(CodeBadRequest, "command %d (seq %d) has both %s and %s_ref", i, c.Seq, f.what, f.what)
 			}
 			if !payload.StagedRefOK(ns, f.ref, now) {
 				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
-				return errf(CodeBadRequest, "command %d (seq %d): %s_ref is not a payload staged for this namespace in the last day", i, c.Seq, f.what)
+				return 0, errf(CodeBadRequest, "command %d (seq %d): %s_ref is not a payload staged for this namespace in the last day", i, c.Seq, f.what)
+			}
+			if *f.size <= 0 || (maxSize > 0 && *f.size > maxSize) {
+				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
+				return 0, errf(CodeBadRequest, "command %d (seq %d): %s_size %d is not a valid payload size", i, c.Seq, f.what, *f.size)
 			}
 			*f.data = payload.MakeRef(f.ref)
+			staged += int64(*f.size)
 			metrics.StagedRefsUsed.WithLabelValues("accepted").Inc()
 		}
 	}
-	return nil
+	return staged, nil
 }
 
 // CompleteWorkflowTask applies the commands a worker produced, all in one transaction.
 // It is rejected with LEASE_LOST if the worker's lease has expired (fencing).
 func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int64, req api.CompleteWorkflowTaskRequest) error {
+	return e.completeWorkflowTask(ctx, ns, taskID, req, false)
+}
+
+// CompleteStagedWorkflowTask is CompleteWorkflowTask for completions that carry staged
+// payload references (POST .../complete-staged).
+func (e *Engine) CompleteStagedWorkflowTask(ctx context.Context, ns string, taskID int64, req api.CompleteWorkflowTaskRequest) error {
+	return e.completeWorkflowTask(ctx, ns, taskID, req, true)
+}
+
+func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int64, req api.CompleteWorkflowTaskRequest, allowRefs bool) error {
 	token, err := parseToken(req.LeaseToken)
 	if err != nil {
 		return err
 	}
-	if err := useStagedRefs(ns, req.Commands, time.Now()); err != nil {
+	if err := ValidStickyID(req.StickyID); err != nil {
+		return err
+	}
+	maxSize := 0
+	if e.Payloads != nil {
+		maxSize = e.Payloads.Max
+	}
+	stagedBytes, err := useStagedRefs(ns, req.Commands, time.Now(), allowRefs, maxSize)
+	if err != nil {
 		return err
 	}
 	// Move big payloads to GCS before the transaction: in parallel, all or nothing.
@@ -248,6 +290,9 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowTaskCompleted, Attempt: store.Ptr(task.Attempt),
 			Worker: store.StrPtr(task.LeaseOwner), Details: d})
 		tx.Count(run.NS, api.UsageWorkflowTasks, 1)
+		if stagedBytes > 0 {
+			tx.Count(run.NS, api.UsagePayloadBytesOffloaded, stagedBytes) // charged once, with the commit
+		}
 		// Consecutive schedule_activity commands (a fan-out) are written together.
 		var acts []api.Command
 		flush := func() error {
@@ -376,7 +421,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventTagsUpdated, Details: map[string]any{"keys": keys}})
 		return tx.SetRunTags(ctx, run.RunID, c.Tags)
 	case api.CmdSetState:
-		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventStateUpdated, Details: map[string]any{"bytes": len(c.Output)}})
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventStateUpdated, Details: map[string]any{"bytes": max(c.OutputSize, len(c.Output))}})
 		return tx.SetRunState(ctx, run.RunID, c.Output)
 
 	case api.CmdCompleteWorkflow:
@@ -790,4 +835,16 @@ func ignoreNotFound(err error) error {
 		return nil
 	}
 	return err
+}
+
+// ValidStickyID checks a worker's sticky ID: empty, or a UUID (what the SDK sends). It
+// is stored on the run and sent in NOTIFY payloads, so it must stay short.
+func ValidStickyID(id string) error {
+	if id == "" {
+		return nil
+	}
+	if _, err := uuid.Parse(id); err != nil || len(id) != 36 {
+		return errf(CodeBadRequest, "sticky_id must be a UUID")
+	}
+	return nil
 }

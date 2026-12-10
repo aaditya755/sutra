@@ -292,7 +292,7 @@ func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
 func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID string, lease time.Duration) (*TaskRow, error) {
 	const claim = `UPDATE tasks t SET lease_token = gen_random_uuid(), lease_owner = $3,
 			lease_expires_at = now() + ($4 * interval '1 millisecond'), claimed_at = now(), last_worker = $3,
-			ready_at = coalesce(t.sticky_ready_at, t.ready_at), sticky_worker = NULL, sticky_ready_at = NULL
+			ready_at = coalesce(t.sticky_ready_at, t.ready_at), sticky_worker = NULL, sticky_ready_at = NULL, staged_bytes = 0
 		FROM c WHERE t.id = c.cid
 		RETURNING ` + taskCols + `, coalesce(c.prev, '')`
 	if stickyID != "" {
@@ -662,3 +662,29 @@ func (db *DB) HotTableStats(ctx context.Context) ([]TableStat, error) {
 // HotTables are the tables with per-table autovacuum settings (migration 0019).
 var HotTables = []string{"tasks", "runs", "steps", "signals", "run_events", "workflow_request_receipts", "payload_refs",
 	"usage_daily", "namespace_storage", "namespace_open_runs", "namespace_start_buckets"}
+
+// ErrStageCap: staging these bytes would go over the per-lease cap.
+var ErrStageCap = errors.New("staged bytes over the per-task cap")
+
+// ReserveStagedBytes adds n to the bytes staged under this lease, if the lease is live
+// and the total stays within limit (0 = no cap). The counter is reset when the task is
+// claimed again, so each lease has its own budget. ErrNotFound = lease not live.
+func (db *DB) ReserveStagedBytes(ctx context.Context, ns string, taskID int64, token uuid.UUID, n, limit int64) error {
+	const live = `id = $1 AND ns = $2 AND lease_token = $3 AND kind = 'workflow' AND lease_expires_at > clock_timestamp()`
+	tag, err := db.Pool.Exec(ctx, `UPDATE tasks SET staged_bytes = staged_bytes + $4
+		WHERE `+live+` AND ($5 = 0 OR staged_bytes + $4 <= $5)`, taskID, ns, token, n, limit)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var exists bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tasks WHERE `+live+`)`, taskID, ns, token).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrStageCap
+	}
+	return ErrNotFound
+}

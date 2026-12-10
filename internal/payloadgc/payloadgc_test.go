@@ -38,7 +38,8 @@ func TestEffectiveMode(t *testing.T) {
 		{"on", 8*24*time.Hour - time.Second, week, ModeDryRun, true},
 		{"on", week, week, ModeDryRun, true},           // equal to the window: no margin, refuse to delete
 		{"on", 24 * time.Hour, week, ModeDryRun, true}, // grace shorter than the restore window
-		{"on", 24 * time.Hour, 0, ModeOn, false},       // no restore window: still a day of margin
+		{"on", 24 * time.Hour, 0, ModeDryRun, true},    // no restore window, but staged refs can be 48h old
+		{"on", 72 * time.Hour, 0, ModeOn, false},       // no restore window: the staging minimum
 		{"on", time.Hour, 0, ModeDryRun, true},
 		{"bogus", week, week, ModeOff, true},
 	} {
@@ -528,6 +529,16 @@ func TestIsPayloadName(t *testing.T) {
 	} {
 		if got := payload.IsPayloadName(name); got != want {
 			t.Errorf("%q: got %v want %v", name, got, want)
+		}
+	}
+}
+
+// Staged references may name objects up to 48h old: "on" needs a grace of at least 72h
+// even when the restore window is 0.
+func TestEffectiveModeNeedsGraceForStaging(t *testing.T) {
+	for grace, want := range map[time.Duration]string{48 * time.Hour: ModeDryRun, 71 * time.Hour: ModeDryRun, 72 * time.Hour: ModeOn} {
+		if got, _ := (Config{Mode: ModeOn, Grace: grace}).EffectiveMode(); got != want {
+			t.Fatalf("grace %s: %s, want %s", grace, got, want)
 		}
 	}
 }

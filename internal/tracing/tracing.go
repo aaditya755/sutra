@@ -15,6 +15,8 @@ package tracing
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strconv"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
@@ -62,7 +64,8 @@ func Setup(ctx context.Context, version string, log *slog.Logger) (func(context.
 			res = merged
 		}
 	}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(&countingExporter{SpanExporter: exp}), sdktrace.WithResource(res))
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(&countingExporter{SpanExporter: exp}), sdktrace.WithResource(res),
+		sdktrace.WithSampler(Sampler(SampleRatio())))
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
@@ -73,6 +76,37 @@ func Setup(ctx context.Context, version string, log *slog.Logger) (func(context.
 	on.Store(true)
 	log.Info("tracing on: spans go to the OTLP collector set by OTEL_EXPORTER_OTLP_* settings")
 	return tp.Shutdown, nil
+}
+
+// SampleRatio is the share of traces the server keeps: OTEL_TRACES_SAMPLER_ARG
+// (0..1), default 1. Bad values fall back to 1.
+func SampleRatio() float64 {
+	if v, err := strconv.ParseFloat(os.Getenv("OTEL_TRACES_SAMPLER_ARG"), 64); err == nil && v >= 0 && v <= 1 {
+		return v
+	}
+	return 1
+}
+
+// Sampler decides by trace ID alone, whatever a remote parent says: a caller cannot
+// force the server to record every request by sending "sampled" in its traceparent,
+// and every replica makes the same choice for one trace. A local parent (a span this
+// server started) is followed, so one request's spans are kept or dropped together.
+// OTEL_TRACES_SAMPLER is not used by the server (only the ratio).
+func Sampler(ratio float64) sdktrace.Sampler {
+	r := sdktrace.TraceIDRatioBased(ratio)
+	return sdktrace.ParentBased(r, sdktrace.WithRemoteParentSampled(r), sdktrace.WithRemoteParentNotSampled(r))
+}
+
+// maxErrorText bounds error text put on spans: a panic stack or a long workflow
+// error must not leak whole into the tracing backend.
+const maxErrorText = 256
+
+// Truncate cuts s to the error-text limit for spans.
+func Truncate(s string) string {
+	if len(s) <= maxErrorText {
+		return s
+	}
+	return s[:maxErrorText] + "…"
 }
 
 // countingExporter counts exported spans and failed exports for the metrics.
@@ -115,8 +149,9 @@ func ContextWithParent(ctx context.Context, traceparent string) context.Context 
 // SetError marks a span as failed.
 func SetError(span trace.Span, err error) {
 	if err != nil && span.IsRecording() {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		msg := Truncate(err.Error())
+		span.AddEvent("exception", trace.WithAttributes(attribute.String("exception.message", msg)))
+		span.SetStatus(codes.Error, msg)
 	}
 }
 

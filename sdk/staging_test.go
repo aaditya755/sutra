@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,7 +102,7 @@ func TestStageBigCompletion(t *testing.T) {
 	srv := &stageServer{}
 	w := stagingWorker(t, srv, WorkerOptions{StagePayloadsOver: 1 << 20, StageMinPayload: 1 << 10, StageBatchBytes: 256 << 10, StageConcurrency: 3})
 	req := fanOutRequest(400, 20<<10) // 400 x 20 KiB = 8 MiB
-	if err := w.stagePayloads(context.Background(), stageTask, req); err != nil {
+	if _, err := w.stagePayloads(context.Background(), stageTask, req); err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range req.Commands[:400] {
@@ -124,7 +126,7 @@ func TestStageSmallCompletionUntouched(t *testing.T) {
 	srv := &stageServer{}
 	w := stagingWorker(t, srv, WorkerOptions{})
 	req := fanOutRequest(50, 20<<10) // 1 MiB < 4 MiB default
-	if err := w.stagePayloads(context.Background(), stageTask, req); err != nil || srv.requests != 0 || req.Commands[0].InputRef != "" {
+	if _, err := w.stagePayloads(context.Background(), stageTask, req); err != nil || srv.requests != 0 || req.Commands[0].InputRef != "" {
 		t.Fatalf("err %v, requests %d", err, srv.requests)
 	}
 }
@@ -135,7 +137,7 @@ func TestStageFirstErrorChangesNothing(t *testing.T) {
 	srv := &stageServer{failOn: 3, status: http.StatusRequestEntityTooLarge}
 	w := stagingWorker(t, srv, WorkerOptions{StagePayloadsOver: 1 << 20, StageMinPayload: 1 << 10, StageBatchBytes: 256 << 10, StageConcurrency: 2})
 	req := fanOutRequest(400, 20<<10)
-	err := w.stagePayloads(context.Background(), stageTask, req)
+	_, err := w.stagePayloads(context.Background(), stageTask, req)
 	if err == nil || !strings.Contains(err.Error(), "PAYLOAD_TOO_LARGE") {
 		t.Fatalf("want the staging error, got %v", err)
 	}
@@ -153,7 +155,7 @@ func TestStageOldServerFallsBack(t *testing.T) {
 	srv := &stageServer{notFound: true}
 	w := stagingWorker(t, srv, WorkerOptions{StagePayloadsOver: 1 << 20, StageMinPayload: 1 << 10})
 	req := fanOutRequest(100, 20<<10)
-	if err := w.stagePayloads(context.Background(), stageTask, req); err != nil || req.Commands[0].InputRef != "" {
+	if _, err := w.stagePayloads(context.Background(), stageTask, req); err != nil || req.Commands[0].InputRef != "" {
 		t.Fatalf("err %v ref %q", err, req.Commands[0].InputRef)
 	}
 }
@@ -199,5 +201,97 @@ func BenchmarkTracingOff(b *testing.B) {
 		ctx, span := tracer().Start(withTraceParent(context.Background(), ""), "sutra.WorkflowTask x")
 		injectTrace(ctx, h)
 		span.End()
+	}
+}
+
+// Mixed versions / rollback: staging reached a new replica, but the completion reaches
+// an old one (no /complete-staged route; its /complete ignores unknown *_ref fields).
+// The worker must fall back to sending the payloads inline to /complete, never send
+// references there. (Mutation check: sending the staged request to /complete makes
+// this fail with empty inputs.)
+func TestCompleteStagedFallsBackOnOldServer(t *testing.T) {
+	for _, newServer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new_server=%v", newServer), func(t *testing.T) {
+			stage := &stageServer{}
+			var mu sync.Mutex
+			got := map[string]api.CompleteWorkflowTaskRequest{}
+			inner := stage.handler(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/complete-staged") && !newServer:
+					http.NotFound(w, r) // old server: no such route
+				case strings.HasSuffix(r.URL.Path, "/complete-staged"), strings.HasSuffix(r.URL.Path, "/complete"):
+					// Decode like an old server would: only the fields it knows.
+					var old struct {
+						Commands []struct {
+							Kind  string          `json:"kind"`
+							Input json.RawMessage `json:"input"`
+						} `json:"commands"`
+					}
+					b, _ := io.ReadAll(r.Body)
+					json.Unmarshal(b, &old) //nolint:errcheck
+					var full api.CompleteWorkflowTaskRequest
+					json.Unmarshal(b, &full) //nolint:errcheck
+					mu.Lock()
+					got[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]] = full
+					mu.Unlock()
+					w.Write([]byte(`{}`)) //nolint:errcheck
+				default:
+					inner.ServeHTTP(w, r)
+				}
+			}))
+			defer ts.Close()
+			c, _ := NewClient(ClientOptions{URL: ts.URL, RetryFor: time.Second})
+			w := NewWorker(c, "q", WorkerOptions{StagePayloadsOver: 1 << 20, StageMinPayload: 1 << 10})
+			req := fanOutRequest(100, 20<<10)
+			undo, err := w.stagePayloads(context.Background(), stageTask, req)
+			if err != nil || undo == nil {
+				t.Fatalf("stage: %v", err)
+			}
+			if err := w.completeTask(context.Background(), stageTask, req, undo); err != nil {
+				t.Fatal(err)
+			}
+			if newServer {
+				r, ok := got["complete-staged"]
+				if !ok || got["complete"].Commands != nil || r.Commands[0].InputRef == "" {
+					t.Fatalf("new server: want refs on /complete-staged only, got %v", keys(got))
+				}
+				return
+			}
+			r, ok := got["complete"]
+			if !ok {
+				t.Fatalf("old server: no fallback to /complete: %v", keys(got))
+			}
+			for i, c := range r.Commands[:100] {
+				if c.InputRef != "" || len(c.Input) < 20<<10 {
+					t.Fatalf("old server: command %d sent ref %q / %d inline bytes (an old server would commit an empty input)", i, c.InputRef, len(c.Input))
+				}
+			}
+		})
+	}
+}
+
+func keys(m map[string]api.CompleteWorkflowTaskRequest) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// A task that finishes after Stop must not cache its paused workflow.
+func TestStickyPutAfterStopReleases(t *testing.T) {
+	c := newStickyCache(10)
+	c.clear() // Stop
+	s := newSim(t, "wf", def(stickyWorkflow), 1)
+	_, out, failure := replayKeep(s.def, &api.WorkflowTask{TaskNumber: 1, Run: s.doc.Run}, true)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	before := runtime.NumGoroutine()
+	c.put(&cachedRun{runID: "r", taskNumber: 1, out: out})
+	time.Sleep(50 * time.Millisecond)
+	if c.len() != 0 || runtime.NumGoroutine() >= before {
+		t.Fatalf("cached after stop: len %d, goroutines %d -> %d", c.len(), before, runtime.NumGoroutine())
 	}
 }

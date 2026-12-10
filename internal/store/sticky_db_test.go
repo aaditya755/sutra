@@ -175,3 +175,47 @@ func TestStickyClaimRaceDB(t *testing.T) {
 		t.Fatalf("claimed %d of %d, %d twice", total.Load(), runs, dup.Load())
 	}
 }
+
+// Staged bytes are capped per lease: over the cap is refused (nothing reserved), a
+// lost lease is refused, and a new claim starts a new budget.
+func TestReserveStagedBytesDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	ctx := context.Background()
+	ns := "stage-cap-" + uuid.NewString()[:8]
+	r := stickyRun(t, db, ns, "")
+	enqueue(t, db, r)
+	task, err := db.ClaimWorkflowTask(ctx, ns, "q", "w", "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := *task.LeaseToken
+	if err := db.ReserveStagedBytes(ctx, ns, task.ID, tok, 600, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, task.ID, tok, 500, 1000); !errors.Is(err, ErrStageCap) {
+		t.Fatalf("over the cap: %v", err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, task.ID, tok, 400, 1000); err != nil {
+		t.Fatalf("exactly the cap (refused bytes must not count): %v", err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, task.ID, uuid.New(), 1, 1000); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("wrong lease: %v", err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, task.ID, tok, 1<<40, 0); err != nil {
+		t.Fatalf("no cap: %v", err)
+	}
+	// Lease lost, claimed again: a fresh budget.
+	if err := db.InTx(ctx, func(tx *Tx) error { return tx.RequeueTask(ctx, task, 0, false) }); err != nil {
+		t.Fatal(err)
+	}
+	again, err := db.ClaimWorkflowTask(ctx, ns, "q", "w2", "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, again.ID, *again.LeaseToken, 1000, 1000); err != nil {
+		t.Fatalf("new lease must have a new budget: %v", err)
+	}
+	if err := db.ReserveStagedBytes(ctx, ns, again.ID, tok, 1, 1000); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old lease after re-claim: %v", err)
+	}
+}

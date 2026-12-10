@@ -59,12 +59,14 @@ A **fan-out** is one workflow task that starts many activities at once. Its resu
 
 Sutra handles this in three parts.
 
-**Staging.** When the result would be bigger than `StagePayloadsOver` (default 4 MiB), the worker uploads the big payloads first. Each payload of at least `StageMinPayload` (default 16 KiB) is sent to `POST /api/v1/namespaces/{ns}/workflow-tasks/{id}/payloads`. The server stores each one and replies with a `ref` for it. Smaller payloads stay inline. Then the completion sends the refs (`input_ref`, `output_ref`) instead of the data.
+**Staging.** When the result would be bigger than `StagePayloadsOver` (default 4 MiB), the worker uploads the big payloads first. Each payload of at least `StageMinPayload` (default 16 KiB) is sent to `POST /api/v1/namespaces/{ns}/workflow-tasks/{id}/payloads`. The server stores each one and replies with a `ref` for it. Smaller payloads stay inline. Then the completion sends the refs (`input_ref`, `output_ref`, with `input_size`/`output_size`) instead of the data, to `POST .../workflow-tasks/{id}/complete-staged`.
 
 - Each upload request holds up to `StageBatchBytes` (default 4 MiB).
 - Up to `StageConcurrency` requests run at once (default 4).
 - The worker renews the task lease while it uploads. `StageTimeout` (default 5m) is the time limit for all of it.
-- If the server does not have the endpoint (it replies 404), the worker sends the completion the old way.
+- If the server does not have the staging endpoint, or does not have `/complete-staged` (an older server during a rolling deploy or after a rollback: it replies 404), the worker puts the payloads back inline and sends the completion to `/complete` the old way. Refs are never sent to `/complete`: an old server would ignore them and commit empty payloads. A new server refuses refs on `/complete` (400), and `/complete-staged` refuses unknown fields.
+- One task lease may stage at most `SUTRA_STAGE_MAX_BYTES` (default 1 GiB). More is refused with 413.
+- Offloaded bytes are counted in usage when the completion commits, not at upload.
 
 **Parallel transfers.** The server runs the GCS uploads for one completion's big payloads in parallel. It also reads a task's payloads in parallel. At most `SUTRA_PAYLOAD_CONCURRENCY` (default 16, from 1 to 256) run at once. If one transfer fails, the rest are canceled and the whole request fails. Nothing is written.
 
@@ -76,7 +78,7 @@ The server also checks each staged ref. A ref is accepted only if:
 - its date is today or yesterday (UTC), and
 - the same command does not also carry the inline form.
 
-Otherwise the server replies 400. So a ref can never point to a file that is old enough for cleanup to delete. A staging error fails the whole task before the completion is sent. Nothing changes, and the task is retried after its lease runs out.
+Otherwise the server replies 400. A ref can be up to 48 hours old, so payload cleanup in `on` mode needs a grace of at least 72 hours (it runs as `dry-run` otherwise). So a ref can never point to a file that is old enough for cleanup to delete. A staging error fails the whole task before the completion is sent. Nothing changes, and the task is retried after its lease runs out.
 
 Tested: 2,000 activities of 20 KB each in one task (40 MB, end-to-end test SC1). 2,000 activities of 70 KB each (140 MB, load test L19).
 

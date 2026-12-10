@@ -463,7 +463,8 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		req.StickyID = w.stickyID
 	}
 	// Big completions upload their payloads first (the lease is renewed meanwhile).
-	if err := w.stagePayloads(ctx, t, req); err != nil {
+	undo, err := w.stagePayloads(ctx, t, req)
+	if err != nil {
 		stopHB()
 		if keep != nil {
 			keep.env.disp.close()
@@ -475,8 +476,7 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		return
 	}
 	stopHB()
-	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete", t.TaskID), req, nil)
-	if err != nil {
+	if err := w.completeTask(ctx, t, req, undo); err != nil {
 		if keep != nil {
 			keep.env.disp.close() // outcome unknown or refused: never reuse this state
 		}
@@ -860,9 +860,16 @@ func mustJSON(v any) []byte {
 	return b
 }
 
+// tracingError marks a span failed with at most 256 bytes of the error text: panic
+// stacks and workflow error messages can be long or carry data, and spans leave the
+// process. (Spans carry sutra.workflow_id and sutra.run_id; see docs/concepts/tracing.md.)
 func tracingError(span trace.Span, err error) {
 	if err != nil && span.IsRecording() {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		msg := err.Error()
+		if len(msg) > 256 {
+			msg = msg[:256] + "…"
+		}
+		span.AddEvent("exception", trace.WithAttributes(attribute.String("exception.message", msg)))
+		span.SetStatus(codes.Error, msg)
 	}
 }

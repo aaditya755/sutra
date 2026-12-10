@@ -47,6 +47,12 @@ const lockID = 7233_0016
 // a reference being dropped and the job noticing all eat into the window.
 const MinGraceMargin = 24 * time.Hour
 
+// MinGraceForStaging: a staged reference may name an object written yesterday (UTC),
+// so up to 48 hours old when a completion commits it (payload.StagedRefOK). With a
+// grace below 72 hours the cleanup could delete such an object first, so "on" needs at
+// least this grace whatever the restore window is.
+const MinGraceForStaging = 72 * time.Hour
+
 // DefaultBarrierTimeout bounds the wait for older transactions before confirming
 // orphans. A longer-running transaction only delays confirmation to the next pass.
 const DefaultBarrierTimeout = 30 * time.Second
@@ -79,6 +85,9 @@ func (c Config) EffectiveMode() (string, string) {
 	case ModeOn:
 		if c.Grace < c.PITRWindow+MinGraceMargin {
 			return ModeDryRun, fmt.Sprintf("SUTRA_PAYLOAD_GC_GRACE (%s) must be at least SUTRA_PITR_WINDOW (%s) + %s: a restore could need objects the cleanup deletes, so it only reports (dry-run)", c.Grace, c.PITRWindow, MinGraceMargin)
+		}
+		if c.Grace < MinGraceForStaging {
+			return ModeDryRun, fmt.Sprintf("SUTRA_PAYLOAD_GC_GRACE (%s) must be at least %s: a staged payload reference may name an object up to 48h old, so it only reports (dry-run)", c.Grace, MinGraceForStaging)
 		}
 		return ModeOn, ""
 	}

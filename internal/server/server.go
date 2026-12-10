@@ -118,7 +118,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	eng := &engine.Engine{DB: db, Log: log, WorkflowTaskLease: cfg.WorkflowTaskLease, Payloads: payloads,
 		UsageFlushInterval: cfg.UsageFlushInterval, Limits: &limits.Limiter{DB: db, CacheTTL: cfg.LimitsCacheTTL},
-		PayloadConcurrency: cfg.PayloadConcurrency, Sticky: cfg.StickyOn}
+		PayloadConcurrency: cfg.PayloadConcurrency, Sticky: cfg.StickyOn, StageMaxBytes: cfg.StageMaxBytes}
 	if cfg.TracingOn {
 		shutdownTracing, err := tracing.Setup(ctx, Version, log)
 		if err != nil {

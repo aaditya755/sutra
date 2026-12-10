@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,6 +116,10 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// worker API
 	r("POST "+p+"/queues/{queue}/workflow-tasks/poll", worker, h.pollWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/complete", worker, h.completeWorkflowTask)
+	// Completions with staged payload references (big fan-outs). A separate route on
+	// purpose: an older server answers 404 here (the SDK then sends payloads inline)
+	// instead of ignoring the unknown *_ref fields and committing empty payloads.
+	r("POST "+p+"/workflow-tasks/{id}/complete-staged", worker, h.completeStagedWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/fail", worker, h.failWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/heartbeat", worker, h.heartbeatWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/payloads", worker, h.stagePayloads)
@@ -464,6 +469,10 @@ func (h *Handler) pollWorkflowTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ns, queue := r.PathValue("ns"), r.PathValue("queue")
+	if err := engine.ValidStickyID(req.StickyID); err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	keys := []string{matcher.Key(ns, queue, "workflow")}
 	if h.Engine.Sticky && req.StickyID != "" {
 		keys = append(keys, store.StickyNotifyKey(ns, queue, req.StickyID)) // tasks routed to this worker's cache
@@ -584,6 +593,15 @@ func (h *Handler) completeWorkflowTask(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, struct{}{}, h.Engine.CompleteWorkflowTask(r.Context(), r.PathValue("ns"), id, req))
 }
 
+func (h *Handler) completeStagedWorkflowTask(w http.ResponseWriter, r *http.Request) {
+	var req api.CompleteWorkflowTaskRequest
+	id, ok := h.taskID(w, r)
+	if !ok || !h.decodeStrict(w, r, &req) {
+		return
+	}
+	h.reply(w, struct{}{}, h.Engine.CompleteStagedWorkflowTask(r.Context(), r.PathValue("ns"), id, req))
+}
+
 func (h *Handler) failWorkflowTask(w http.ResponseWriter, r *http.Request) {
 	var req api.FailWorkflowTaskRequest
 	id, ok := h.taskID(w, r)
@@ -666,6 +684,23 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		return true
 	}
 	if err := json.Unmarshal(body, v); err != nil {
+		h.writeErr(w, &engine.Error{Code: engine.CodeBadRequest, Msg: "bad JSON: " + err.Error()})
+		return false
+	}
+	return true
+}
+
+// decodeStrict is decode that refuses unknown fields: a payload-carrying field this
+// server does not know must fail the request, never be dropped silently.
+func (h *Handler) decodeStrict(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(h.PayloadMax)+64<<10))
+	if err != nil {
+		h.writeErr(w, &engine.Error{Code: "PAYLOAD_TOO_LARGE", Msg: "request body is larger than the payload limit"})
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
 		h.writeErr(w, &engine.Error{Code: engine.CodeBadRequest, Msg: "bad JSON: " + err.Error()})
 		return false
 	}

@@ -117,6 +117,7 @@ These control big fan-outs, sticky workers and tracing. See [Payloads and GCS](.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_PAYLOAD_CONCURRENCY` | `16` (1 to 256) | Most GCS transfers the server runs at once, for one completion's big payloads or one task's payload reads. The first error cancels the rest. |
+| `SUTRA_STAGE_MAX_BYTES` | `1073741824` (1 GiB; `0` = no cap) | Most payload bytes one workflow-task lease may stage for a big fan-out. Over it, staging gets `413`. |
 | `SUTRA_STICKY` | `off` | `on` turns on sticky workers. A run's next task goes to the worker that ran its last task. |
 | `SUTRA_STICKY_TIMEOUT` | `5s` (100ms to 1m) | How long a sticky task waits for its worker before any worker may take it. |
 | `SUTRA_TRACING` | `off` | `on` sends spans over OTLP/HTTP. |
@@ -124,7 +125,7 @@ These control big fan-outs, sticky workers and tracing. See [Payloads and GCS](.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | standard OpenTelemetry | Endpoint for traces only. Used when `SUTRA_TRACING=on`. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | standard OpenTelemetry | Extra headers sent with each export (for example, an auth token). Used when `SUTRA_TRACING=on`. |
 | `OTEL_SERVICE_NAME` | standard OpenTelemetry | Service name shown in the trace view. Used when `SUTRA_TRACING=on`. |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | standard OpenTelemetry | Which traces are kept (sampling). Used when `SUTRA_TRACING=on`. |
+| `OTEL_TRACES_SAMPLER_ARG` | `1` | Share of traces the server keeps (0 to 1), decided by trace ID. The server ignores a caller's "sampled" flag, so a client cannot force it to record everything. `OTEL_TRACES_SAMPLER` is not used by the server. |
 | `OTEL_BSP_*` | standard OpenTelemetry | Batch settings for sending spans. Used when `SUTRA_TRACING=on`. |
 
 Example: sticky workers and tracing on, with a collector in the cluster:
@@ -135,7 +136,6 @@ SUTRA_STICKY_TIMEOUT=5s
 SUTRA_TRACING=on
 OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
 OTEL_SERVICE_NAME=sutra
-OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.05
 ```
 

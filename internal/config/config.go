@@ -52,6 +52,7 @@ type Config struct {
 	PayloadConcurrency int           // SUTRA_PAYLOAD_CONCURRENCY: GCS uploads/downloads one request runs at once
 	StickyOn           bool          // SUTRA_STICKY=on: route a run's next task to the worker that cached it
 	StickyTimeout      time.Duration // SUTRA_STICKY_TIMEOUT: how long that task waits for that worker
+	StageMaxBytes      int64         // SUTRA_STAGE_MAX_BYTES: most payload bytes one workflow-task lease may stage
 	TracingOn          bool          // SUTRA_TRACING=on: OpenTelemetry spans to the OTLP collector in OTEL_ settings
 
 	// Background loop supervision (docs/concepts/health-and-supervision.md).
@@ -117,6 +118,14 @@ func Load() (Config, error) {
 	if c.PayloadGCPage < 1 || c.PayloadGCPage > 10000 {
 		return c, fmt.Errorf("SUTRA_PAYLOAD_GC_PAGE must be between 1 and 10000")
 	}
+	stageMax, err := envInt("SUTRA_STAGE_MAX_BYTES", 1<<30)
+	if err != nil {
+		return c, err
+	}
+	if stageMax < 0 {
+		return c, fmt.Errorf("SUTRA_STAGE_MAX_BYTES must be >= 0 (0 = no cap)")
+	}
+	c.StageMaxBytes = int64(stageMax)
 	if c.PayloadConcurrency, err = envInt("SUTRA_PAYLOAD_CONCURRENCY", 16); err != nil {
 		return c, err
 	}

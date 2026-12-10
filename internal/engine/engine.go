@@ -57,6 +57,8 @@ type Engine struct {
 	// PayloadConcurrency is how many GCS uploads/downloads one request runs at once
 	// (SUTRA_PAYLOAD_CONCURRENCY; 0 = payload.DefaultConcurrency).
 	PayloadConcurrency int
+	// StageMaxBytes caps the payload bytes one workflow-task lease may stage (0 = none).
+	StageMaxBytes int64
 	// Sticky turns sticky workers on (SUTRA_STICKY=on; DB.StickyTimeout must be > 0 too).
 	Sticky bool
 
