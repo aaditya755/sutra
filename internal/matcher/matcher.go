@@ -43,10 +43,13 @@ type Matcher struct {
 	delayedChanged chan struct{}
 }
 
-// waiter is one poll waiting for a key. woken has room for one signal.
+// waiter is one poll waiting for one or more keys (a sticky worker's workflow poll
+// waits for its queue and for its own sticky key). woken has room for one signal;
+// a waiter is in the queue of each of its keys until it is woken or leaves.
 type waiter struct {
-	key   string
-	woken chan struct{}
+	keys    []string
+	woken   chan struct{}
+	wokenBy string // the key whose wake-up it took (under mu)
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Matcher {
@@ -63,6 +66,13 @@ func Key(ns, queue, kind string) string { return ns + "|" + queue + "|" + kind }
 // stops the wait between claims: a claim in progress always finishes, so a task is
 // never claimed and then dropped. A nil stop never fires.
 func Poll[T any](ctx context.Context, m *Matcher, key string, timeout time.Duration, stop <-chan struct{}, claim func(context.Context) (*T, error)) (*T, error) {
+	return PollKeys(ctx, m, []string{key}, timeout, stop, claim)
+}
+
+// PollKeys is Poll waiting on several keys at once: any of them wakes the poll. The
+// first key is the queue (metrics, and the key a successful claim passes the wake-up on to).
+func PollKeys[T any](ctx context.Context, m *Matcher, keys []string, timeout time.Duration, stop <-chan struct{}, claim func(context.Context) (*T, error)) (*T, error) {
+	key := keys[0]
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	if parts := strings.SplitN(key, "|", 3); len(parts) == 3 {
@@ -76,7 +86,7 @@ func Poll[T any](ctx context.Context, m *Matcher, key string, timeout time.Durat
 			return nil, nil
 		default:
 		}
-		w := m.register(key) // register before claiming, so a notify in between is not lost
+		w := m.register(keys...) // register before claiming, so a notify in between is not lost
 		t, err := claim(ctx)
 		if err != nil || t != nil {
 			m.leave(w)
@@ -100,13 +110,31 @@ func Poll[T any](ctx context.Context, m *Matcher, key string, timeout time.Durat
 	}
 }
 
-// register adds a waiter for key at the back of its queue.
-func (m *Matcher) register(key string) *waiter {
-	w := &waiter{key: key, woken: make(chan struct{}, 1)}
+// register adds a waiter at the back of the queue of each key.
+func (m *Matcher) register(keys ...string) *waiter {
+	w := &waiter{keys: keys, woken: make(chan struct{}, 1)}
 	m.mu.Lock()
-	m.waiters[key] = append(m.waiters[key], w)
+	for _, k := range keys {
+		m.waiters[k] = append(m.waiters[k], w)
+	}
 	m.mu.Unlock()
 	return w
+}
+
+// removeLocked takes w out of the queue of every key it waits on.
+func (m *Matcher) removeLocked(w *waiter) {
+	for _, k := range w.keys {
+		q := m.waiters[k]
+		for i, x := range q {
+			if x == w {
+				m.waiters[k] = append(q[:i:i], q[i+1:]...)
+				break
+			}
+		}
+		if len(m.waiters[k]) == 0 {
+			delete(m.waiters, k)
+		}
+	}
 }
 
 // leave removes a waiter that stops waiting. If it was woken but did not act on
@@ -114,20 +142,12 @@ func (m *Matcher) register(key string) *waiter {
 // passed to the next waiter so it is not lost.
 func (m *Matcher) leave(w *waiter) {
 	m.mu.Lock()
-	q := m.waiters[w.key]
-	for i, x := range q {
-		if x == w {
-			m.waiters[w.key] = append(q[:i:i], q[i+1:]...)
-			break
-		}
-	}
-	if len(m.waiters[w.key]) == 0 {
-		delete(m.waiters, w.key)
-	}
+	m.removeLocked(w)
+	by := w.wokenBy
 	m.mu.Unlock()
 	select {
 	case <-w.woken:
-		m.wake(w.key)
+		m.wake(by)
 	default:
 	}
 }
@@ -145,12 +165,9 @@ func (m *Matcher) wakeLocked(key string) {
 		return
 	}
 	w := q[0]
-	if len(q) == 1 {
-		delete(m.waiters, key)
-	} else {
-		m.waiters[key] = q[1:]
-	}
-	w.woken <- struct{}{} // room for one; a waiter is woken at most once
+	m.removeLocked(w) // out of every queue: a waiter is woken at most once
+	w.wokenBy = key
+	w.woken <- struct{}{} // room for one
 }
 
 // recheckQueues wakes one poll per active queue. Successful claims wake the

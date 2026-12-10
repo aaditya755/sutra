@@ -144,6 +144,27 @@ See [Health and supervision](../concepts/health-and-supervision.md).
 
 See [Restore runbook](../guides/restore-runbook.md).
 
+### Payload transfers, sticky workers, tracing, autovacuum
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_payload_uploads_total` | counter | `result` | GCS uploads for a completion's big payloads. `result` is `ok`, `canceled` or `error`. See [Payloads and GCS](../concepts/payloads-and-gcs.md#big-fan-outs). |
+| `sutra_payload_upload_duration_seconds` | histogram | none | How long each GCS upload takes. |
+| `sutra_payload_downloads_total` | counter | `result` | GCS reads of a task's payloads, by result. |
+| `sutra_payloads_staged_total` | counter | `result` | Payloads in staging requests. `result` is `uploaded`, `inline` (kept small, not uploaded) or `error`. |
+| `sutra_payloads_staged_bytes_total` | counter | none | Bytes uploaded by staging. |
+| `sutra_staged_refs_total` | counter | `result` | Staged refs in completions. `result` is `accepted` or `rejected`. A rejected ref gets a `400`. |
+| `sutra_sticky_enabled` | gauge | none | `1` when sticky workers are on (`SUTRA_STICKY=on`). See [Sticky workers](../concepts/sticky-workers.md). |
+| `sutra_sticky_tasks_total` | counter | `result` | Workflow tasks for runs with a sticky worker, by result (`hit`, `fallback` or `full`). |
+| `sutra_table_tuples` | gauge | `table`, `state` | Rows in a busy table, `state` is `live` or `dead`. Dead rows wait for autovacuum. See [Autovacuum](../reference/database.md#autovacuum-migration-0019). |
+| `sutra_table_seconds_since_vacuum` | gauge | `table` | Seconds since the table was last vacuumed. `-1` means not since the stats were reset. |
+| `sutra_tracing_enabled` | gauge | none | `1` when tracing is on (`SUTRA_TRACING=on`). See [Tracing](../concepts/tracing.md). |
+| `sutra_tracing_spans_exported_total` | counter | none | Spans sent to the collector. |
+| `sutra_tracing_export_errors_total` | counter | none | Failed sends to the collector. |
+| `sutra_tracing_spans_dropped_total` | counter | none | Spans that were not sent. Tracing never fails a workflow. |
+
+`sutra_table_tuples` and `sutra_table_seconds_since_vacuum` are database values, so they are the same on every replica. Use `max()`, not `sum()`. The alerts for these and for the payload transfers are in `deployment/sutra/prometheus/sutra-alerts.yml`.
+
 ### Queues and runs (from the database, same on every replica)
 
 | Name | Type | Labels | Meaning |

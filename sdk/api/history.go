@@ -29,9 +29,13 @@ type HistoryDocument struct {
 	Source     string    `json:"source"`
 	// Run: workflow type, input (resolved), versions, task_count, status.
 	Run Run `json:"run"`
-	// Steps: the journal in seq order, with outputs and errors resolved. Step inputs,
+	// Steps: the journal in seq order, with outputs and errors resolved. Step inputs are
+	// included (resolved) when Inputs is true, for the replay checker's input check;
 	// heartbeat details and retry options are left out (replay never reads them).
 	Steps []Step `json:"steps"`
+	// Inputs is true when Steps carry their inputs (exports since 2026-12; ?inputs=false
+	// leaves them out). Older documents have no inputs: the input check skips them.
+	Inputs bool `json:"inputs,omitempty"`
 	// Signals: every signal of the run in id order, with payloads resolved; seen_task
 	// and consumed_seq give the order the workflow saw and received them.
 	Signals []Signal `json:"signals"`

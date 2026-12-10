@@ -112,6 +112,7 @@ func (t *transport) once(ctx context.Context, method, path string, body []byte, 
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	injectTrace(ctx, req.Header)
 	if t.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+t.apiKey)
 	}

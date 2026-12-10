@@ -16,11 +16,31 @@ import (
 // ExportHistory returns the replay history of one run (runID "" = the newest run of
 // the workflow ID): open, closed or archived. Feed it to a Replayer, or save it as a
 // CI fixture with SaveHistory. Needs a key with read access to the namespace.
+//
+// Step inputs are included (doc.Inputs), so the Replayer can also check them; use
+// ExportHistoryWithOptions to leave them out (smaller files, e.g. for private data).
 func (c *Client) ExportHistory(ctx context.Context, workflowID, runID string) (*api.HistoryDocument, error) {
+	return c.ExportHistoryWithOptions(ctx, workflowID, runID, ExportOptions{})
+}
+
+// ExportOptions change what ExportHistoryWithOptions returns.
+type ExportOptions struct {
+	NoInputs bool // leave step inputs out (the Replayer then skips its input check)
+}
+
+// ExportHistoryWithOptions is ExportHistory with options.
+func (c *Client) ExportHistoryWithOptions(ctx context.Context, workflowID, runID string, o ExportOptions) (*api.HistoryDocument, error) {
 	var doc api.HistoryDocument
-	p := c.path("/workflows/%s/history/export", url.PathEscape(workflowID))
+	q := url.Values{}
 	if runID != "" {
-		p += "?run_id=" + url.QueryEscape(runID)
+		q.Set("run_id", runID)
+	}
+	if o.NoInputs {
+		q.Set("inputs", "false")
+	}
+	p := c.path("/workflows/%s/history/export", url.PathEscape(workflowID))
+	if len(q) > 0 {
+		p += "?" + q.Encode()
 	}
 	if _, err := c.t.do(ctx, http.MethodGet, p, nil, &doc); err != nil {
 		return nil, err
@@ -66,6 +86,8 @@ type DownloadOptions struct {
 	// Overwrite rewrites files that exist. Default false: an existing file is kept
 	// (a closed run's history never changes).
 	Overwrite bool
+	// NoInputs leaves step inputs out of the files (see ExportOptions).
+	NoInputs bool
 }
 
 // DownloadResult says what DownloadHistories did.
@@ -112,7 +134,7 @@ func DownloadHistories(ctx context.Context, c *Client, o DownloadOptions) (*Down
 			res.PerType[run.WorkflowType]++
 			continue
 		}
-		doc, err := c.ExportHistory(ctx, run.WorkflowID, run.RunID)
+		doc, err := c.ExportHistoryWithOptions(ctx, run.WorkflowID, run.RunID, ExportOptions{NoInputs: o.NoInputs})
 		if IsNotFound(err) {
 			continue // archived and deleted meanwhile
 		}
@@ -151,4 +173,17 @@ func safeFileName(s string) string {
 		s = s[:120]
 	}
 	return s
+}
+
+// LoadHistory reads a history file written by SaveHistory (or sutra-history).
+func LoadHistory(path string) (*api.HistoryDocument, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var doc api.HistoryDocument
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &doc, nil
 }

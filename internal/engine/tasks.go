@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/tracing"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -27,24 +29,55 @@ type PreparedWorkflowTask struct {
 
 // TryClaimWorkflowTask leases one ready workflow task and loads everything the
 // worker needs to replay it. Returns nil when the queue is empty.
+//
+// Sticky workers (docs/concepts/sticky-workers.md): with req.StickyID set and sticky
+// workers on, a task routed to that worker cache is taken first, and when the run's
+// last task was completed by that same cache the task is partial: only the steps and
+// signals no task has seen yet. The worker checks it still holds the run at task
+// TaskNumber-1 and otherwise asks for the full task (FullWorkflowTask).
 func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue string, req api.PollRequest) (*PreparedWorkflowTask, error) {
-	t, err := e.DB.ClaimWorkflowTask(ctx, ns, queue, req.WorkerID, e.WorkflowTaskLease)
+	stickyID := ""
+	if e.Sticky {
+		stickyID = req.StickyID
+	}
+	t, err := e.DB.ClaimWorkflowTask(ctx, ns, queue, req.WorkerID, stickyID, e.WorkflowTaskLease)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
 	metrics.TasksClaimed.WithLabelValues("workflow").Inc()
+	switch {
+	case t.StickyClaim:
+		metrics.StickyTasks.WithLabelValues("hit").Inc()
+	case t.StickyPrev != "":
+		metrics.StickyTasks.WithLabelValues("fallback").Inc()
+	}
+	return e.prepareWorkflowTask(ctx, t, req.OmitConsumedSignalPayloads, stickyID)
+}
+
+// prepareWorkflowTask loads the run and its journal for a claimed task. stickyID != ""
+// allows a partial task when that worker cache completed the run's last task.
+func (e *Engine) prepareWorkflowTask(ctx context.Context, t *store.TaskRow, omitConsumed bool, stickyID string) (*PreparedWorkflowTask, error) {
 	loadStarted := time.Now()
 	run, err := e.DB.GetRun(ctx, t.RunID)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := e.DB.ReplaySteps(ctx, t.RunID)
-	if err != nil {
-		return nil, err
+	partial := stickyID != "" && run.StickyWorker != nil && *run.StickyWorker == stickyID && run.TaskCount > 0
+	var steps []store.StepRow
+	var signals []api.Signal
+	if partial {
+		steps, err = e.DB.UnseenReplaySteps(ctx, t.RunID)
+		if err == nil {
+			signals, err = e.DB.UnseenReplaySignals(ctx, t.RunID)
+		}
+	} else {
+		steps, err = e.DB.ReplaySteps(ctx, t.RunID)
+		if err == nil {
+			signals, err = e.DB.ReplaySignals(ctx, t.RunID, omitConsumed)
+		}
 	}
-	signals, err := e.DB.ReplaySignals(ctx, t.RunID, req.OmitConsumedSignalPayloads)
 	if err != nil {
 		return nil, err
 	}
@@ -52,28 +85,124 @@ func (e *Engine) TryClaimWorkflowTask(ctx context.Context, ns, queue string, req
 	prepared := &PreparedWorkflowTask{
 		Task: api.WorkflowTask{
 			TaskID: t.ID, LeaseToken: t.LeaseToken.String(), Attempt: t.Attempt, TaskNumber: run.TaskCount + 1,
-			Run: run.API(), Signals: signals, Steps: make([]api.Step, 0, len(steps)),
+			Run: run.API(), Signals: signals, Steps: make([]api.Step, 0, len(steps)), Partial: partial,
 		},
 		JournalLoad: resolveStarted.Sub(loadStarted),
 	}
 	out := &prepared.Task
-	if err := e.ResolveRun(ctx, &out.Run); err != nil {
-		return nil, err
+	if run.TraceCtx != nil {
+		out.TraceParent = *run.TraceCtx
 	}
+	if partial {
+		out.Run.Input = nil // the worker's cached workflow already has it
+	}
+	// Every payload of the task, downloaded in parallel.
+	items := []*[]byte{(*[]byte)(&out.Run.Input), (*[]byte)(&out.Run.Result), (*[]byte)(&out.Run.State)}
 	for i := range steps {
-		st := steps[i].API()
-		if st.Output, err = e.get(ctx, st.Output); err != nil {
-			return nil, err
-		}
-		out.Steps = append(out.Steps, st)
+		out.Steps = append(out.Steps, steps[i].API())
+	}
+	for i := range out.Steps {
+		items = append(items, (*[]byte)(&out.Steps[i].Output))
 	}
 	for i := range out.Signals {
-		if out.Signals[i].Payload, err = e.get(ctx, out.Signals[i].Payload); err != nil {
-			return nil, err
-		}
+		items = append(items, (*[]byte)(&out.Signals[i].Payload))
+	}
+	if err := e.getAll(ctx, items); err != nil {
+		return nil, err
 	}
 	prepared.PayloadResolution = time.Since(resolveStarted)
 	return prepared, nil
+}
+
+// FullWorkflowTask returns the full journal of a workflow task the caller holds
+// (a sticky worker that got a partial task but no longer has the run cached).
+func (e *Engine) FullWorkflowTask(ctx context.Context, ns string, taskID int64, req api.FullWorkflowTaskRequest) (*PreparedWorkflowTask, error) {
+	token, err := parseToken(req.LeaseToken)
+	if err != nil {
+		return nil, err
+	}
+	t, err := e.DB.LeasedWorkflowTask(ctx, ns, taskID, token)
+	if err != nil {
+		return nil, leaseLost(err)
+	}
+	metrics.StickyTasks.WithLabelValues("full").Inc()
+	return e.prepareWorkflowTask(ctx, t, true, "")
+}
+
+// StagePayloads uploads big payloads for a workflow task before it completes, so the
+// completion request can carry references (big fan-outs; see
+// docs/concepts/payloads-and-gcs.md#big-fan-outs). It needs a live lease on the task.
+// Nothing is written to Postgres: until a completion references them, the objects are
+// unreferenced and the payload cleanup job removes them after its grace period.
+func (e *Engine) StagePayloads(ctx context.Context, ns string, taskID int64, req api.StagePayloadsRequest) (api.StagePayloadsResponse, error) {
+	token, err := parseToken(req.LeaseToken)
+	if err != nil {
+		return api.StagePayloadsResponse{}, err
+	}
+	if _, err := e.DB.LeasedWorkflowTask(ctx, ns, taskID, token); err != nil {
+		return api.StagePayloadsResponse{}, leaseLost(err)
+	}
+	data := make([][]byte, len(req.Payloads))
+	for i, p := range req.Payloads {
+		data[i] = p
+	}
+	names, err := e.Payloads.Stage(ctx, ns, data, e.PayloadConcurrency)
+	if errors.Is(err, payload.ErrTooLarge) {
+		metrics.PayloadsStaged.WithLabelValues("error").Add(float64(len(data)))
+		return api.StagePayloadsResponse{}, errf(CodePayloadTooLarge, "a payload is over the limit of %d bytes", e.Payloads.Max)
+	} else if err != nil {
+		metrics.PayloadsStaged.WithLabelValues("error").Add(float64(len(data)))
+		return api.StagePayloadsResponse{}, err
+	}
+	resp := api.StagePayloadsResponse{Payloads: make([]api.StagedPayload, len(data))}
+	var uploaded int64
+	for i, name := range names {
+		resp.Payloads[i] = api.StagedPayload{Ref: name, Size: len(data[i])}
+		if name != "" {
+			uploaded += int64(len(data[i]))
+			metrics.PayloadsStaged.WithLabelValues("uploaded").Inc()
+		} else {
+			metrics.PayloadsStaged.WithLabelValues("inline").Inc()
+		}
+	}
+	if uploaded > 0 {
+		metrics.PayloadsStagedBytes.Add(float64(uploaded))
+		e.DB.Usage.Add(ns, api.UsagePayloadBytesOffloaded, uploaded)
+	}
+	return resp, nil
+}
+
+// useStagedRefs turns the staged references of a completion into stored references.
+// Only references to objects of this namespace, written today or yesterday, in the
+// exact form the server writes, are accepted (payload.StagedRefOK).
+func useStagedRefs(ns string, cmds []api.Command, now time.Time) error {
+	for i := range cmds {
+		c := &cmds[i]
+		for _, f := range []struct {
+			ref  string
+			data *json.RawMessage
+			size *int
+			what string
+		}{{c.InputRef, &c.Input, &c.InputSize, "input"}, {c.OutputRef, &c.Output, &c.OutputSize, "output"}} {
+			if f.ref == "" {
+				if *f.size == 0 {
+					*f.size = len(*f.data)
+				}
+				continue
+			}
+			if len(*f.data) > 0 {
+				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
+				return errf(CodeBadRequest, "command %d (seq %d) has both %s and %s_ref", i, c.Seq, f.what, f.what)
+			}
+			if !payload.StagedRefOK(ns, f.ref, now) {
+				metrics.StagedRefsUsed.WithLabelValues("rejected").Inc()
+				return errf(CodeBadRequest, "command %d (seq %d): %s_ref is not a payload staged for this namespace in the last day", i, c.Seq, f.what)
+			}
+			*f.data = payload.MakeRef(f.ref)
+			metrics.StagedRefsUsed.WithLabelValues("accepted").Inc()
+		}
+	}
+	return nil
 }
 
 // CompleteWorkflowTask applies the commands a worker produced, all in one transaction.
@@ -83,16 +212,23 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 	if err != nil {
 		return err
 	}
-	// Move big payloads to GCS before the transaction.
+	if err := useStagedRefs(ns, req.Commands, time.Now()); err != nil {
+		return err
+	}
+	// Move big payloads to GCS before the transaction: in parallel, all or nothing.
+	items := make([]*[]byte, 0, 2*len(req.Commands))
 	for i := range req.Commands {
 		c := &req.Commands[i]
-		if c.Input, err = e.put(ctx, ns, c.Input); err != nil {
-			return err
-		}
-		if c.Output, err = e.put(ctx, ns, c.Output); err != nil {
-			return err
-		}
+		items = append(items, (*[]byte)(&c.Input), (*[]byte)(&c.Output))
 	}
+	if err := e.putAll(ctx, ns, items); err != nil {
+		return err
+	}
+	stickyID := ""
+	if e.Sticky {
+		stickyID = req.StickyID
+	}
+	traceCtx := tracing.TraceParent(ctx)
 	err = e.DB.InTx(ctx, func(tx *store.Tx) error {
 		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token)
 		if err != nil {
@@ -102,7 +238,7 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 		if req.TaskNumber != n {
 			return errf(CodeConflict, "task number %d does not match the run (expected %d)", req.TaskNumber, n)
 		}
-		if err := tx.FinishTaskBookkeeping(ctx, run.RunID, n, req.SeenSteps, req.SeenSignals); err != nil {
+		if err := tx.FinishTaskBookkeeping(ctx, run.RunID, n, req.SeenSteps, req.SeenSignals, stickyID); err != nil {
 			return err
 		}
 		d := map[string]any{"task": n, "commands": len(req.Commands), "scheduled_at": task.ReadyAt}
@@ -118,7 +254,7 @@ func (e *Engine) CompleteWorkflowTask(ctx context.Context, ns string, taskID int
 			if len(acts) == 0 {
 				return nil
 			}
-			err := e.scheduleActivities(ctx, tx, run, acts)
+			err := e.scheduleActivities(ctx, tx, run, acts, traceCtx)
 			if store.IsUniqueViolation(err) {
 				err = errf(CodeConflict, "seq %d..%d: a step already exists in the journal", acts[0].Seq, acts[len(acts)-1].Seq)
 			}
@@ -166,7 +302,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if c.Activity == nil || c.Activity.Queue == "" || c.Name == "" {
 			return errf(CodeBadRequest, "schedule_activity needs name and activity.queue")
 		}
-		if err := tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity); err != nil {
+		if err := tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity, tracing.TraceParent(ctx)); err != nil {
 			return err
 		}
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventActivityScheduled, Seq: store.Ptr(c.Seq),
@@ -186,7 +322,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if err := tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindLocal, c.Name, c.Output, c.Error, nil, n); err != nil {
 			return err
 		}
-		d := map[string]any{"name": c.Name, "output_bytes": len(c.Output)}
+		d := map[string]any{"name": c.Name, "output_bytes": max(c.OutputSize, len(c.Output))}
 		if c.Error != nil {
 			d["error"] = store.ErrDetail(c.Error)
 		}
@@ -349,7 +485,7 @@ func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.Run
 		Queue: run.Queue, Status: api.StatusRunning, Input: input, Tags: run.Tags, ConcurrencyKey: run.ConcurrencyKey,
 		Priority: run.Priority, ParentRunID: run.ParentRunID, ParentSeq: run.ParentSeq, ParentClosePolicy: run.ParentClosePolicy,
 		ContinuedFrom: &run.RunID, ExecutionDeadline: run.ExecutionDeadline, RunTimeoutMS: run.RunTimeoutMS,
-		ScheduleID: run.ScheduleID, ScheduledFor: run.ScheduledFor, BackfillID: run.BackfillID}
+		ScheduleID: run.ScheduleID, ScheduledFor: run.ScheduledFor, BackfillID: run.BackfillID, TraceCtx: run.TraceCtx}
 	if err := tx.InsertRun(ctx, next); err != nil {
 		return err
 	}
@@ -419,10 +555,7 @@ func (e *Engine) TryClaimActivityTask(ctx context.Context, ns, queue, worker str
 		return nil, err
 	}
 	metrics.TasksClaimed.WithLabelValues("activity").Inc()
-	if c.Input, err = e.get(ctx, c.Input); err != nil {
-		return nil, err
-	}
-	if c.Heartbeat, err = e.get(ctx, c.Heartbeat); err != nil {
+	if err := e.getAll(ctx, []*[]byte{&c.Input, &c.Heartbeat}); err != nil {
 		return nil, err
 	}
 	return &api.ActivityTask{
@@ -431,6 +564,7 @@ func (e *Engine) TryClaimActivityTask(ctx context.Context, ns, queue, worker str
 		Seq: c.Task.Seq, Name: c.Name, Input: c.Input, Attempt: c.Task.Attempt,
 		Heartbeat: c.Heartbeat, Options: c.Options, Deadline: c.Task.AttemptDeadline,
 		IdempotencyKey: c.Task.RunID.String() + "/" + strconv.Itoa(c.Task.Seq),
+		TraceParent:    c.TraceCtx,
 	}, nil
 }
 
@@ -574,7 +708,7 @@ func (e *Engine) ReleaseTask(ctx context.Context, ns string, taskID int64, req a
 }
 
 // scheduleActivities journals activities and queues their first attempts in one go.
-func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *store.RunRow, cmds []api.Command) error {
+func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *store.RunRow, cmds []api.Command, traceCtx string) error {
 	acts := make([]store.NewActivity, len(cmds))
 	for i, c := range cmds {
 		if c.Activity.Queue != run.Queue {
@@ -584,7 +718,7 @@ func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *stor
 		}
 		acts[i] = store.NewActivity{Seq: c.Seq, Name: c.Name, Input: c.Input, Opts: *c.Activity}
 	}
-	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts); err != nil {
+	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts, traceCtx); err != nil {
 		return err
 	}
 	for _, c := range cmds {
@@ -615,7 +749,7 @@ func attemptEvent(run *store.RunRow, task *store.TaskRow, typ string, d map[stri
 
 func activityScheduledDetails(c api.Command) map[string]any {
 	o := c.Activity
-	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": len(c.Input)}
+	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": max(c.InputSize, len(c.Input))}
 	if o.StartToClose.D() > 0 {
 		d["start_to_close"] = o.StartToClose.D().String()
 	}

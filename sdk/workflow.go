@@ -78,8 +78,9 @@ func GetWorkflowInfo(ctx Context) WorkflowInfo { return ctx.env.info }
 
 // nonDeterminismError is raised when workflow code makes a different call than the journal recorded.
 type nonDeterminismError struct {
-	msg string
-	seq int // the journal step it is about (0 = not about one step, e.g. a version check)
+	msg   string
+	seq   int  // the journal step it is about (0 = not about one step, e.g. a version check)
+	input bool // the step matches but its input differs (Replayer input check only)
 }
 
 func (e nonDeterminismError) Error() string { return "non-deterministic workflow: " + e.msg }
@@ -224,6 +225,7 @@ type wfEnv struct {
 	root           *scope
 	cancelSeen     bool
 	historyClosed  bool // replaying a closed run's history (Replayer): there is no "later"
+	checkInputs    bool // Replayer: compare step inputs with the history (replay_inputs.go)
 }
 
 func newEnv(t *api.WorkflowTask) *wfEnv {
@@ -436,6 +438,7 @@ func ExecuteActivity[T any](ctx Context, name string, input any, opts ActivityOp
 		return Future[T]{f}
 	}
 	seq, s := e.step(api.KindActivity, name)
+	e.checkInput(seq, s, input)
 	if s == nil {
 		in, err := json.Marshal(input)
 		if err != nil {
@@ -560,6 +563,7 @@ func ExecuteChildWorkflow[T any](ctx Context, opts ChildOptions, workflowType st
 		return Future[T]{f}
 	}
 	seq, s := e.step(api.KindChild, workflowType)
+	e.checkInput(seq, s, input)
 	if s == nil {
 		in, err := json.Marshal(input)
 		if err != nil {

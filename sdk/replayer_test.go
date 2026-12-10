@@ -59,6 +59,11 @@ func (s *sim) task() []api.Command {
 	if failure != nil {
 		s.t.Fatalf("task %d failed: %+v", n, failure)
 	}
+	return s.apply(req, n)
+}
+
+// apply records a completed workflow task n the way the engine does.
+func (s *sim) apply(req *api.CompleteWorkflowTaskRequest, n int) []api.Command {
 	for _, seq := range req.SeenSteps {
 		s.step(seq).SeenTask = n
 	}
@@ -72,11 +77,11 @@ func (s *sim) task() []api.Command {
 	for _, c := range req.Commands {
 		switch c.Kind {
 		case api.CmdScheduleActivity:
-			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindActivity, Name: c.Name, Status: api.StepScheduled})
+			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindActivity, Name: c.Name, Status: api.StepScheduled, Input: c.Input})
 		case api.CmdStartTimer:
 			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindTimer, Name: c.Name, Status: api.StepScheduled})
 		case api.CmdStartChild:
-			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindChild, Name: c.Name, Status: api.StepStarted})
+			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindChild, Name: c.Name, Status: api.StepStarted, Input: c.Input})
 		case api.CmdRecordLocal:
 			st := api.Step{Seq: c.Seq, Kind: api.KindLocal, Name: c.Name, Status: api.StepCompleted, Output: c.Output, Error: c.Error, SeenTask: n}
 			if c.Error != nil {
@@ -96,6 +101,10 @@ func (s *sim) task() []api.Command {
 			if st := s.step(c.Seq); !api.StepClosed(st.Status) {
 				st.Status, st.Error = api.StepCanceled, &api.Error{Type: "Canceled", Message: "canceled by the workflow"}
 			}
+		case api.CmdSetTags:
+			s.doc.Run.Tags = c.Tags
+		case api.CmdSetState:
+			s.doc.Run.State = c.Output
 		case api.CmdSetVersion:
 			if s.doc.Run.Versions == nil {
 				s.doc.Run.Versions = map[string]int{}

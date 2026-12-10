@@ -47,6 +47,13 @@ type Config struct {
 	PayloadGCPage     int           // objects / rows per step
 	PITRWindow        time.Duration // oldest point the database could be restored to: max(PITR window, backup retention)
 
+	// Scale and observability (docs/concepts/sticky-workers.md, docs/concepts/tracing.md,
+	// docs/concepts/payloads-and-gcs.md).
+	PayloadConcurrency int           // SUTRA_PAYLOAD_CONCURRENCY: GCS uploads/downloads one request runs at once
+	StickyOn           bool          // SUTRA_STICKY=on: route a run's next task to the worker that cached it
+	StickyTimeout      time.Duration // SUTRA_STICKY_TIMEOUT: how long that task waits for that worker
+	TracingOn          bool          // SUTRA_TRACING=on: OpenTelemetry spans to the OTLP collector in OTEL_ settings
+
 	// Background loop supervision (docs/concepts/health-and-supervision.md).
 	LoopDownAfter  time.Duration // a loop that keeps crashing this long counts as unhealthy
 	LoopFatalAfter time.Duration // unhealthy this long: the process exits (if LoopFatalExit)
@@ -110,6 +117,18 @@ func Load() (Config, error) {
 	if c.PayloadGCPage < 1 || c.PayloadGCPage > 10000 {
 		return c, fmt.Errorf("SUTRA_PAYLOAD_GC_PAGE must be between 1 and 10000")
 	}
+	if c.PayloadConcurrency, err = envInt("SUTRA_PAYLOAD_CONCURRENCY", 16); err != nil {
+		return c, err
+	}
+	if c.PayloadConcurrency < 1 || c.PayloadConcurrency > 256 {
+		return c, fmt.Errorf("SUTRA_PAYLOAD_CONCURRENCY must be between 1 and 256")
+	}
+	if c.StickyOn, err = onOff("SUTRA_STICKY", "off"); err != nil {
+		return c, err
+	}
+	if c.TracingOn, err = onOff("SUTRA_TRACING", "off"); err != nil {
+		return c, err
+	}
 	if c.LoopFatalExit, err = strconv.ParseBool(env("SUTRA_LOOP_FATAL_EXIT", "true")); err != nil {
 		return c, fmt.Errorf("SUTRA_LOOP_FATAL_EXIT: %w", err)
 	}
@@ -140,6 +159,7 @@ func Load() (Config, error) {
 		{"SUTRA_PAYLOAD_GC_INTERVAL", time.Hour, &c.PayloadGCInterval},
 		{"SUTRA_PAYLOAD_GC_SLICE", 5 * time.Minute, &c.PayloadGCSlice},
 		{"SUTRA_PITR_WINDOW", 7 * 24 * time.Hour, &c.PITRWindow},
+		{"SUTRA_STICKY_TIMEOUT", 5 * time.Second, &c.StickyTimeout},
 	} {
 		if *d.dest, err = envDuration(d.key, d.def); err != nil {
 			return c, err
@@ -148,7 +168,21 @@ func Load() (Config, error) {
 	if c.PayloadGCInterval <= 0 || c.PayloadGCSlice <= 0 || c.PayloadGCGrace < 0 || c.PITRWindow < 0 {
 		return c, fmt.Errorf("SUTRA_PAYLOAD_GC_INTERVAL and SUTRA_PAYLOAD_GC_SLICE must be positive; SUTRA_PAYLOAD_GC_GRACE and SUTRA_PITR_WINDOW must not be negative")
 	}
+	if c.StickyTimeout < 100*time.Millisecond || c.StickyTimeout > time.Minute {
+		return c, fmt.Errorf("SUTRA_STICKY_TIMEOUT must be between 100ms and 1m")
+	}
 	return c, nil
+}
+
+func onOff(k, def string) (bool, error) {
+	switch v := env(k, def); v {
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be on or off, got %q", k, v)
+	}
 }
 
 func env(k, def string) string {

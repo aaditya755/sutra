@@ -6,16 +6,21 @@
 // exactly what ran, how many times, on which worker.
 //
 // Env: SUTRA_URL, LEDGER_DB, QUEUE, WORKER_NAME, VARIANT (for the non-determinism test),
-// SHUTDOWN_GRACE.
+// SHUTDOWN_GRACE, STICKY_CACHE (0 = sticky off), STAGE_OVER (staging threshold bytes),
+// OTEL_EXPORTER_OTLP_ENDPOINT (send spans).
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -506,6 +511,56 @@ func SlowCodeWF(ctx sutra.Context, in SleepIn) (int, error) {
 // Echo returns its input (used to move big payloads through activities).
 func Echo(ctx context.Context, in string) (string, error) { return in, nil }
 
+// ChainWF runs N activities one after another, then waits for a "go" signal when
+// Wait is set (a long history for the sticky worker tests and L20).
+func ChainWF(ctx sutra.Context, in ChainIn) (int, error) {
+	opts := sutra.ActivityOptions{StartToClose: time.Minute, RetryPolicy: &sutra.RetryPolicy{InitialInterval: 100 * time.Millisecond}}
+	total := 0
+	for i := range in.N {
+		v, err := sutra.ExecuteActivity[string](ctx, "Echo", fmt.Sprintf("c%d-%s", i, strings.Repeat("x", in.Pad)), opts).Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		total += len(v)
+		if in.WaitAt > 0 && i+1 == in.WaitAt {
+			var x int
+			sutra.GetSignalChannel(ctx, "go").Receive(ctx, &x)
+			total += x
+		}
+	}
+	if in.ContinueTimes > 0 {
+		return 0, sutra.NewContinueAsNewError(ctx, ChainIn{N: in.N, Pad: in.Pad, ContinueTimes: in.ContinueTimes - 1})
+	}
+	return total, nil
+}
+
+type ChainIn struct {
+	N             int `json:"n"`
+	Pad           int `json:"pad,omitempty"`
+	WaitAt        int `json:"wait_at,omitempty"`        // wait for signal "go" after this many steps
+	ContinueTimes int `json:"continue_times,omitempty"` // continue-as-new this many times
+}
+
+// replay stats per sticky mode, served at HEALTH_ADDR/replay-stats (tests read them).
+var replayStats sync.Map // mode -> *[2]atomic.Int64 {tasks, nanos}
+
+func observeReplay(o sutra.WorkflowReplayObservation) {
+	v, _ := replayStats.LoadOrStore(o.Sticky, new([2]atomic.Int64))
+	p := v.(*[2]atomic.Int64)
+	p[0].Add(1)
+	p[1].Add(int64(o.Duration))
+}
+
+func replayStatsHandler(w http.ResponseWriter, _ *http.Request) {
+	out := map[string]map[string]int64{}
+	replayStats.Range(func(k, v any) bool {
+		p := v.(*[2]atomic.Int64)
+		out[k.(string)] = map[string]int64{"tasks": p[0].Load(), "nanos": p[1].Load()}
+		return true
+	})
+	json.NewEncoder(w).Encode(out) //nolint:errcheck
+}
+
 // BigWF moves big payloads through input, an activity, a signal and the result.
 func BigWF(ctx sutra.Context, in string) (string, error) {
 	out, err := sutra.ExecuteActivity[string](ctx, "Echo", in, sutra.ActivityOptions{StartToClose: 10 * time.Second}).Get(ctx)
@@ -532,8 +587,18 @@ func main() {
 		panic(err)
 	}
 	grace, _ := time.ParseDuration(env("SHUTDOWN_GRACE", "1s"))
+	// STICKY_CACHE: workflows kept in memory between tasks (0 = sticky off).
+	cache, _ := strconv.Atoi(env("STICKY_CACHE", "1000"))
+	stageOver, _ := strconv.Atoi(env("STAGE_OVER", "0"))
+	stageConc, _ := strconv.Atoi(env("STAGE_CONCURRENCY", "0"))
+	// OTEL_EXPORTER_OTLP_ENDPOINT set: send spans (what a service using tracing does).
+	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
+		shutdown := setupTracing()
+		defer shutdown()
+	}
 	w := sutra.NewWorker(c, env("QUEUE", "e2e"), sutra.WorkerOptions{Identity: name, ShutdownGrace: grace, MaxConcurrentActivities: 200, MaxConcurrentWorkflowTasks: 50,
-		WorkflowTaskHeartbeat: time.Second})
+		WorkflowTaskHeartbeat: time.Second, StickyCacheSize: cache, StagePayloadsOver: stageOver, StageConcurrency: stageConc, ObserveWorkflowReplay: observeReplay})
+	sutra.RegisterWorkflow(w, "ChainWF", ChainWF)
 	sutra.RegisterActivity(w, "Step", Step)
 	sutra.RegisterActivity(w, "Long", Long)
 	sutra.RegisterActivity(w, "Fail", Fail)
@@ -568,6 +633,7 @@ func main() {
 	if addr := env("HEALTH_ADDR", ""); addr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/health", w.HealthHandler())
+		mux.HandleFunc("/replay-stats", replayStatsHandler)
 		go http.ListenAndServe(addr, mux) //nolint:errcheck // test helper
 	}
 	fmt.Println("ready")

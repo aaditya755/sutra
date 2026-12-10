@@ -70,6 +70,13 @@ func collect(ctx context.Context, db *store.DB) error {
 			NamespaceUsage.WithLabelValues(n.NS, "storage_bytes").Set(float64(*n.StorageBytes))
 		}
 	}
+	if ts, err := db.HotTableStats(qctx); err == nil {
+		for _, s := range ts {
+			TableTuples.WithLabelValues(s.Table, "live").Set(float64(s.Live))
+			TableTuples.WithLabelValues(s.Table, "dead").Set(float64(s.Dead))
+			TableSinceVacuum.WithLabelValues(s.Table).Set(s.SinceAutovacuumSec)
+		}
+	}
 	TimerLag.Set(g.TimerLag)
 	ScheduleLag.Set(g.ScheduleLag)
 	DeadlineLag.Set(g.DeadlineLag)

@@ -44,6 +44,7 @@ func main() {
 
 	switch os.Args[1] {
 	case "server":
+		server.Version = version
 		err = server.Run(ctx, cfg, log)
 	case "migrate":
 		err = migrate(ctx, cfg, log)

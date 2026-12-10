@@ -535,3 +535,36 @@ Migrations `0015` and `0016` take their locks first, in a fixed order (`runs` fi
 - Timestamps use `timestamptz`. Sutra uses the database clock (`now()`) for every time that matters, so replicas agree.
 - Payloads are `bytea` (raw JSON bytes). Payloads up to `SUTRA_PAYLOAD_INLINE_MAX` (64 KB) are kept inline. Bigger ones go to GCS, and the column holds a reference that starts with a zero byte. See [Payloads and GCS](../concepts/payloads-and-gcs.md).
 - When a run closes, its `tasks` rows are deleted. Its `runs`, `steps` and `signals` rows stay until retention passes. Then the archiver writes the run to GCS, adds a row to `archived_runs`, and deletes the run. Its steps and signals go with it (`ON DELETE CASCADE`). See [Retention and archive](../concepts/retention-and-archive.md).
+
+## Migration 0017 and 0018: sticky workers and trace context
+
+Migration `0017` adds five nullable columns. Nothing is rewritten, so it is fast on big tables.
+
+| Table | Column | Meaning |
+|---|---|---|
+| `runs` | `sticky_worker` | The worker that keeps this run in memory. See [Sticky workers](../concepts/sticky-workers.md). |
+| `runs` | `trace_ctx` | Trace context of the run, so its tasks join the same trace. See [Tracing](../concepts/tracing.md). |
+| `steps` | `trace_ctx` | Trace context saved on each step, so its activity joins the trace. |
+| `tasks` | `sticky_worker` | The worker that must take this task first. |
+| `tasks` | `sticky_ready_at` | When other workers may take this task (after the sticky timeout). |
+
+Migration `0018` builds the index `tasks_sticky_ready` with `CREATE INDEX CONCURRENTLY`. It is in a file that starts with `-- sutra:no-transaction`, so writes are not blocked while it builds. See [How migrations take locks](#how-migrations-take-locks).
+
+## Autovacuum (migration 0019)
+
+Autovacuum is Postgres's background cleanup. It removes old row versions that updates and deletes leave behind, and it keeps the planner's statistics current.
+
+Migration `0019` sets these per-table settings with `ALTER TABLE ... SET (...)`. The lock it takes (`SHARE UPDATE EXCLUSIVE`) does not block `INSERT`, `UPDATE` or `DELETE`. It runs with the migration runner's lock timeout and retry. A test with 16 writers and a long open transaction showed the migration took about 16 ms, and the slowest write took 56 ms.
+
+| Table | Settings | Why |
+|---|---|---|
+| `tasks` | vacuum: scale `0`, threshold `2000`. insert: scale `0`, threshold `5000`. analyze: scale `0`, threshold `5000`. cost delay `0`. | Task rows are added and deleted all the time. A fixed count (not a share of the table size) keeps vacuum running often. Cost delay `0` lets vacuum run at full speed. |
+| `runs`, `steps` | vacuum: scale `0.05`. insert: scale `0.05`. analyze: scale `0.02`. fillfactor `90`. | These tables grow and are updated. Fillfactor `90` leaves free room in each page, so updates can stay on the same page. |
+| `signals` | vacuum: scale `0.05`. analyze: scale `0.02`. fillfactor `90`. | Same idea as `runs` and `steps`. |
+| `run_events`, `workflow_request_receipts` | insert: scale `0.05`. analyze: scale `0.02`. | Rows are only added. The insert setting keeps the table's visibility map fresh. Analyze keeps the planner's numbers current. |
+| `payload_refs` | vacuum: scale `0.05`. insert: scale `0.05`. analyze: scale `0.02`. | Reference rows are added and removed. Vacuum clears the removed ones. |
+| `usage_daily`, `namespace_storage`, `namespace_open_runs`, `namespace_start_buckets` | vacuum: threshold `200`, scale `0`. cost delay `0`. | Small tables that are updated often. A fixed count of 200 dead rows keeps them clean. |
+
+Fillfactor only affects pages written after the change. Existing pages are not rewritten.
+
+Watch the table health with `sutra_table_tuples{state="dead"}` and `sutra_table_seconds_since_vacuum`. See [Metrics](metrics.md#payload-transfers-sticky-workers-tracing-autovacuum). A value of `-1` for seconds since vacuum means no vacuum since the stats were reset.

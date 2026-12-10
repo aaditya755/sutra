@@ -74,6 +74,72 @@ Use the object name and generation shown by the list command. A copy that is pas
 
 **6. Turn the cleanup back on.** Follow the [rollout steps](#rollout). Do not switch to `on` straight after a restore. Start with `dry-run`.
 
+## Restore drill
+
+A restore drill checks a restored database before you need it. It finds payload references that point to files missing from the bucket. The drill only reads. It does not change the bucket or the database.
+
+### The script
+
+The script is `scripts/restore-drill.sh`. Point it at the **restored** database, not at the live one:
+
+```bash
+export SUTRA_DATABASE_URL='postgres://<user>:<password>@<host>:5432/<restored-db>?sslmode=require'
+export SUTRA_GCS_BUCKET=BUCKET
+scripts/restore-drill.sh -ns billing -out drill-report.json
+```
+
+| Flag or variable | Meaning |
+|---|---|
+| `-ns NAME` | Check one namespace. Optional. |
+| `-out FILE` | Where to write the JSON report |
+| `SUTRA_DATABASE_URL` | The restored database (required) |
+| `SUTRA_GCS_BUCKET` | The bucket to check against (required) |
+| `SUTRA_BIN` | Path to the `sutra` binary. Optional. |
+| `METRICS_URL` | Optional. If the server at this URL has payload cleanup set to `on`, the script refuses to run. |
+
+The script runs `sutra verify-payloads -json` and writes the report to `-out`. The exit code tells you the result:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every reference resolves. |
+| `1` | Some objects are missing. The report lists them by run. |
+| `2` | The check could not run, or some objects could not be checked. |
+
+### What was proven in Docker
+
+End-to-end test `TestPR1` checked the drill like this:
+
+1. A source Postgres with WAL archiving and a base backup. Runs had payloads in GCS.
+2. Payload cleanup was on, with a 40 s grace period (longer than the time from the restore point to the drill).
+3. After the target time T, 20 runs were deleted and 10 new runs were added.
+4. A second Postgres was restored from the base backup and WAL, to T (about 0.7 s).
+5. The drill reported 30 references and 0 missing.
+
+Control test: with a 1 s grace, cleanup deleted the orphans from after T. The same drill then exited with `1` and reported exactly 20 missing objects.
+
+### Dev drill (procedure, not yet run on dev)
+
+This is the procedure for a drill on dev. **It has not been run on dev yet.** Record the results the first time you run it.
+
+The drill restores into a **new** Cloud SQL instance, so the dev instance keeps running.
+
+1. Clone dev to a point in time, into a new instance:
+
+   ```bash
+   gcloud sql instances clone SOURCE DRILL-INSTANCE --point-in-time=TIMESTAMP
+   ```
+
+2. Point a one-off `sutra` binary (not the server) at the clone. Set `SUTRA_DATABASE_URL` to the clone and `SUTRA_GCS_BUCKET` to the dev bucket.
+3. Run `scripts/restore-drill.sh -out drill-report.json`.
+4. Expect exit `0`. Write down the time, and the counts in the report. If it exits `1`, follow the steps in [During a database restore](#during-a-database-restore).
+5. Delete the clone:
+
+   ```bash
+   gcloud sql instances delete DRILL-INSTANCE
+   ```
+
+**Safety:** never start a Sutra server on the clone. Its loops would write, archive, or run cleanup against the shared bucket. The drill only reads.
+
 ## Rollout
 
 Turn on cleanup in two steps. Do not skip the first one.

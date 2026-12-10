@@ -15,11 +15,18 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/debrajrout/sutra/internal/auth"
 	"github.com/debrajrout/sutra/internal/engine"
 	"github.com/debrajrout/sutra/internal/matcher"
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/tracing"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -110,6 +117,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("POST "+p+"/workflow-tasks/{id}/complete", worker, h.completeWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/fail", worker, h.failWorkflowTask)
 	r("POST "+p+"/workflow-tasks/{id}/heartbeat", worker, h.heartbeatWorkflowTask)
+	r("POST "+p+"/workflow-tasks/{id}/payloads", worker, h.stagePayloads)
+	r("POST "+p+"/workflow-tasks/{id}/full", worker, h.fullWorkflowTask)
 	r("POST "+p+"/queues/{queue}/activity-tasks/poll", worker, h.pollActivityTask)
 	r("POST "+p+"/activity-tasks/{id}/heartbeat", worker, h.heartbeat)
 	r("POST "+p+"/activity-tasks/{id}/complete", worker, h.completeActivity)
@@ -122,13 +131,31 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 // guard checks the API key and role, then records metrics for the route.
 func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler {
 	isPoll := strings.HasSuffix(pattern, "/poll") || strings.HasSuffix(pattern, "/workflows/{wid}")
+	// Long polls get no span: they would be mostly waiting. The task they hand out
+	// carries the run's trace context, and the worker's spans join that trace.
+	traced := !strings.HasSuffix(pattern, "/poll")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &codeWriter{ResponseWriter: w, code: 200}
+		var span trace.Span
+		if traced && tracing.Enabled() {
+			ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+			ctx, span = tracing.Tracer().Start(ctx, pattern, trace.WithSpanKind(trace.SpanKindServer))
+			r = r.WithContext(ctx)
+		}
 		defer func() {
 			metrics.HTTPRequests.WithLabelValues(pattern, strconv.Itoa(sw.code)).Inc()
 			if !isPoll {
 				metrics.HTTPDuration.WithLabelValues(pattern).Observe(time.Since(start).Seconds())
+			}
+			if span != nil {
+				if span.IsRecording() {
+					span.SetAttributes(attribute.Int("http.response.status_code", sw.code), attribute.String("sutra.namespace", r.PathValue("ns")))
+					if sw.code >= 500 {
+						span.SetStatus(codes.Error, http.StatusText(sw.code))
+					}
+				}
+				span.End()
 			}
 		}()
 		id, err := h.Auth.Identify(r)
@@ -327,7 +354,8 @@ func (h *Handler) getHistory(w http.ResponseWriter, r *http.Request) {
 // exportHistory is GET /workflows/{wid}/history/export: the versioned replay history
 // of one run (live or archived) for the SDK Replayer.
 func (h *Handler) exportHistory(w http.ResponseWriter, r *http.Request) {
-	doc, err := h.Engine.ExportHistory(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.URL.Query().Get("run_id"))
+	doc, err := h.Engine.ExportHistory(r.Context(), r.PathValue("ns"), r.PathValue("wid"), r.URL.Query().Get("run_id"),
+		r.URL.Query().Get("inputs") != "false")
 	h.reply(w, doc, err)
 }
 
@@ -436,11 +464,42 @@ func (h *Handler) pollWorkflowTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ns, queue := r.PathValue("ns"), r.PathValue("queue")
-	prepared, err := matcher.Poll(r.Context(), h.Matcher, matcher.Key(ns, queue, "workflow"), h.PollTimeout, h.Draining,
+	keys := []string{matcher.Key(ns, queue, "workflow")}
+	if h.Engine.Sticky && req.StickyID != "" {
+		keys = append(keys, store.StickyNotifyKey(ns, queue, req.StickyID)) // tasks routed to this worker's cache
+	}
+	prepared, err := matcher.PollKeys(r.Context(), h.Matcher, keys, h.PollTimeout, h.Draining,
 		func(ctx context.Context) (*engine.PreparedWorkflowTask, error) {
 			return h.Engine.TryClaimWorkflowTask(ctx, ns, queue, req)
 		})
 	h.replyWorkflowPoll(w, r, ns, prepared, err, req.OmitConsumedSignalPayloads)
+}
+
+// fullWorkflowTask returns the full journal of a task the worker holds (sticky
+// worker whose cache lost the run).
+func (h *Handler) fullWorkflowTask(w http.ResponseWriter, r *http.Request) {
+	var req api.FullWorkflowTaskRequest
+	id, ok := h.taskID(w, r)
+	if !ok || !h.decode(w, r, &req) {
+		return
+	}
+	prepared, err := h.Engine.FullWorkflowTask(r.Context(), r.PathValue("ns"), id, req)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.reply(w, &prepared.Task, nil)
+}
+
+// stagePayloads uploads big payloads of a workflow task before it completes (big fan-outs).
+func (h *Handler) stagePayloads(w http.ResponseWriter, r *http.Request) {
+	var req api.StagePayloadsRequest
+	id, ok := h.taskID(w, r)
+	if !ok || !h.decode(w, r, &req) {
+		return
+	}
+	resp, err := h.Engine.StagePayloads(r.Context(), r.PathValue("ns"), id, req)
+	h.reply(w, resp, err)
 }
 
 func (h *Handler) replyWorkflowPoll(w http.ResponseWriter, r *http.Request, ns string, prepared *engine.PreparedWorkflowTask, err error, compact bool) {
@@ -459,6 +518,9 @@ func (h *Handler) replyWorkflowPoll(w http.ResponseWriter, r *http.Request, ns s
 	format := "legacy"
 	if compact {
 		format = "compact"
+	}
+	if task.Partial {
+		format = "partial"
 	}
 	metrics.WorkflowPollResponseBytes.WithLabelValues(format).Observe(float64(body.bytes))
 	metrics.WorkflowPollPrepareDuration.WithLabelValues(format, "journal_load").Observe(prepared.JournalLoad.Seconds())

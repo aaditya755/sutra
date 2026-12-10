@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/debrajrout/sutra/sdk/api"
 	"runtime/debug"
@@ -47,6 +50,26 @@ type WorkerOptions struct {
 	// report the task result. Calls may run concurrently. Keep the callback fast because
 	// it runs before the worker releases the task's concurrency slot.
 	ObserveWorkflowReplay func(WorkflowReplayObservation)
+
+	// StickyCacheSize turns on sticky workers (docs/concepts/sticky-workers.md): the
+	// worker keeps up to this many workflows in memory between their tasks, and a
+	// server with SUTRA_STICKY=on sends their next tasks here with only what is new,
+	// so a task's cost no longer grows with the run's history. 0 (default) = off.
+	// Memory: each cached workflow holds its journal (step results) and paused
+	// coroutines (one goroutine each).
+	StickyCacheSize int
+
+	// Big fan-outs (docs/concepts/payloads-and-gcs.md#big-fan-outs). When a task's
+	// completion would be bigger than StagePayloadsOver bytes, payloads of at least
+	// StageMinPayload bytes are uploaded first (StageConcurrency requests at once, each
+	// up to StageBatchBytes) and the completion carries only their references.
+	// Defaults: 4 MiB, 16 KiB, 4, 4 MiB. StagePayloadsOver < 0 never stages.
+	StagePayloadsOver int
+	StageMinPayload   int
+	StageConcurrency  int
+	StageBatchBytes   int
+	// StageTimeout bounds the uploads of one task (the lease is renewed meanwhile). Default 5m.
+	StageTimeout time.Duration
 }
 
 // WorkflowReplayObservation measures one SDK replay, excluding HTTP I/O.
@@ -55,6 +78,12 @@ type WorkflowReplayObservation struct {
 	// Failed means the replay itself failed, for example due to nondeterminism.
 	// A successful replay can still produce a workflow failure command.
 	Failed bool
+	// Sticky says how the task ran: "off" (no cache), "replay" (full replay from the
+	// start), "cached" (a cached workflow ran on with only the new events), or "miss"
+	// (a partial task whose run was no longer cached: the full journal was fetched).
+	Sticky string
+	// Steps is how many journal steps the task carried.
+	Steps int
 }
 
 type workflowDef struct {
@@ -90,6 +119,9 @@ type Worker struct {
 	pollErr    atomic.Value   // string: the latest poll error, for Health
 
 	overdueActs, overdueWFs atomic.Int32 // tasks still running past their limit (Health)
+
+	stickyID string       // this process's cache ID ("" = sticky off)
+	cache    *stickyCache // workflows paused between tasks (sticky workers)
 }
 
 // NewWorker creates a worker for queue. Register workflows and activities, then call Run or Start.
@@ -120,11 +152,30 @@ func NewWorker(c *Client, queue string, opts WorkerOptions) *Worker {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.StagePayloadsOver == 0 {
+		opts.StagePayloadsOver = 4 << 20
+	}
+	if opts.StageMinPayload <= 0 {
+		opts.StageMinPayload = 16 << 10
+	}
+	if opts.StageConcurrency <= 0 {
+		opts.StageConcurrency = 4
+	}
+	if opts.StageBatchBytes <= 0 {
+		opts.StageBatchBytes = 4 << 20
+	}
+	if opts.StageTimeout <= 0 {
+		opts.StageTimeout = 5 * time.Minute
+	}
 	w := &Worker{c: c, queue: queue, opts: opts, log: opts.Logger.With("queue", queue),
 		workflows: map[string]workflowDef{}, activities: map[string]activityDef{},
 		wfSlots: make(chan struct{}, opts.MaxConcurrentWorkflowTasks), actSlots: make(chan struct{}, opts.MaxConcurrentActivities)}
 	w.pollCtx, w.stopPoll = context.WithCancel(context.Background())
 	w.actCtx, w.stopActs = context.WithCancel(context.Background())
+	if opts.StickyCacheSize > 0 {
+		w.stickyID = uuid.NewString()
+		w.cache = newStickyCache(opts.StickyCacheSize)
+	}
 	return w
 }
 
@@ -237,6 +288,9 @@ func (w *Worker) Stop() {
 		<-done
 	}
 	w.stopActs()
+	if w.cache != nil {
+		w.cache.clear()
+	}
 }
 
 func (w *Worker) pollLoop(p *pollerState, slots chan struct{}, poll func() bool) {
@@ -303,7 +357,7 @@ func (w *Worker) pollWorkflowTask() bool {
 	var t api.WorkflowTask
 	status, err := w.c.t.once(w.pollCtx, http.MethodPost,
 		w.c.path("/queues/%s/workflow-tasks/poll", url.PathEscape(w.queue)),
-		mustJSON(api.PollRequest{WorkerID: w.opts.Identity, OmitConsumedSignalPayloads: true}), &t)
+		mustJSON(api.PollRequest{WorkerID: w.opts.Identity, OmitConsumedSignalPayloads: true, StickyID: w.stickyID}), &t)
 	if err != nil {
 		if w.pollCtx.Err() == nil {
 			w.log.Warn("poll workflow task failed", "error", err)
@@ -330,7 +384,18 @@ func (w *Worker) pollWorkflowTask() bool {
 }
 
 func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
-	ctx := context.Background()
+	ctx, span := tracer().Start(withTraceParent(context.Background(), t.TraceParent), "sutra.WorkflowTask "+t.Run.WorkflowType,
+		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attribute.String("sutra.workflow_id", t.Run.WorkflowID),
+			attribute.String("sutra.run_id", t.Run.RunID), attribute.Int("sutra.task_number", t.TaskNumber), attribute.Bool("sutra.partial", t.Partial)))
+	defer span.End()
+	// A cached workflow is taken out of the cache for the whole task; it goes back
+	// only after the server accepted the completion (see sticky.go).
+	cached := w.cache.takeFor(t)
+	defer func() { cached.close() }()
+	stickyMode := "off"
+	if w.cache != nil {
+		stickyMode = "replay"
+	}
 	def, ok := w.workflows[t.Run.WorkflowType]
 	if !ok {
 		w.failWorkflowTask(ctx, t, &api.Error{Type: "UnknownWorkflowType",
@@ -344,26 +409,118 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		w.workflowTaskHeartbeats(hbCtx, t)
 	}()
 	finished := w.watchOverdue(hbCtx.Done(), &w.overdueWFs, "workflow task "+t.Run.WorkflowType)
+	if t.Partial && cached == nil {
+		// The server sent only what is new, but this worker no longer has the run
+		// (evicted, restarted): get the full journal for the same lease.
+		full, err := w.fullTask(ctx, t)
+		if err != nil {
+			finished()
+			stopHB()
+			if !IsLeaseLost(err) {
+				w.log.Warn("get the full workflow task failed; the task is retried after its lease", "workflow_id", t.Run.WorkflowID, "error", err)
+			}
+			return
+		}
+		t = full
+		stickyMode = "miss"
+	}
 	var replayStarted time.Time
 	if w.opts.ObserveWorkflowReplay != nil {
 		replayStarted = time.Now()
 	}
-	req, failure := replay(def, t)
+	var req *api.CompleteWorkflowTaskRequest
+	var keep *replayOutcome
+	var failure *api.Error
+	if cached != nil {
+		stickyMode = "cached"
+		req, failure = cached.continueTask(t)
+		out := cached.out
+		cached.out = nil // this function owns the state now
+		if failure == nil && !out.finished {
+			keep = out
+		} else {
+			out.env.disp.close()
+		}
+	} else {
+		req, keep, failure = replayKeep(def, t, w.cache != nil)
+	}
 	if !replayStarted.IsZero() {
 		// Measured now (replay only); reported after the result is sent.
-		sample := WorkflowReplayObservation{Duration: time.Since(replayStarted), Failed: failure != nil}
+		sample := WorkflowReplayObservation{Duration: time.Since(replayStarted), Failed: failure != nil, Sticky: stickyMode, Steps: len(t.Steps)}
 		defer w.observeWorkflowReplay(sample)
 	}
 	finished()
-	stopHB()
 	if failure != nil {
+		stopHB()
+		if keep != nil {
+			keep.env.disp.close()
+		}
+		tracingError(span, failure)
 		w.failWorkflowTask(ctx, t, failure)
 		return
 	}
-	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete", t.TaskID), req, nil)
-	if err != nil && !IsLeaseLost(err) {
-		w.log.Warn("complete workflow task failed", "workflow_id", t.Run.WorkflowID, "error", err)
+	if keep != nil {
+		req.StickyID = w.stickyID
 	}
+	// Big completions upload their payloads first (the lease is renewed meanwhile).
+	if err := w.stagePayloads(ctx, t, req); err != nil {
+		stopHB()
+		if keep != nil {
+			keep.env.disp.close()
+		}
+		if !IsLeaseLost(err) {
+			w.log.Warn("stage payloads failed; the task is retried after its lease", "workflow_id", t.Run.WorkflowID, "error", err)
+		}
+		tracingError(span, err)
+		return
+	}
+	stopHB()
+	_, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/complete", t.TaskID), req, nil)
+	if err != nil {
+		if keep != nil {
+			keep.env.disp.close() // outcome unknown or refused: never reuse this state
+		}
+		tracingError(span, err)
+		if !IsLeaseLost(err) {
+			w.log.Warn("complete workflow task failed", "workflow_id", t.Run.WorkflowID, "error", err)
+		}
+		return
+	}
+	if keep != nil {
+		keep.env.settle(t.TaskNumber)
+		w.cache.put(&cachedRun{runID: t.Run.RunID, taskNumber: t.TaskNumber, out: keep})
+	}
+}
+
+// takeFor returns the cached workflow for task t if it is exactly the state after
+// task t.TaskNumber-1, else nil (and drops a stale copy). A full task always replays
+// from scratch.
+func (c *stickyCache) takeFor(t *api.WorkflowTask) *cachedRun {
+	if c == nil {
+		return nil
+	}
+	r := c.take(t.Run.RunID)
+	if r == nil {
+		return nil
+	}
+	if !t.Partial || r.taskNumber != t.TaskNumber-1 {
+		r.close()
+		return nil
+	}
+	return r
+}
+
+// fullTask fetches the full journal of a task this worker holds.
+func (w *Worker) fullTask(ctx context.Context, t *api.WorkflowTask) (*api.WorkflowTask, error) {
+	var full api.WorkflowTask
+	if _, err := w.c.t.do(ctx, http.MethodPost, w.c.path("/workflow-tasks/%d/full", t.TaskID),
+		api.FullWorkflowTaskRequest{LeaseToken: t.LeaseToken}, &full); err != nil {
+		return nil, err
+	}
+	if full.Partial || full.TaskNumber != t.TaskNumber || full.LeaseToken != t.LeaseToken {
+		return nil, fmt.Errorf("sutra: full workflow task does not match the task (number %d/%d)", full.TaskNumber, t.TaskNumber)
+	}
+	return &full, nil
 }
 
 func (w *Worker) observeWorkflowReplay(sample WorkflowReplayObservation) {
@@ -413,14 +570,30 @@ type replayOutcome struct {
 // closed, so a change ID it never recorded belongs to code the run never reached.
 // It returns a failure if the code panicked or no longer matches the journal.
 func runReplay(def workflowDef, t *api.WorkflowTask, historyClosed bool) (*replayOutcome, *api.Error) {
+	return runReplayOpts(def, t, replayOptions{historyClosed: historyClosed})
+}
+
+// replayOptions change how runReplay works for the Replayer and sticky workers.
+type replayOptions struct {
+	historyClosed bool
+	checkInputs   bool // Replayer: compare the inputs the code passes with the history's
+	keep          bool // sticky workers: leave the coroutines paused (the caller closes them)
+}
+
+func runReplayOpts(def workflowDef, t *api.WorkflowTask, o replayOptions) (out *replayOutcome, failure *api.Error) {
 	env := newEnv(t)
-	env.historyClosed = historyClosed
-	out := &replayOutcome{env: env}
+	env.historyClosed = o.historyClosed
+	env.checkInputs = o.checkInputs
+	out = &replayOutcome{env: env}
 	env.disp.spawn(func(co *coroutine) {
 		out.result, out.wfErr = def.run(Context{env: env, co: co, sc: env.root}, t.Run.Input)
 		out.finished = true
 	})
-	defer env.disp.close()
+	defer func() {
+		if !o.keep || failure != nil || out.finished {
+			env.disp.close()
+		}
+	}()
 	for _, r := range env.rounds() {
 		env.startRound(r)
 		if bad := env.disp.executeUntilAllBlocked(); bad != nil {
@@ -428,7 +601,7 @@ func runReplay(def workflowDef, t *api.WorkflowTask, historyClosed bool) (*repla
 				out.mismatch = &nd
 				return out, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
 			}
-			return out, &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
+			return out, panicError(bad)
 		}
 		if out.finished {
 			break
@@ -437,13 +610,33 @@ func runReplay(def workflowDef, t *api.WorkflowTask, historyClosed bool) (*repla
 	return out, nil
 }
 
+func panicError(bad *coroutine) *api.Error {
+	return &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
+}
+
 // replay runs a workflow task (runReplay) and returns the new commands plus what this
 // task saw for the first time.
 func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequest, *api.Error) {
-	out, failure := runReplay(def, t, false)
+	req, _, failure := replayKeep(def, t, false)
+	return req, failure
+}
+
+// replayKeep is replay; with keep (sticky workers) it also returns the workflow with
+// its coroutines still paused, unless the workflow finished or failed.
+func replayKeep(def workflowDef, t *api.WorkflowTask, keep bool) (*api.CompleteWorkflowTaskRequest, *replayOutcome, *api.Error) {
+	out, failure := runReplayOpts(def, t, replayOptions{keep: keep})
 	if failure != nil {
-		return nil, failure
+		return nil, nil, failure
 	}
+	req := completion(out, t)
+	if !keep || out.finished {
+		return req, nil, nil
+	}
+	return req, out, nil
+}
+
+// completion builds the request that completes task t from what the code did.
+func completion(out *replayOutcome, t *api.WorkflowTask) *api.CompleteWorkflowTaskRequest {
 	env := out.env
 	env.finalCommands()
 	req := &api.CompleteWorkflowTaskRequest{LeaseToken: t.LeaseToken, TaskNumber: t.TaskNumber, Commands: env.commands}
@@ -460,7 +653,7 @@ func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequ
 			req.SeenSignals = append(req.SeenSignals, sg.ID)
 		}
 	}
-	return req, nil
+	return req
 }
 
 // closeCommand is the command that closes the run after the workflow function returned.
@@ -519,7 +712,12 @@ func (w *Worker) runActivityTask(t *api.ActivityTask) {
 	}
 	state := &activityState{prev: t.Heartbeat, info: ActivityInfo{WorkflowID: t.WorkflowID, RunID: t.RunID,
 		WorkflowType: t.WorkflowType, Name: t.Name, Attempt: t.Attempt, IdempotencyKey: t.IdempotencyKey}}
-	ctx, cancel := context.WithCancelCause(context.WithValue(w.actCtx, activityKey{}, state))
+	_, span := tracer().Start(withTraceParent(bg, t.TraceParent), "sutra.Activity "+t.Name, trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("sutra.workflow_id", t.WorkflowID), attribute.String("sutra.run_id", t.RunID),
+			attribute.Int("sutra.seq", t.Seq), attribute.Int("sutra.attempt", t.Attempt)))
+	defer span.End()
+	bg = trace.ContextWithSpan(bg, span) // result calls carry the activity's span
+	ctx, cancel := context.WithCancelCause(trace.ContextWithSpan(context.WithValue(w.actCtx, activityKey{}, state), span))
 	defer cancel(nil)
 	if t.Deadline != nil {
 		state.info.Deadline = *t.Deadline
@@ -572,6 +770,7 @@ func (w *Worker) runActivityTask(t *api.ActivityTask) {
 		return
 	}
 	if err != nil {
+		tracingError(span, err)
 		failure := toAPIError(err)
 		if t.Deadline != nil && !time.Now().Before(*t.Deadline) && errors.Is(err, context.DeadlineExceeded) {
 			// The attempt ran out of time; report it as the timeout it is, so retry rules and
@@ -659,4 +858,11 @@ func (w *Worker) finishActivity(ctx context.Context, t *api.ActivityTask, out js
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func tracingError(span trace.Span, err error) {
+	if err != nil && span.IsRecording() {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
 }

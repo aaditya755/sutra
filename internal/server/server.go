@@ -31,9 +31,13 @@ import (
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/internal/supervisor"
 	"github.com/debrajrout/sutra/internal/timers"
+	"github.com/debrajrout/sutra/internal/tracing"
 	"github.com/debrajrout/sutra/internal/ui"
 	"github.com/debrajrout/sutra/internal/usage"
 )
+
+// Version is the server version for traces (set by cmd/sutra).
+var Version = "dev"
 
 // stallFor is the stall limit of a loop that wakes every interval: 3 minutes, or three
 // intervals when the interval is configured longer, so a slow tick is never "stuck".
@@ -107,8 +111,28 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Warn("SUTRA_GCS_BUCKET is not set: all payloads stay in Postgres (fine for dev, not for production)")
 	}
 	db.History = store.HistoryOptions{Off: cfg.HistoryOff, MaxAttemptEvents: cfg.HistoryMaxAttemptEvents}
+	if cfg.StickyOn {
+		db.StickyTimeout = cfg.StickyTimeout
+		metrics.StickyEnabled.Set(1)
+		log.Info("sticky workers on", "timeout", cfg.StickyTimeout)
+	}
 	eng := &engine.Engine{DB: db, Log: log, WorkflowTaskLease: cfg.WorkflowTaskLease, Payloads: payloads,
-		UsageFlushInterval: cfg.UsageFlushInterval, Limits: &limits.Limiter{DB: db, CacheTTL: cfg.LimitsCacheTTL}}
+		UsageFlushInterval: cfg.UsageFlushInterval, Limits: &limits.Limiter{DB: db, CacheTTL: cfg.LimitsCacheTTL},
+		PayloadConcurrency: cfg.PayloadConcurrency, Sticky: cfg.StickyOn}
+	if cfg.TracingOn {
+		shutdownTracing, err := tracing.Setup(ctx, Version, log)
+		if err != nil {
+			stopHTTP()
+			return fmt.Errorf("tracing: %w", err)
+		}
+		defer func() {
+			tctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := shutdownTracing(tctx); err != nil {
+				log.Warn("flushing spans at shutdown failed", "error", err)
+			}
+		}()
+	}
 	m := matcher.New(db.Pool, log)
 	checker := &auth.Checker{DB: db, Off: cfg.AuthOff, CacheTTL: cfg.AuthCacheTTL}
 	if cfg.AuthOff {

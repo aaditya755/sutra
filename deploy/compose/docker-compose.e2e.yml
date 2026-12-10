@@ -22,6 +22,16 @@ services:
       SUTRA_HISTORY_MAX_ATTEMPT_EVENTS: "5"
       SUTRA_USAGE_FLUSH_INTERVAL: 1s
       SUTRA_STORAGE_INTERVAL: 3s
+      # Sticky workers on in e2e (the whole suite runs with them); E2E_STICKY=off runs
+      # it with them off. Short timeout so fallback cases run fast.
+      SUTRA_STICKY: ${E2E_STICKY:-on}
+      SUTRA_STICKY_TIMEOUT: 2s
+      SUTRA_PAYLOAD_CONCURRENCY: ${E2E_PAYLOAD_CONCURRENCY:-16}
+      # Tracing on, sent to jaeger (profile "tracing"; start it for TestTR*). When jaeger
+      # is not running, spans are dropped and counted; nothing else changes.
+      SUTRA_TRACING: ${E2E_TRACING:-on}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_BSP_SCHEDULE_DELAY: "200"
   sutra-2: *e2e
 
   # A third server used only by the supervision tests (test/e2e/supervision_test.go):

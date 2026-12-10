@@ -19,7 +19,9 @@ import (
 // from Postgres (one consistent snapshot) and archived runs from their archive file
 // in GCS. runID "" = the newest run of the workflow ID (live first, then archived).
 // Payloads are resolved, so the document stands on its own.
-func (e *Engine) ExportHistory(ctx context.Context, ns, workflowID, runID string) (*api.HistoryDocument, error) {
+//
+// withInputs keeps step inputs (resolved) for the replay checker's input check.
+func (e *Engine) ExportHistory(ctx context.Context, ns, workflowID, runID string, withInputs bool) (*api.HistoryDocument, error) {
 	var id *uuid.UUID
 	if runID != "" {
 		parsed, err := uuid.Parse(runID)
@@ -33,22 +35,24 @@ func (e *Engine) ExportHistory(ctx context.Context, ns, workflowID, runID string
 	run, steps, signals, err := e.DB.HistorySnapshot(ctx, ns, workflowID, id)
 	switch {
 	case err == nil:
-		doc.Source, doc.Run = api.HistorySourceLive, run.API()
-		if err := e.ResolveRun(ctx, &doc.Run); err != nil {
-			return nil, err
-		}
+		doc.Source, doc.Run, doc.Inputs = api.HistorySourceLive, run.API(), withInputs
 		for i := range steps {
 			st := steps[i].API()
-			if st.Output, err = e.get(ctx, st.Output); err != nil {
-				return nil, err
+			if !withInputs {
+				st.Input = nil
 			}
 			doc.Steps = append(doc.Steps, st)
 		}
-		for _, s := range signals {
-			if s.Payload, err = e.get(ctx, s.Payload); err != nil {
-				return nil, err
-			}
-			doc.Signals = append(doc.Signals, s)
+		doc.Signals = append(doc.Signals, signals...)
+		items := []*[]byte{(*[]byte)(&doc.Run.Input), (*[]byte)(&doc.Run.Result), (*[]byte)(&doc.Run.State)}
+		for i := range doc.Steps {
+			items = append(items, (*[]byte)(&doc.Steps[i].Input), (*[]byte)(&doc.Steps[i].Output))
+		}
+		for i := range doc.Signals {
+			items = append(items, (*[]byte)(&doc.Signals[i].Payload))
+		}
+		if err := e.getAll(ctx, items); err != nil {
+			return nil, err
 		}
 		return doc, nil
 	case !errors.Is(err, store.ErrNotFound):
@@ -67,9 +71,12 @@ func (e *Engine) ExportHistory(ctx context.Context, ns, workflowID, runID string
 	if archived.Run.WorkflowID != workflowID || (id != nil && archived.Run.RunID != id.String()) {
 		return nil, fmt.Errorf("archive %s does not hold run %s of %q", object, runID, workflowID)
 	}
-	doc.Source, doc.Run = api.HistorySourceArchive, archived.Run
+	doc.Source, doc.Run, doc.Inputs = api.HistorySourceArchive, archived.Run, withInputs
 	for _, st := range archived.Steps {
-		st.Input, st.Heartbeat, st.ActivityOptions = nil, nil, nil // replay never reads them
+		st.Heartbeat, st.ActivityOptions = nil, nil // replay never reads them
+		if !withInputs {
+			st.Input = nil
+		}
 		doc.Steps = append(doc.Steps, st)
 	}
 	doc.Signals = append(doc.Signals, archived.Signals...)

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -42,6 +43,26 @@ type TaskRow struct {
 	LeaseOwner       string
 	ClaimedAt        *time.Time
 	LastWorker       string
+
+	// Set by ClaimWorkflowTask only (sticky workers):
+	StickyClaim bool   // claimed by the worker cache it was routed to
+	StickyPrev  string // the worker cache it was routed to ("" = none)
+}
+
+// stickyKind is the notify kind that wakes only the polls of one worker cache.
+func stickyKind(stickyID string) string { return "workflow~" + stickyID }
+
+// StickyNotifyKey is the matcher key a sticky worker's workflow poll also waits on.
+func StickyNotifyKey(ns, queue, stickyID string) string {
+	return notifyKey(ns, queue, stickyKind(stickyID))
+}
+
+// notifySticky wakes the owner's poll now, and every poll of the queue when the
+// sticky timeout ends (readyMS), so another worker takes the task if the owner did not.
+func (t *Tx) notifySticky(ctx context.Context, ns, queue, stickyID string, readyMS int64) error {
+	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, $2), pg_notify($1, $3)`, NotifyChannel,
+		notifyKey(ns, queue, stickyKind(stickyID)), notifyKey(ns, queue, "workflow")+"|"+strconv.FormatInt(readyMS, 10))
+	return err
 }
 
 const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline,
@@ -80,10 +101,36 @@ func (t *Tx) LockLeasedTask(ctx context.Context, ns string, taskID int64, token 
 // EnqueueWorkflowTask makes sure the run has a workflow task. If one is already
 // leased by a worker, it is flagged to run again once that worker finishes.
 func (t *Tx) EnqueueWorkflowTask(ctx context.Context, ns, queue string, runID uuid.UUID) error {
+	if t.db.StickyTimeout > 0 {
+		return t.enqueueWorkflowTaskSticky(ctx, ns, queue, runID)
+	}
 	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id) VALUES ($1, $2, 'workflow', $3)
 		ON CONFLICT (run_id) WHERE kind = 'workflow'
 		DO UPDATE SET rerun = tasks.rerun OR tasks.lease_token IS NOT NULL`, ns, queue, runID); err != nil {
 		return err
+	}
+	return t.notify(ctx, ns, queue, "workflow")
+}
+
+// enqueueWorkflowTaskSticky is EnqueueWorkflowTask with sticky workers on: a new task
+// of a run that a worker cache holds (runs.sticky_worker) is routed to that worker
+// until the sticky timeout; any worker may take it after that.
+func (t *Tx) enqueueWorkflowTaskSticky(ctx context.Context, ns, queue string, runID uuid.UUID) error {
+	var sticky *string
+	var readyMS int64
+	if err := t.tx.QueryRow(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, ready_at, sticky_worker, sticky_ready_at)
+		SELECT $1, $2, 'workflow', $3,
+			CASE WHEN r.sticky_worker IS NULL THEN now() ELSE now() + ($4 * interval '1 millisecond') END,
+			r.sticky_worker, CASE WHEN r.sticky_worker IS NULL THEN NULL ELSE now() END
+		FROM (SELECT 1) one LEFT JOIN runs r ON r.run_id = $3
+		ON CONFLICT (run_id) WHERE kind = 'workflow'
+		DO UPDATE SET rerun = tasks.rerun OR tasks.lease_token IS NOT NULL
+		RETURNING CASE WHEN tasks.lease_token IS NULL THEN tasks.sticky_worker END, ceil(extract(epoch FROM tasks.ready_at) * 1000)::bigint`,
+		ns, queue, runID, t.db.StickyTimeout.Milliseconds()).Scan(&sticky, &readyMS); err != nil {
+		return err
+	}
+	if sticky != nil {
+		return t.notifySticky(ctx, ns, queue, *sticky, readyMS)
 	}
 	return t.notify(ctx, ns, queue, "workflow")
 }
@@ -108,7 +155,49 @@ func (t *Tx) EnqueueWorkflowTasks(ctx context.Context, runs []*RunRow) error {
 		nss, queues, ids = append(nss, r.NS), append(queues, r.Queue), append(ids, r.RunID)
 		keys[notifyKey(r.NS, r.Queue, "workflow")] = true
 	}
-	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id)
+	if t.db.StickyTimeout > 0 {
+		// Same as below, but runs a worker cache holds are routed to it (see
+		// enqueueWorkflowTaskSticky); those wake the owner and, at the timeout, the queue.
+		rows, err := t.tx.Query(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, ready_at, sticky_worker, sticky_ready_at)
+			SELECT x.ns, x.queue, 'workflow', x.run_id,
+				CASE WHEN r.sticky_worker IS NULL THEN now() ELSE now() + ($4 * interval '1 millisecond') END,
+				r.sticky_worker, CASE WHEN r.sticky_worker IS NULL THEN NULL ELSE now() END
+			FROM unnest($1::text[], $2::text[], $3::uuid[]) AS x(ns, queue, run_id) LEFT JOIN runs r ON r.run_id = x.run_id
+			ORDER BY x.run_id
+			ON CONFLICT (run_id) WHERE kind = 'workflow'
+			DO UPDATE SET rerun = tasks.rerun OR tasks.lease_token IS NOT NULL
+			RETURNING tasks.ns, tasks.queue, CASE WHEN tasks.lease_token IS NULL THEN tasks.sticky_worker END,
+				ceil(extract(epoch FROM tasks.ready_at) * 1000)::bigint`, nss, queues, ids, t.db.StickyTimeout.Milliseconds())
+		if err != nil {
+			return err
+		}
+		type stickyWake struct {
+			ns, queue, id string
+			ms            int64
+		}
+		var wakes []stickyWake
+		for rows.Next() {
+			var w stickyWake
+			var id *string
+			if err := rows.Scan(&w.ns, &w.queue, &id, &w.ms); err != nil {
+				rows.Close()
+				return err
+			}
+			if id != nil {
+				w.id = *id
+				wakes = append(wakes, w)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, w := range wakes {
+			if err := t.notifySticky(ctx, w.ns, w.queue, w.id, w.ms); err != nil {
+				return err
+			}
+		}
+	} else if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id)
 		SELECT x.ns, x.queue, 'workflow', x.run_id FROM unnest($1::text[], $2::text[], $3::uuid[]) AS x(ns, queue, run_id)
 		ORDER BY x.run_id
 		ON CONFLICT (run_id) WHERE kind = 'workflow'
@@ -128,6 +217,28 @@ func (t *Tx) EnqueueWorkflowTasks(ctx context.Context, runs []*RunRow) error {
 // The rerun flag is read from the row (not task), because commands applied in this
 // same transaction may have set it (e.g. a child that failed to start wakes its parent).
 func (t *Tx) FinishWorkflowTask(ctx context.Context, task *TaskRow) error {
+	if t.db.StickyTimeout > 0 {
+		// Sticky workers on: the next task goes to the worker cache that now holds the
+		// run (set by FinishTaskBookkeeping in this transaction), if any.
+		var sticky *string
+		var readyMS int64
+		err := t.tx.QueryRow(ctx, `UPDATE tasks t SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
+			rerun = false, attempt = 1, sticky_worker = r.sticky_worker,
+			sticky_ready_at = CASE WHEN r.sticky_worker IS NULL THEN NULL ELSE now() END,
+			ready_at = CASE WHEN r.sticky_worker IS NULL THEN now() ELSE now() + ($2 * interval '1 millisecond') END
+			FROM runs r WHERE t.id = $1 AND t.rerun AND r.run_id = t.run_id
+			RETURNING t.sticky_worker, ceil(extract(epoch FROM t.ready_at) * 1000)::bigint`, task.ID, t.db.StickyTimeout.Milliseconds()).Scan(&sticky, &readyMS)
+		switch {
+		case err == nil && sticky != nil:
+			return t.notifySticky(ctx, task.NS, task.Queue, *sticky, readyMS)
+		case err == nil:
+			return t.notify(ctx, task.NS, task.Queue, "workflow")
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		_, err = t.tx.Exec(ctx, `DELETE FROM tasks WHERE id = $1`, task.ID)
+		return err
+	}
 	tag, err := t.tx.Exec(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
 		rerun = false, attempt = 1, ready_at = now() WHERE id = $1 AND rerun`, task.ID)
 	if err != nil {
@@ -148,7 +259,10 @@ func (t *Tx) RequeueTask(ctx context.Context, task *TaskRow, delay time.Duration
 		inc = 1
 	}
 	var readyMS int64
+	// A requeued workflow task (failed, lease lost, released) is never sticky: the
+	// worker that had the run cached may be the reason it failed.
 	if err := t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
+		sticky_worker = NULL, sticky_ready_at = NULL,
 		attempt_deadline = NULL, attempt = attempt + $2, ready_at = now() + ($3 * interval '1 millisecond'),
 		last_attempt_at = CASE WHEN $2 > 0 THEN now() ELSE last_attempt_at END
 		WHERE id = $1 RETURNING ceil(extract(epoch FROM ready_at) * 1000)::bigint`, task.ID, inc, delay.Milliseconds()).Scan(&readyMS); err != nil {
@@ -172,12 +286,47 @@ func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
 // ---- claiming (used by long polls) ----
 
 // ClaimWorkflowTask leases the oldest ready workflow task on a queue, or returns ErrNotFound.
-func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker string, lease time.Duration) (*TaskRow, error) {
-	return scanTask(db.Pool.QueryRow(ctx, `UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $3,
-			lease_expires_at = now() + ($4 * interval '1 millisecond'), claimed_at = now(), last_worker = $3
-		WHERE id = (SELECT id FROM tasks WHERE ns = $1 AND queue = $2 AND kind = 'workflow'
-			AND lease_token IS NULL AND ready_at <= now() ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+taskCols, ns, queue, worker, lease.Milliseconds()))
+// stickyID (sticky workers, "" = none): first take a task routed to this worker cache,
+// even before its sticky timeout; tasks routed to other caches wait for their timeout
+// (their ready_at is pushed out by it). Claiming clears the routing.
+func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID string, lease time.Duration) (*TaskRow, error) {
+	const claim = `UPDATE tasks t SET lease_token = gen_random_uuid(), lease_owner = $3,
+			lease_expires_at = now() + ($4 * interval '1 millisecond'), claimed_at = now(), last_worker = $3,
+			ready_at = coalesce(t.sticky_ready_at, t.ready_at), sticky_worker = NULL, sticky_ready_at = NULL
+		FROM c WHERE t.id = c.cid
+		RETURNING ` + taskCols + `, coalesce(c.prev, '')`
+	if stickyID != "" {
+		task, err := scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks
+			WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND sticky_worker = $5 AND lease_token IS NULL
+			AND sticky_ready_at <= now() ORDER BY sticky_ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim,
+			ns, queue, worker, lease.Milliseconds(), stickyID))
+		if err == nil {
+			task.StickyClaim = true
+			return task, nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+	return scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks
+		WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND lease_token IS NULL AND ready_at <= now()
+		ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim, ns, queue, worker, lease.Milliseconds()))
+}
+
+func scanClaimed(row pgx.Row) (*TaskRow, error) {
+	var t TaskRow
+	if err := row.Scan(&t.ID, &t.NS, &t.Queue, &t.Kind, &t.RunID, &t.Seq, &t.Attempt, &t.Rerun,
+		&t.LeaseToken, &t.LeaseExpiresAt, &t.AttemptDeadline, &t.HeartbeatMS, &t.ScheduleDeadline,
+		&t.ReadyAt, &t.LeaseOwner, &t.ClaimedAt, &t.LastWorker, &t.StickyPrev); err != nil {
+		return nil, notFound(err)
+	}
+	return &t, nil
+}
+
+// LeasedWorkflowTask returns a workflow task only while the caller's lease is live
+// (no lock: for reads such as staging payloads or loading the full journal).
+func (db *DB) LeasedWorkflowTask(ctx context.Context, ns string, taskID int64, token uuid.UUID) (*TaskRow, error) {
+	return scanTask(db.Pool.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks WHERE id = $1 AND ns = $2 AND lease_token = $3
+		AND kind = 'workflow' AND lease_expires_at > clock_timestamp()`, taskID, ns, token))
 }
 
 // ClaimedActivity is an activity task plus what the worker needs to run it.
@@ -189,6 +338,7 @@ type ClaimedActivity struct {
 	Input        []byte
 	Heartbeat    []byte
 	Options      api.ActivityOptions
+	TraceCtx     string // W3C traceparent stored with the step (tracing on)
 }
 
 // DefaultStartToClose is used when an activity sets neither start-to-close nor a heartbeat timeout.
@@ -219,9 +369,9 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 		}
 		c := ClaimedActivity{}
 		var optsJSON []byte
-		if err := t.tx.QueryRow(ctx, `SELECT s.name, s.input, s.heartbeat, s.options, r.workflow_id, r.workflow_type
+		if err := t.tx.QueryRow(ctx, `SELECT s.name, s.input, s.heartbeat, s.options, r.workflow_id, r.workflow_type, coalesce(s.trace_ctx, '')
 			FROM steps s JOIN runs r USING (run_id) WHERE s.run_id = $1 AND s.seq = $2`, runID, seq).
-			Scan(&c.Name, &c.Input, &c.Heartbeat, &optsJSON, &c.WorkflowID, &c.WorkflowType); err != nil {
+			Scan(&c.Name, &c.Input, &c.Heartbeat, &optsJSON, &c.WorkflowID, &c.WorkflowType, &c.TraceCtx); err != nil {
 			return err
 		}
 		_ = json.Unmarshal(optsJSON, &c.Options)
@@ -480,3 +630,35 @@ func collectUUIDs(rows pgx.Rows, err error) ([]uuid.UUID, error) {
 	}
 	return out, rows.Err()
 }
+
+// TableStat is pg_stat_user_tables for one hot table (autovacuum health, 0019).
+type TableStat struct {
+	Table              string
+	Live, Dead         int64
+	SinceAutovacuumSec float64 // -1 = never vacuumed since stats reset
+}
+
+// HotTableStats reads live/dead tuples and the last (auto)vacuum of the tables
+// migration 0019 tunes. Cheap: a statistics view, no table scan.
+func (db *DB) HotTableStats(ctx context.Context) ([]TableStat, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT relname, n_live_tup, n_dead_tup,
+		coalesce(extract(epoch FROM now() - greatest(last_autovacuum, last_vacuum)), -1)::float8
+		FROM pg_stat_user_tables WHERE schemaname = current_schema() AND relname = ANY($1)`, HotTables)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TableStat
+	for rows.Next() {
+		var s TableStat
+		if err := rows.Scan(&s.Table, &s.Live, &s.Dead, &s.SinceAutovacuumSec); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// HotTables are the tables with per-table autovacuum settings (migration 0019).
+var HotTables = []string{"tasks", "runs", "steps", "signals", "run_events", "workflow_request_receipts", "payload_refs",
+	"usage_daily", "namespace_storage", "namespace_open_runs", "namespace_start_buckets"}

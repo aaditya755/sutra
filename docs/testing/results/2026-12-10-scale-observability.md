@@ -1,0 +1,134 @@
+# Scale and observability: test results (2026-12-10)
+
+Branch `feat/scale-and-observability`. Laptop, Docker stack: 2 server replicas + nginx + Postgres 17 + fake GCS. All numbers are from this laptop; real GCS and Cloud SQL were not used.
+
+What was built (details in the linked docs):
+
+| Item | Default | Doc |
+|---|---|---|
+| Big fan-outs: staged payloads, parallel GCS transfers | on (SDK stages only completions over 4 MiB) | [payloads-and-gcs.md](../../concepts/payloads-and-gcs.md#big-fan-outs), [0008](../../decisions/0008-staged-payloads-for-big-fan-outs.md) |
+| Sticky workers | **off** (`SUTRA_STICKY=off`, `StickyCacheSize=0`) | [sticky-workers.md](../../concepts/sticky-workers.md), [0009](../../decisions/0009-sticky-workers.md) |
+| Autovacuum settings (migration 0019) | on (migration) | [database.md](../../reference/database.md#autovacuum-migration-0019) |
+| OpenTelemetry tracing | **off** (`SUTRA_TRACING=off`) | [tracing.md](../../concepts/tracing.md), [0010](../../decisions/0010-opentelemetry-tracing-off-by-default.md) |
+| Replay checker compares inputs | on in the Replayer only (`IgnoreInputs` turns it off); never in live workers | [replay-testing.md](../../guides/replay-testing.md#inputs), [0011](../../decisions/0011-replay-checker-compares-inputs.md) |
+| Restore drill | script, run by hand | [restore-runbook.md](../../guides/restore-runbook.md#restore-drill) |
+
+## Test counts
+
+| Suite | Result |
+|---|---|
+| Root unit + real-Postgres tests, `-race`, packages in parallel, one shared DB, run 1 | 133 PASS, 0 FAIL, 1 SKIP (`TestSearchSpeedOnBigTable`, opt-in) |
+| Same, run 2 | 133 PASS, 0 FAIL, 1 SKIP |
+| SDK tests, `-race`, run 1 / run 2 | 125 PASS, 0 FAIL, 0 SKIP (both runs) |
+| Docker e2e, sticky **on**, tracing **on** (the e2e default now) | **112 PASS, 0 FAIL, 3 SKIP** (before: 102 / 0 / 3) |
+| Docker e2e, sticky **off**, tracing **off** (`E2E_STICKY=off E2E_TRACING=off`, the production default) | 108 PASS, 0 FAIL, 7 SKIP (the 3 old skips + SK1–SK3 and TR1, which need the features on) |
+| promtool `check rules` / `test rules` (deployment) | 29 rules OK; 9 rule tests pass |
+
+Counts include subtests (`--- PASS` lines in `-v` output).
+
+New tests:
+
+- **SDK:** `TestStickyCachedRunMatchesFullReplay` (60 random histories with parallel branches, selector, cancel, versions, tags, state, child, signals: every cached task's completion must equal a full replay), `TestStickyTakeForRules`, `TestStickyEvictionClosesCoroutines`, staging tests (bounded concurrency, first error changes nothing, small completions untouched, old server fallback), JSON diff and input-check tests, `TestTraceparentHeader`, `BenchmarkTracingOff`.
+- **Real Postgres:** `TestStickyRoutingDB` (owner first, others after the timeout, requeue/task error clears it, rerun routed to the new owner), `TestStickyClaimRaceDB` (12 workers, 200 tasks, each claimed exactly once), `TestAutovacuumMigrationDoesNotBlockWritesDB`, `internal/payload` parallel tests and `BenchmarkPutAllLatency`.
+- **e2e:** SC1 (2,000 x 20 KB in one task), SC2 (staged-ref edge cases: wrong lease 409, over limit 413, other namespace / old date / not a payload / `..` path / both forms 400, refused completion writes nothing, staging after completion 409), SC3 (staged then crashed: retried once, crashed attempt's objects unreferenced), SK1 (cache used), SK2 (owner killed: fallback after ~2s), SK3 (two workers, cache of 3, continue-as-new, signals, 30 runs), SK4 (worker without cache on a sticky server), TR1 (one connected trace over client, server and worker), RI1 (export with inputs, diff, `-no-inputs`, CLI), PR1 (real point-in-time restore drill).
+
+Mutation checks (each made the named test fail, then was reverted):
+
+| Mutation | Caught by |
+|---|---|
+| sticky: drop new signals in `applyPartial` | `TestStickyCachedRunMatchesFullReplay` |
+| sticky: do not merge new steps into the cached journal | `TestStickyCachedRunMatchesFullReplay` |
+| store: sticky task ready at once (no timeout) | `TestStickyRoutingDB` ("another worker took a sticky task before the timeout") |
+| store: sticky claim without row locking (`FOR UPDATE SKIP LOCKED` removed) | `TestStickyClaimRaceDB` (211 claims of 200, 106–110 twice) |
+| migration 0019 taking `SHARE ROW EXCLUSIVE` | `TestAutovacuumMigrationDoesNotBlockWritesDB` (lock timeout x3) |
+| store: `RequeueTask` not clearing sticky columns | not caught: equivalent mutation (claiming already clears them); kept as defence in depth |
+
+## Load tests
+
+### L19 (new): 2,000 activities with 70 KB inputs in one workflow task (about 140 MB)
+
+| Case | Result |
+|---|---|
+| before: staging off (old SDK behaviour) | the completion is refused as too large; run stuck, 0 steps after 40s |
+| staging, 1 upload request at a time | PASS: 2,000 steps, task start → commit 6.19s, run 14.1s |
+| staging, 4 at a time (default) | PASS: task start → commit 5.90s, run 14.2s |
+
+e2e SC1: 2,000 x 20 KB scheduled in one task in ~4s, done in 9.4s, 2,000 refs registered in `payload_refs`.
+
+### Parallel GCS uploads (server, `SUTRA_PAYLOAD_CONCURRENCY`)
+
+- **L18 re-run** (5,000 activities, 1.1 KB inputs, every input a GCS ref, lease 60s). Fresh fake GCS each time: concurrency 16 → task start → commit **8.27s** (main before this work: 8.24s); concurrency 1 → 12.82s. Repeated runs on a filling bucket gave 13–16s for both settings: the fake GCS in Docker handles writes one at a time and slows as the bucket grows, so it cannot show the parallel gain.
+- **Latency model** (`BenchmarkPutAllLatency`, 500 uploads, 15 ms per upload like real GCS): concurrency 1 = 7.96s, 4 = 1.99s, 16 = **0.51s** (15.5x faster).
+- Real GCS was not measured (pending a dev run).
+
+### L20 (new): replay cost, 20 runs x 300 sequential activities (6,020 workflow tasks)
+
+| | wall | worker replay time | per task | task start → commit p50 / p99 |
+|---|---|---|---|---|
+| sticky off | 12.2s | 2.32s | 0.385 ms | 5.5 / 16.7 ms |
+| sticky on | **8.1s** | **0.10s** | **0.017 ms** | 4.5 / 17.0 ms |
+
+With the cache, 6,000 of 6,020 tasks ran from the cache (20 full replays: each run's first task). Replay time per task no longer grows with history length.
+
+### L1 re-runs (3,000 short workflows, 4 workers)
+
+| Setting | throughput | p50 / p99 start → done |
+|---|---|---|
+| main before this work | 245 wf/s | 5.93 / 7.06s |
+| this branch, sticky off, tracing off (3 runs) | 212, 272, 260 wf/s | 7.90 / 8.98, 7.21 / 8.06, 6.90 / 7.97s |
+| sticky on vs off, alternating (4 runs) | on 211, 197; off 207, 231 | on 4.95 / 7.00, 5.91 / 8.86; off 8.69 / 9.81, 7.90 / 9.04s |
+| sticky on: hits / fallbacks | 9,000 hits, 0 fallbacks, 0 full fetches | |
+
+No measurable throughput change from this work; laptop noise between runs is about ±15%. Short workflows gain little from sticky workers (3 short tasks each).
+
+### L22 (new): tracing overhead (L1, servers restarted between)
+
+| Servers | throughput | p50 / p99 |
+|---|---|---|
+| `SUTRA_TRACING=off` | 200 wf/s | 6.09 / 10.07s |
+| `SUTRA_TRACING=on`, every span sampled, sent to jaeger on the same laptop | 161 wf/s (-20%) | 8.52 / 11.77s |
+
+Off costs nothing measurable (L1 above). The SDK with no tracer provider: ~100 ns and 3 allocations per span (`BenchmarkTracingOff`). With tracing on, sample in production (`OTEL_TRACES_SAMPLER=parentbased_traceidratio`, `OTEL_TRACES_SAMPLER_ARG=0.05`); 100% sampling on a laptop is the worst case.
+
+### L21 (new): autovacuum under churn (5,000 short workflows per phase, 70s after for one autovacuum round)
+
+| Table | defaults: dead peak → after, autovacuum runs | 0019: dead peak → after, autovacuum runs |
+|---|---|---|
+| tasks | 70,000 → 0, 1 | **46,548** → 0, 2 |
+| runs | 7,388 → 7,388, 0 | 8,426 → **0**, 1 |
+| steps | 10,122 → 10,122, 0 | 10,627 → 10,627, 0 (below 5% of 312k) |
+| namespace_open_runs | 1,718 → 0, 1 | 1,513 → 0, 2 |
+| usage_daily | 227 → 147, 1 | 230 → 115, 1 |
+
+The `tasks` table size did not change (28 MB for ~1,800 live rows; plain vacuum does not shrink a file). The tables are small on a laptop, so the effect is modest here; the server-wide `autovacuum_naptime` (60s) limits how often any table is visited. That is a Cloud SQL flag, not changed in this work.
+
+Migration 0019 with 16 writers and a long open writing transaction: applied in **16 ms**, slowest write 56 ms, 3,291 writes during the test.
+
+### L16, L17 re-runs
+
+- L16 (limit check on the start path): sequential p50 1.27 / 1.31 / 1.25 ms (main: 1.22 / 1.29 / 1.21), 64 callers 2,060–2,438 starts/s (main: 2,056–2,784). Same within noise.
+- L17 (mixed load with both servers killed): PASS, 0 counter drift, 0 errors.
+
+## Restore drill in Docker (e2e PR1)
+
+Source Postgres with WAL archiving and a base backup. Runs with GCS refs; payload cleanup in `on` mode (grace 40s) before and after the target time T. After T: 20 runs deleted, 10 added, cleanup kept passing. A second Postgres restored from base backup + WAL to T in 0.7s. `scripts/restore-drill.sh`: **30 references, 30 objects, 0 missing**. Control: with a 1s grace, the cleanup deleted the after-T orphans and the same drill exited 1 with exactly the 20 deleted runs' objects missing.
+
+## Known limits
+
+- **Sticky:** when a worker dies, each of its cached runs waits one sticky timeout (default 5s) on its next task. A cached run holds its paused goroutines in the worker's memory (bounded by `StickyCacheSize`).
+- **Staging:** the completion carries the size of each staged payload as the worker reports it; usage and storage counters trust that number (the bytes were already counted as offloaded at staging time).
+- **Staging:** objects staged by a crashed attempt stay in the bucket until the payload cleanup deletes them (only when cleanup is on).
+- **Parallel uploads:** speed-up proven only with a latency model; the fake GCS serializes writes. Measure on real GCS (dev) before relying on numbers.
+- **Tracing:** spans are per HTTP request; long polls have no span; there are no spans for background loops (timers, reaper, archiver).
+- **Autovacuum:** `autovacuum_naptime` is server-wide; per-table settings cannot make a table be visited more often than that.
+- **Restore drill:** proven in Docker only. Dev drill steps are in the runbook; not run on dev.
+
+## How to run
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.e2e.yml up -d --build --wait
+docker compose -f deploy/compose/docker-compose.yml --profile tracing up -d jaeger
+go test -tags e2e -count=1 -v ./test/e2e/                      # sticky + tracing on
+E2E_STICKY=off E2E_TRACING=off docker compose ... up -d --wait   # then the suite again
+go run ./test/load -scenario L19,L20,L21 && go run ./test/load -scenario L22
+```

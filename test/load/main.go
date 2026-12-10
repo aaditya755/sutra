@@ -28,7 +28,7 @@ import (
 )
 
 var (
-	scenario = flag.String("scenario", "all", "comma list of L1..L18, B1..B4, C, or all (every L except L9)")
+	scenario = flag.String("scenario", "all", "comma list of L1..L22, B1..B4, C, or all (every L except L9)")
 	n        = flag.Int("n", 5000, "workflows for L1/L4")
 	timers   = flag.Int("timers", 20000, "sleeping workflows for L2")
 	workers  = flag.Int("workers", 4, "worker processes")
@@ -92,7 +92,7 @@ func main() {
 	}
 	run := func(name string, fn func(context.Context) bool) {
 		// "all" is L1–L8. The long capacity scenarios (C, L9) run only when named.
-		if (want["all"] && strings.HasPrefix(name, "L") && name != "L9") || want[name] {
+		if (want["all"] && strings.HasPrefix(name, "L") && name != "L9" && name != "L22") || want[name] {
 			fmt.Printf("\n=== %s ===\n", name)
 			if !fn(ctx) {
 				ok = false
@@ -116,6 +116,10 @@ func main() {
 	run("L16", l16)
 	run("L17", l17)
 	run("L18", l18) // payload reference fan-out (payload_fanout.go)
+	run("L19", l19) // big fan-out with staged payloads (scale.go)
+	run("L20", l20) // sticky workers: replay cost (scale.go)
+	run("L21", l21) // autovacuum under churn (scale.go)
+	run("L22", l22) // tracing overhead (scale.go)
 	run("B1", b1)
 	run("B2", b2)
 	run("B3", b3)

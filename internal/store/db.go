@@ -25,6 +25,9 @@ type DB struct {
 	Usage *UsageCounter
 	// History controls which events are written (see events.go).
 	History HistoryOptions
+	// StickyTimeout > 0 turns sticky workers on (docs/concepts/sticky-workers.md): a
+	// run's next workflow task waits this long for the worker that cached it.
+	StickyTimeout time.Duration
 }
 
 func Open(ctx context.Context, url string, maxConns int32) (*DB, error) {

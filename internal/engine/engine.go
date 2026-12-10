@@ -18,6 +18,7 @@ import (
 	"github.com/debrajrout/sutra/internal/metrics"
 	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/store"
+	"github.com/debrajrout/sutra/internal/tracing"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -53,6 +54,11 @@ type Engine struct {
 	Limits *limits.Limiter
 	// UsageFlushInterval is how often usage counts are written (shown on the usage page).
 	UsageFlushInterval time.Duration
+	// PayloadConcurrency is how many GCS uploads/downloads one request runs at once
+	// (SUTRA_PAYLOAD_CONCURRENCY; 0 = payload.DefaultConcurrency).
+	PayloadConcurrency int
+	// Sticky turns sticky workers on (SUTRA_STICKY=on; DB.StickyTimeout must be > 0 too).
+	Sticky bool
 
 	knownNS sync.Map // namespaces this replica already made sure exist
 }
@@ -77,7 +83,7 @@ const CodePayloadTooLarge = "PAYLOAD_TOO_LARGE"
 
 // put stores a payload inline or in GCS and returns what goes into Postgres.
 func (e *Engine) put(ctx context.Context, ns string, b []byte) ([]byte, error) {
-	if len(b) == 0 {
+	if len(b) == 0 || payload.IsRef(b) {
 		return b, nil
 	}
 	out, err := e.Payloads.Put(ctx, ns, b)
@@ -88,6 +94,39 @@ func (e *Engine) put(ctx context.Context, ns string, b []byte) ([]byte, error) {
 		e.DB.Usage.Add(ns, api.UsagePayloadBytesOffloaded, int64(len(b)))
 	}
 	return out, err
+}
+
+// putAll is put for many payloads at once (parallel uploads, all or nothing; see
+// payload.Store.PutAll). Staged references (already refs) are left as they are.
+func (e *Engine) putAll(ctx context.Context, ns string, items []*[]byte) error {
+	sizes := make([]int, len(items))
+	for i, it := range items {
+		if it != nil && !payload.IsRef(*it) {
+			sizes[i] = len(*it)
+		}
+	}
+	err := e.Payloads.PutAll(ctx, ns, items, e.PayloadConcurrency)
+	if errors.Is(err, payload.ErrTooLarge) {
+		return errf(CodePayloadTooLarge, "a payload is over the limit of %d bytes", e.Payloads.Max)
+	}
+	if err != nil {
+		return err
+	}
+	var offloaded int64
+	for i, it := range items {
+		if sizes[i] > 0 && payload.IsRef(*it) {
+			offloaded += int64(sizes[i])
+		}
+	}
+	if offloaded > 0 {
+		e.DB.Usage.Add(ns, api.UsagePayloadBytesOffloaded, offloaded)
+	}
+	return nil
+}
+
+// getAll is get for many stored payloads at once (parallel downloads).
+func (e *Engine) getAll(ctx context.Context, items []*[]byte) error {
+	return e.Payloads.GetAll(ctx, items, e.PayloadConcurrency)
 }
 
 // get turns a stored payload back into the real bytes.
@@ -280,6 +319,11 @@ func (e *Engine) earlierStart(ctx context.Context, ns, workflowID, requestID str
 // when its concurrency group is full.
 func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow) error {
 	run.Status = api.StatusRunning
+	if run.TraceCtx == nil {
+		if tp := tracing.TraceParent(ctx); tp != "" {
+			run.TraceCtx = &tp
+		}
+	}
 	if run.ConcurrencyKey != nil {
 		limit, running, err := tx.LockGroup(ctx, run.NS, *run.ConcurrencyKey)
 		if err != nil {

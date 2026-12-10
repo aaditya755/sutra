@@ -42,6 +42,8 @@ type RunRow struct {
 	RunTimeoutMS      *int64
 	CreatedAt         time.Time
 	ClosedAt          *time.Time
+	StickyWorker      *string // worker cache that holds the run after its last task (sticky workers)
+	TraceCtx          *string // W3C traceparent of the span that started the run (tracing on)
 }
 
 // Open reports whether the run can still change.
@@ -92,14 +94,14 @@ func (r *RunRow) API() api.Run {
 const runCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
 	input, result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
 	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
-	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms`
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx`
 
 // Search responses omit input and result. Avoid reading those potentially large
 // values from Postgres when listing runs; scanRun still sees the same columns.
 const searchRunCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
 	NULL::bytea AS input, NULL::bytea AS result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
 	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
-	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms`
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx`
 
 func scanRun(row pgx.Row) (*RunRow, error) {
 	var r RunRow
@@ -107,7 +109,7 @@ func scanRun(row pgx.Row) (*RunRow, error) {
 	if err := row.Scan(&r.RunID, &r.NS, &r.WorkflowID, &r.WorkflowType, &r.Queue, &r.Status, &r.RequestID,
 		&r.Input, &r.Result, &errJSON, &taskErrJSON, &r.TaskCount, &r.ParentRunID, &r.ParentSeq, &r.ParentClosePolicy,
 		&tagsJSON, &r.State, &versionsJSON, &r.ConcurrencyKey, &r.Priority, &r.ContinuedFrom, &r.ScheduleID, &r.CreatedAt, &r.ClosedAt,
-		&r.ScheduledFor, &r.BackfillID, &r.Deadline, &r.ExecutionDeadline, &r.RunTimeoutMS); err != nil {
+		&r.ScheduledFor, &r.BackfillID, &r.Deadline, &r.ExecutionDeadline, &r.RunTimeoutMS, &r.StickyWorker, &r.TraceCtx); err != nil {
 		return nil, notFound(err)
 	}
 	r.Error = decodeErr(errJSON)
@@ -253,13 +255,13 @@ func (t *Tx) InsertRun(ctx context.Context, r *RunRow) error {
 	// The run deadline counts from the database clock (the one clock all replicas share).
 	err := t.tx.QueryRow(ctx, `INSERT INTO runs (run_id, ns, workflow_id, workflow_type, queue, status, request_id, input,
 			parent_run_id, parent_seq, parent_close_policy, tags, concurrency_key, priority, continued_from, schedule_id,
-			scheduled_for, backfill_id, execution_deadline, run_timeout_ms, deadline)
+			scheduled_for, backfill_id, execution_deadline, run_timeout_ms, deadline, trace_ctx)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-			LEAST($19::timestamptz, now() + ($20::bigint * interval '1 millisecond')))
+			LEAST($19::timestamptz, now() + ($20::bigint * interval '1 millisecond')), $21)
 		RETURNING deadline, created_at`,
 		r.RunID, r.NS, r.WorkflowID, r.WorkflowType, r.Queue, r.Status, r.RequestID, r.Input,
 		r.ParentRunID, r.ParentSeq, r.ParentClosePolicy, tags, r.ConcurrencyKey, r.Priority, r.ContinuedFrom, r.ScheduleID,
-		r.ScheduledFor, r.BackfillID, r.ExecutionDeadline, r.RunTimeoutMS).Scan(&r.Deadline, &r.CreatedAt)
+		r.ScheduledFor, r.BackfillID, r.ExecutionDeadline, r.RunTimeoutMS, r.TraceCtx).Scan(&r.Deadline, &r.CreatedAt)
 	return err
 }
 
@@ -282,14 +284,16 @@ func (t *Tx) SetRunStatus(ctx context.Context, runID uuid.UUID, status string) e
 }
 
 func (t *Tx) SetRunTaskError(ctx context.Context, runID uuid.UUID, e *api.Error) error {
-	_, err := t.tx.Exec(ctx, `UPDATE runs SET task_error = $2, updated_at = now() WHERE run_id = $1`, runID, encodeErr(e))
+	_, err := t.tx.Exec(ctx, `UPDATE runs SET task_error = $2, sticky_worker = NULL, updated_at = now() WHERE run_id = $1`, runID, encodeErr(e))
 	return err
 }
 
 // FinishTaskBookkeeping records that workflow task n completed: the task counter,
 // which steps and signals it saw first, and the latest tags, state and versions.
-func (t *Tx) FinishTaskBookkeeping(ctx context.Context, runID uuid.UUID, n int, seenSteps []int, seenSignals []int64) error {
-	if _, err := t.tx.Exec(ctx, `UPDATE runs SET task_count = $2, task_error = NULL, updated_at = now() WHERE run_id = $1`, runID, n); err != nil {
+// stickyWorker is the worker cache that now holds the run ("" = none).
+func (t *Tx) FinishTaskBookkeeping(ctx context.Context, runID uuid.UUID, n int, seenSteps []int, seenSignals []int64, stickyWorker string) error {
+	if _, err := t.tx.Exec(ctx, `UPDATE runs SET task_count = $2, task_error = NULL, updated_at = now(), sticky_worker = nullif($3, '')
+		WHERE run_id = $1`, runID, n, stickyWorker); err != nil {
 		return err
 	}
 	if len(seenSteps) > 0 {

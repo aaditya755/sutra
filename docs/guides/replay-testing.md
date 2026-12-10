@@ -117,22 +117,45 @@ Keep the histories in the repository, so every pull request replays them.
 
 When you refresh the histories (step 1 again), review the diff. A new history that fails means the code change needs a fix, or a `GetVersion` guard (see [Versioning](../concepts/versioning-and-blocked.md)).
 
+## Inputs
+
+The replay also checks **inputs**: the data your code passes to each activity and child workflow. It compares them with the input saved in the history. This check is on by default in the replayer.
+
+If an input changed, the error names the step and the field:
+
+```text
+step 1: activity "Charge" input differs from history: $.amount: history 100, code 200
+```
+
+How the comparison works:
+
+- Inputs are compared as JSON values. These do not count as a change: key order, spaces, HTML escaping (`<` and `<`), and number spelling (`1`, `1.0`, `1e0`).
+- Numbers are compared exactly. `0.1` and `0.1000001` are different.
+- A step with no saved input is skipped.
+- Exports include the step inputs (GCS payloads are read in the export). Older files have no inputs. They still replay, and the input check skips those steps.
+- To leave the input check out of a download, use `sutra-history -no-inputs`, or `?inputs=false` on the export endpoint.
+- To turn the check off in a test, use `sutra.NewReplayerWithOptions(sutra.ReplayerOptions{IgnoreInputs: true})`.
+- To compare two saved histories, run `sutra-history -diff A.json B.json`. Add `-ignore-inputs` to skip inputs. It prints the step-by-step differences and exits with `1` when they differ.
+
+Live workers do not check inputs. A real run is `BLOCKED` only when a step's kind or name differs, as before.
+
 ## What it catches
 
 - A step that was reordered, removed, or renamed. The replay checks the **kind** (activity, timer, signal, child, and so on) and the **name** of each step, in order.
 - A new step added in the middle of a path that old runs already took.
+- An input that changed, for a step whose history has an input. See [Inputs](#inputs).
 - A workflow that now finishes differently from how the run ended (for example, the run completed but the code now fails).
 - A workflow type that has no registered code.
 
-This is the same check the server does for a live run. So the test fails in the cases where a real run would be `BLOCKED`.
+The kind and name checks are the same checks the server does for a live run. So those failures match the cases where a real run would be `BLOCKED`. The input check is stricter. The server does not do it.
 
 ## What it does not catch
 
-- **Changes to inputs.** The replay compares the kind and name of each step, not its inputs. If you reorder inputs or change an argument value, the replay passes.
+- **Input changes in steps with no saved input.** Those steps are skipped. Inputs are also not checked if you set `IgnoreInputs`.
 - **Changes the history does not record.** Anything in your code that does not make a Sutra call is not checked.
 - **Bugs that only show with new data.** A history is one past run. Keep a few varied runs in the folder.
 
-Add a unit test for the input-level behavior you care about.
+Add a unit test for the logic that builds each input.
 
 ## See also
 

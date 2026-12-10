@@ -29,7 +29,7 @@ func (db *DB) HistorySnapshot(ctx context.Context, ns, workflowID string, runID 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT `+replayCols+` FROM steps WHERE run_id = $1 ORDER BY seq`, run.RunID)
+	rows, err := tx.Query(ctx, `SELECT `+historyCols+` FROM steps WHERE run_id = $1 ORDER BY seq`, run.RunID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

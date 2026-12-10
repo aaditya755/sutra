@@ -53,6 +53,33 @@ Local testing: the Docker setup runs `fake-gcs-server`. Tests set `STORAGE_EMULA
 - Every big payload is one GCS write and one read. Many big payloads are slower than a few small ones.
 - The end-to-end tests set `SUTRA_PAYLOAD_INLINE_MAX` to 1 KB, so every test uses GCS. See [Testing](../testing/README.md).
 
+## Big fan-outs
+
+A **fan-out** is one workflow task that starts many activities at once. Its result is sent in one HTTP request. That request is limited to `SUTRA_PAYLOAD_MAX` plus 64 KB. So without help, one task could schedule only about 160 activities with 64 KB inputs.
+
+Sutra handles this in three parts.
+
+**Staging.** When the result would be bigger than `StagePayloadsOver` (default 4 MiB), the worker uploads the big payloads first. Each payload of at least `StageMinPayload` (default 16 KiB) is sent to `POST /api/v1/namespaces/{ns}/workflow-tasks/{id}/payloads`. The server stores each one and replies with a `ref` for it. Smaller payloads stay inline. Then the completion sends the refs (`input_ref`, `output_ref`) instead of the data.
+
+- Each upload request holds up to `StageBatchBytes` (default 4 MiB).
+- Up to `StageConcurrency` requests run at once (default 4).
+- The worker renews the task lease while it uploads. `StageTimeout` (default 5m) is the time limit for all of it.
+- If the server does not have the endpoint (it replies 404), the worker sends the completion the old way.
+
+**Parallel transfers.** The server runs the GCS uploads for one completion's big payloads in parallel. It also reads a task's payloads in parallel. At most `SUTRA_PAYLOAD_CONCURRENCY` (default 16, from 1 to 256) run at once. If one transfer fails, the rest are canceled and the whole request fails. Nothing is written.
+
+**Crash safety.** Staging writes no database rows. If a worker crashes after an upload, nothing points to that file. The [payload cleanup](payload-cleanup.md) deletes it after its grace period. The completion is still one transaction with a lease check. So it applies fully or not at all.
+
+The server also checks each staged ref. A ref is accepted only if:
+
+- it is a payload file of this namespace (`payloads/<ns>/<date>/<uuid>`),
+- its date is today or yesterday (UTC), and
+- the same command does not also carry the inline form.
+
+Otherwise the server replies 400. So a ref can never point to a file that is old enough for cleanup to delete. A staging error fails the whole task before the completion is sent. Nothing changes, and the task is retried after its lease runs out.
+
+Tested: 2,000 activities of 20 KB each in one task (40 MB, end-to-end test SC1). 2,000 activities of 70 KB each (140 MB, load test L19).
+
 ## See also
 
 - [Settings](../reference/settings.md): all the settings above

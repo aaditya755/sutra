@@ -28,10 +28,26 @@ import (
 // every workflow is registered.
 type Replayer struct {
 	workflows map[string]workflowDef
+	opts      ReplayerOptions
 }
 
-// NewReplayer returns an empty Replayer. Register workflows with RegisterWorkflow.
-func NewReplayer() *Replayer { return &Replayer{workflows: map[string]workflowDef{}} }
+// ReplayerOptions change what the Replayer checks.
+type ReplayerOptions struct {
+	// IgnoreInputs turns off the input check: by default the Replayer also compares the
+	// input the code passes to each activity and child workflow with the history's
+	// (as JSON values; see docs/guides/replay-testing.md#inputs). A live worker never
+	// checks inputs.
+	IgnoreInputs bool
+}
+
+// NewReplayer returns an empty Replayer that also checks inputs. Register workflows
+// with RegisterWorkflow.
+func NewReplayer() *Replayer { return NewReplayerWithOptions(ReplayerOptions{}) }
+
+// NewReplayerWithOptions returns an empty Replayer with options.
+func NewReplayerWithOptions(o ReplayerOptions) *Replayer {
+	return &Replayer{workflows: map[string]workflowDef{}, opts: o}
+}
 
 func (r *Replayer) addWorkflow(name string, def workflowDef) { r.workflows[name] = def }
 
@@ -40,6 +56,9 @@ const (
 	// ReplayMismatch: the code called a different step than the history has at that seq
 	// (the same check that makes a live run BLOCKED), or a GetVersion range no longer fits.
 	ReplayMismatch = "mismatch"
+	// ReplayInputMismatch: the code calls the same step but with a different input
+	// (Replayer only; a live run does not block on it). See ReplayerOptions.IgnoreInputs.
+	ReplayInputMismatch = "input_mismatch"
 	// ReplayExtraStep: the code made a call the history has no step for.
 	ReplayExtraStep = "extra_step"
 	// ReplayMissingStep: the history has a step the code never called.
@@ -108,10 +127,14 @@ func (r *Replayer) ReplayHistory(doc *api.HistoryDocument) error {
 		return nil // no workflow task finished yet: nothing was recorded to compare against
 	}
 	closed := historyClosed(doc.Run.Status)
-	out, failure := runReplay(def, task, closed)
+	out, failure := runReplayOpts(def, task, replayOptions{historyClosed: closed, checkInputs: !r.opts.IgnoreInputs})
 	if failure != nil {
 		if out.mismatch != nil {
-			return fail(ReplayMismatch, out.mismatch.seq, "%s", out.mismatch.msg)
+			kind := ReplayMismatch
+			if out.mismatch.input {
+				kind = ReplayInputMismatch
+			}
+			return fail(kind, out.mismatch.seq, "%s", out.mismatch.msg)
 		}
 		return fail(ReplayPanic, 0, "workflow code panicked: %s", failure.Message)
 	}

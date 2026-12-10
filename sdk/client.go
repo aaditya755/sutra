@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -106,6 +108,9 @@ func (c *Client) StartWorkflow(ctx context.Context, opts StartOptions, workflowT
 	if opts.RequestID == "" {
 		opts.RequestID = uuid.NewString()
 	}
+	ctx, span := tracer().Start(ctx, "sutra.StartWorkflow "+workflowType, trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("sutra.workflow_id", opts.ID), attribute.String("sutra.queue", opts.Queue)))
+	defer span.End()
 	var resp api.StartWorkflowResponse
 	_, err = c.t.do(ctx, http.MethodPost, c.path("/workflows"), api.StartWorkflowRequest{
 		WorkflowID: opts.ID, WorkflowType: workflowType, Queue: opts.Queue, Input: in,

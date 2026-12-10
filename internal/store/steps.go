@@ -35,6 +35,9 @@ type StepRow struct {
 	ClosedAt        *time.Time
 }
 
+// historyCols is replayCols plus step inputs (history export: the replay checker compares inputs).
+const historyCols = stepStart + `input, output, error, NULL::jsonb, attempt, NULL::bytea, ` + stepEnd
+
 func (s *StepRow) API() api.Step {
 	out := api.Step{
 		Seq: s.Seq, Kind: s.Kind, Name: s.Name, Status: s.Status,
@@ -98,6 +101,26 @@ func (db *DB) ReplaySteps(ctx context.Context, runID uuid.UUID) ([]StepRow, erro
 	return db.steps(ctx, runID, replayCols)
 }
 
+// UnseenReplaySteps is ReplaySteps for a sticky worker's partial task: only the steps
+// no workflow task has seen yet (open steps, and closed ones whose result is new).
+// The filter reads every step row of the run but transfers only these.
+func (db *DB) UnseenReplaySteps(ctx context.Context, runID uuid.UUID) ([]StepRow, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT `+replayCols+` FROM steps WHERE run_id = $1 AND seen_task IS NULL ORDER BY seq`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StepRow
+	for rows.Next() {
+		s, err := scanStep(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
 func (db *DB) steps(ctx context.Context, runID uuid.UUID, columns string) ([]StepRow, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT `+columns+` FROM steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
@@ -120,10 +143,10 @@ func (t *Tx) GetStep(ctx context.Context, runID uuid.UUID, seq int) (*StepRow, e
 }
 
 // InsertActivityStep journals a new activity and queues its first attempt.
-func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, input []byte, opts api.ActivityOptions) error {
+func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, input []byte, opts api.ActivityOptions, traceCtx string) error {
 	optsJSON, _ := json.Marshal(opts)
-	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options)
-		VALUES ($1, $2, 'activity', $3, 'SCHEDULED', $4, $5)`, runID, seq, name, input, optsJSON); err != nil {
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx)
+		VALUES ($1, $2, 'activity', $3, 'SCHEDULED', $4, $5, nullif($6, ''))`, runID, seq, name, input, optsJSON, traceCtx); err != nil {
 		return err
 	}
 	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq) VALUES ($1, $2, 'activity', $3, $4)`,
@@ -145,7 +168,8 @@ type NewActivity struct {
 // attempts: one INSERT for the steps, one for the tasks and one NOTIFY per queue,
 // instead of three statements per activity (a workflow that fans out to 1,000
 // activities commits in one round of statements).
-func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID, acts []NewActivity) error {
+// traceCtx (W3C traceparent, "" = none) is stored with every step (tracing on).
+func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID, acts []NewActivity, traceCtx string) error {
 	if len(acts) == 0 {
 		return nil
 	}
@@ -160,10 +184,10 @@ func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID
 		seqs[i], names[i], inputs[i], opts[i], queues[i] = int32(a.Seq), a.Name, a.Input, string(b), a.Opts.Queue
 		keys[notifyKey(ns, a.Opts.Queue, "activity")] = true
 	}
-	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options)
-		SELECT $1, x.seq, 'activity', x.name, 'SCHEDULED', x.input, x.opts::jsonb
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx)
+		SELECT $1, x.seq, 'activity', x.name, 'SCHEDULED', x.input, x.opts::jsonb, nullif($6, '')
 		FROM unnest($2::int[], $3::text[], $4::bytea[], $5::text[]) AS x(seq, name, input, opts)`,
-		runID, seqs, names, inputs, opts); err != nil {
+		runID, seqs, names, inputs, opts, traceCtx); err != nil {
 		return err
 	}
 	// The per-row trigger fills schedule_deadline from the step inserted above.
@@ -286,8 +310,19 @@ func (db *DB) AllSignals(ctx context.Context, runID uuid.UUID) ([]api.Signal, er
 // ReplaySignals keeps the visibility and order of every signal. Workers that
 // support compact polls read consumed payloads from their corresponding steps.
 func (db *DB) ReplaySignals(ctx context.Context, runID uuid.UUID, omitConsumedPayloads bool) ([]api.Signal, error) {
+	return db.replaySignals(ctx, runID, omitConsumedPayloads, false)
+}
+
+// UnseenReplaySignals returns only the signals no workflow task has seen yet (sticky
+// workers' partial tasks).
+func (db *DB) UnseenReplaySignals(ctx context.Context, runID uuid.UUID) ([]api.Signal, error) {
+	return db.replaySignals(ctx, runID, true, true)
+}
+
+func (db *DB) replaySignals(ctx context.Context, runID uuid.UUID, omitConsumedPayloads, unseenOnly bool) ([]api.Signal, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT id, name, CASE WHEN $2 AND consumed_seq IS NOT NULL THEN NULL ELSE payload END,
-		coalesce(seen_task, 0), coalesce(consumed_seq, 0) FROM signals WHERE run_id = $1 ORDER BY id`, runID, omitConsumedPayloads)
+		coalesce(seen_task, 0), coalesce(consumed_seq, 0) FROM signals WHERE run_id = $1 AND (NOT $3 OR seen_task IS NULL) ORDER BY id`,
+		runID, omitConsumedPayloads, unseenOnly)
 	if err != nil {
 		return nil, err
 	}

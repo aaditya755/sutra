@@ -188,6 +188,10 @@ type HistoryResponse struct {
 type PollRequest struct {
 	WorkerID                   string `json:"worker_id"`
 	OmitConsumedSignalPayloads bool   `json:"omit_consumed_signal_payloads,omitempty"` // workflow polls only
+	// StickyID names this worker process's workflow cache (docs/concepts/sticky-workers.md).
+	// Workflow polls only; empty = the worker keeps no cache. The server routes a run's
+	// next task to the worker that cached it and may then send only what is new.
+	StickyID string `json:"sticky_id,omitempty"`
 }
 
 type Signal struct {
@@ -207,6 +211,38 @@ type WorkflowTask struct {
 	Run        Run      `json:"run"`
 	Steps      []Step   `json:"steps"`   // the journal so far
 	Signals    []Signal `json:"signals"` // every signal, oldest first; compact polls omit consumed payloads
+	// Partial (sticky workers only): Steps and Signals hold only what no workflow task
+	// has seen yet (seen_task is null), and Run.Input is left out. The worker applies
+	// them to the workflow it cached after task TaskNumber-1. A worker that no longer
+	// has that cache asks for the full task (POST .../workflow-tasks/{id}/full).
+	Partial bool `json:"partial,omitempty"`
+	// TraceParent is the W3C trace context of the run (tracing on), so the worker's
+	// spans join the trace that started the run.
+	TraceParent string `json:"trace_parent,omitempty"`
+}
+
+// FullWorkflowTaskRequest asks for the full journal of a task the worker holds
+// (a sticky worker whose cache no longer has the run).
+type FullWorkflowTaskRequest struct {
+	LeaseToken string `json:"lease_token"`
+}
+
+// StagePayloadsRequest uploads big payloads of a workflow task before it completes,
+// so the completion can carry short references instead of the bytes (big fan-outs).
+type StagePayloadsRequest struct {
+	LeaseToken string            `json:"lease_token"`
+	Payloads   []json.RawMessage `json:"payloads"`
+}
+
+// StagedPayload is one result of StagePayloadsRequest, in the same order.
+// Ref is empty when the payload is small enough to stay inline: send it as is.
+type StagedPayload struct {
+	Ref  string `json:"ref,omitempty"`
+	Size int    `json:"size"`
+}
+
+type StagePayloadsResponse struct {
+	Payloads []StagedPayload `json:"payloads"`
 }
 
 // RetryPolicy decides if and when a failed activity runs again.
@@ -270,6 +306,13 @@ type Command struct {
 	Child    *ChildOptions    `json:"child,omitempty"`
 	Version  int              `json:"version,omitempty"` // set_version (Name = change id)
 	Tags     map[string]any   `json:"tags,omitempty"`    // set_tags (the full map)
+	// InputRef / OutputRef replace Input / Output with a payload staged earlier in the
+	// same task (POST .../workflow-tasks/{id}/payloads). Only refs that this task staged
+	// for this namespace are accepted. *Size is the payload size, for history details.
+	InputRef   string `json:"input_ref,omitempty"`
+	InputSize  int    `json:"input_size,omitempty"`
+	OutputRef  string `json:"output_ref,omitempty"`
+	OutputSize int    `json:"output_size,omitempty"`
 }
 
 type CompleteWorkflowTaskRequest struct {
@@ -278,6 +321,9 @@ type CompleteWorkflowTaskRequest struct {
 	Commands    []Command `json:"commands"`
 	SeenSteps   []int     `json:"seen_steps,omitempty"`   // closed steps this task saw for the first time
 	SeenSignals []int64   `json:"seen_signals,omitempty"` // signals this task saw for the first time
+	// StickyID: the worker cached the workflow after this task and would like its next
+	// task (sticky workers; ignored when the server has them off).
+	StickyID string `json:"sticky_id,omitempty"`
 }
 
 type WorkflowTaskHeartbeatRequest struct {
@@ -319,8 +365,9 @@ type ActivityTask struct {
 	Attempt        int             `json:"attempt"`
 	Heartbeat      json.RawMessage `json:"heartbeat,omitempty"` // details from the last heartbeat (any attempt)
 	Options        ActivityOptions `json:"options"`
-	Deadline       *time.Time      `json:"deadline,omitempty"` // end of this attempt (start-to-close)
-	IdempotencyKey string          `json:"idempotency_key"`    // run_id/seq — same for every attempt
+	Deadline       *time.Time      `json:"deadline,omitempty"`     // end of this attempt (start-to-close)
+	IdempotencyKey string          `json:"idempotency_key"`        // run_id/seq — same for every attempt
+	TraceParent    string          `json:"trace_parent,omitempty"` // W3C trace context of the step (tracing on)
 }
 
 type HeartbeatRequest struct {
