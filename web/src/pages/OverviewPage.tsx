@@ -149,7 +149,7 @@ function OverviewPage() {
         <SectionCard
           title="Recent failures"
           padded={false}
-          actions={<Button variant="ghost" size="xs" asChild><Link to="/console/workflows?status=FAILED">View failed runs <ArrowRight /></Link></Button>}
+          actions={<Button variant="ghost" size="xs" asChild><Link to="/console/workflows?status=FAILED&order=closed_desc">View failed runs <ArrowRight /></Link></Button>}
         >
           <RecentFailures />
         </SectionCard>

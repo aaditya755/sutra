@@ -6,7 +6,7 @@ import { RelativeTime } from "@/components/RelativeTime";
 import { useWorkflows } from "../../workflows/hooks";
 import { workflowLink } from "../../workflows/status";
 
-const FILTERS = { status: "FAILED", limit: 5 };
+const FILTERS = { status: "FAILED", order: "closed_desc", limit: 5 } as const;
 
 /** The five latest failed runs, with their error. */
 export function RecentFailures() {

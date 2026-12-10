@@ -5,6 +5,7 @@ import type {
   PendingActivitiesResponse,
   RunSummary,
   SearchRunsResponse,
+  SearchOrder,
   ListArchivedResponse,
   ListRunsResponse,
   ListSignalsResponse,
@@ -23,6 +24,7 @@ export interface WorkflowFilters {
   idPrefix?: string;
   /** "key=value" */
   tag?: string;
+  order?: SearchOrder;
   limit?: number;
 }
 
@@ -33,6 +35,7 @@ export function listQuery(f: WorkflowFilters): string {
     status: f.status,
     type: f.type?.trim(),
     id_prefix: f.idPrefix?.trim(),
+    order: f.order,
     limit: f.limit,
   };
   const tag = f.tag?.trim();

@@ -44,7 +44,7 @@ export function QueueHealth({ queues }: { queues: QueueInfo[] }) {
           <option value="count">Largest backlog first</option>
         </select>
       </div>
-      <div key={paging.page} role="region" aria-label="Queue backlog" tabIndex={0} className="h-72 overflow-auto">
+      <div key={paging.page} role="region" aria-label="Queue backlog" tabIndex={0} className="max-h-72 overflow-auto">
         <table className="w-full table-fixed text-right text-sm tabular-nums">
           <thead className="sticky top-0 bg-card text-xs text-muted-foreground"><tr className="border-y">
             <th scope="col" className="w-[56%] py-2 pl-4 text-left font-medium sm:pl-5">Queue</th>
