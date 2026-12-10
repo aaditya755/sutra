@@ -475,8 +475,14 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		tracingError(span, err)
 		return
 	}
+	// Keep renewing the lease until the server answers: a completion can take longer
+	// than the lease (the server uploads inline payloads over the inline limit first).
+	// If the lease lapsed meanwhile, another worker would claim the task and send a
+	// second completion, and so on (fencing makes only one win, but each one redoes
+	// all the uploads). The heartbeat carries the lease token, so fencing is unchanged.
+	err = w.completeTask(ctx, t, req, undo)
 	stopHB()
-	if err := w.completeTask(ctx, t, req, undo); err != nil {
+	if err != nil {
 		if keep != nil {
 			keep.env.disp.close() // outcome unknown or refused: never reuse this state
 		}

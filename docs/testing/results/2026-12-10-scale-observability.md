@@ -137,7 +137,40 @@ Counts after the fixes:
 | e2e, sticky + tracing on | 112 / 0 / 3 |
 | e2e, sticky + tracing off | 108 / 0 / 7 |
 
-Load after the fixes (fresh fake GCS, lease 60s): L18 1,000 → commit 1.64–3.57s, 5,000 → 9.5–19.7s over three runs (the laptop and the filling fake GCS make this noisy; the L18 path only gained one usage row). L19: staging off still refused (0 steps); staging 1 at a time 5.96s, 4 at a time 8.84s to commit; both runs complete with 2,000 steps.
+Load after the fixes (fresh fake GCS, **with an extra override that set `SUTRA_WORKFLOW_TASK_LEASE: 60s`**, not the plain e2e stack; see the next section): L18 1,000 → commit 1.64–3.57s, 5,000 → 9.5–19.7s over three runs (the laptop and the filling fake GCS make this noisy; the L18 path only gained one usage row). L19: staging off still refused (0 steps); staging 1 at a time 5.96s, 4 at a time 8.84s to commit; both runs complete with 2,000 steps.
+
+## Lease renewal during slow fan-out completion
+
+- **What happened.** On the plain e2e stack (lease 5s), the 5,000 fan-out never committed. The server uploads the 5,000 inline inputs over the inline limit (1,024 bytes) to GCS inside the completion request, which took longer than the lease. The SDK stopped renewing the lease *before* sending the completion, so the lease ran out, another worker claimed the task and sent its own completion, and each completion redid every upload. Worker log: "complete workflow task failed … timeout awaiting response headers".
+- **Old, not new.** The same run on 11905d7 (before this branch) fails the same way: the 1,000 case passes, the 5,000 case keeps logging "timeout awaiting response headers". The 9.5–19.7s numbers above came from the lease-60s override, which hid it.
+- **SDK fix.** The worker renews the lease while it waits for the completion response, within `MaxWorkflowTaskTime`. The server still checks the lease token before it commits.
+- **Test.** `sdk/complete_lease_test.go` `TestLeaseRenewedWhileCompleting`: a fake server takes 4x the lease to answer `/complete` and refuses it if the lease lapsed. Fails on the old order (mutation check: restoring `stopHB()` before `completeTask` makes it fail), passes with the fix.
+- **Numbers after the fix, plain e2e stack (lease 5s), fresh fake GCS each run:**
+
+| Run | L18 1,000: start → commit | L18 5,000: start → commit | 5,000 run wall |
+|---|---|---|---|
+| 1 | 8.74s (first run on a cold stack) | 17.84s | 36.0s |
+| 2 | 3.05s | 15.32s | 34.0s |
+| 3 | 3.07s | 12.99s | 28.0s |
+
+  No "complete workflow task failed" lines in any run. L19 after the fix: staging off still refused (0 steps); staging 1 at a time 10.29s, 4 at a time 7.38s to commit; both complete with 2,000 steps.
+- A slow completion holds a worker slot while the uploads run. The worker stops renewing at `MaxWorkflowTaskTime` (1 minute by default), and the HTTP client times out if it waits 90 seconds for response headers. A later attempt can repeat uploads if the first attempt fails to commit. Staging reduces the upload work inside completion for larger payloads.
+
+### Independent rerun
+
+Build and vet passed for both Go modules. With race detection, 139 root tests passed and 1 opt-in test skipped, and all 130 SDK tests passed. The lease regression passed 10 times and failed when run with the old worker code.
+
+Each L18 rerun used a fresh Docker stack with the 5s lease. All 5,000 activities completed and all 10,000 input and output references were registered on each run. No worker logged a failed workflow task completion.
+
+| Run | 1,000: start to commit | 5,000: start to commit | 5,000: total run time |
+|---|---:|---:|---:|
+| 1 | 3.99s | 15.25s | 40.0s |
+| 2 | 4.82s | 16.69s | 44.1s |
+| 3 | 2.67s | 12.27s | 42.1s |
+
+L19 also passed. Both staging settings completed all 2,000 activities. The task committed in 12.73s with one upload at a time and 8.10s with four. With staging off, the oversized request left zero steps, as expected.
+
+One features-off run reported overlapping schedule runs. The Postgres transaction log confirmed that each previous run closed before the next one started. The assertion had used run timestamps set when transactions began, before they waited for locks. The schedule tests now measure overlap from the recorded workflow start and completion events.
 
 ## Known limits
 
