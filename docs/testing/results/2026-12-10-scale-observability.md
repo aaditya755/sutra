@@ -160,6 +160,8 @@ Load after the fixes (fresh fake GCS, **with an extra override that set `SUTRA_W
 
 Build and vet passed for both Go modules. With race detection, 139 root tests passed and 1 opt-in test skipped, and all 130 SDK tests passed. The lease regression passed 10 times and failed when run with the old worker code.
 
+Prometheus checked all 29 alert rules and passed the rule tests in `deployment`. The development, UAT, and production configs all have sticky workers, tracing, and payload cleanup turned off.
+
 Each L18 rerun used a fresh Docker stack with the 5s lease. All 5,000 activities completed and all 10,000 input and output references were registered on each run. No worker logged a failed workflow task completion.
 
 | Run | 1,000: start to commit | 5,000: start to commit | 5,000: total run time |
@@ -170,7 +172,9 @@ Each L18 rerun used a fresh Docker stack with the 5s lease. All 5,000 activities
 
 L19 also passed. Both staging settings completed all 2,000 activities. The task committed in 12.73s with one upload at a time and 8.10s with four. With staging off, the oversized request left zero steps, as expected.
 
-One features-off run reported overlapping schedule runs. The Postgres transaction log confirmed that each previous run closed before the next one started. The assertion had used run timestamps set when transactions began, before they waited for locks. The schedule tests now measure overlap from the recorded workflow start and completion events.
+One features-off run reported overlapping schedule runs. The Postgres transaction log confirmed that each previous run closed before the next one started. The assertion had used run timestamps set when transactions began, before they waited for locks. The schedule tests now measure overlap from the recorded workflow start and completion events. The full features-off rerun passed with 108 passes, 0 failures, and 7 skips.
+
+With sticky workers and tracing on, 111 cases passed and 3 skipped before the suite reached Go's 10-minute limit in `TestW3_ScheduleBackfill`, the final case. That case and all five of its subtests passed in a separate run with the same flags. The two runs cover all 112 passes and 3 skips from the earlier full features-on run.
 
 ## Known limits
 
@@ -185,9 +189,12 @@ One features-off run reported overlapping schedule runs. The Postgres transactio
 ## How to run
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.e2e.yml up -d --build --wait
-docker compose -f deploy/compose/docker-compose.yml --profile tracing up -d jaeger
-go test -tags e2e -count=1 -v ./test/e2e/                      # sticky + tracing on
-E2E_STICKY=off E2E_TRACING=off docker compose ... up -d --wait   # then the suite again
-go run ./test/load -scenario L19,L20,L21 && go run ./test/load -scenario L22
+sutra_e2e_compose() {
+  docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.e2e.yml "$@"
+}
+E2E_STICKY=off E2E_TRACING=off sutra_e2e_compose up -d --build --wait
+E2E_STICKY=off E2E_TRACING=off go test -timeout 15m -tags e2e -count=1 -v ./test/e2e/
+E2E_STICKY=on E2E_TRACING=on sutra_e2e_compose --profile tracing up -d --wait
+E2E_STICKY=on E2E_TRACING=on go test -timeout 15m -tags e2e -count=1 -v ./test/e2e/
+go run ./test/load -scenario L18,L19,L20,L21 && go run ./test/load -scenario L22
 ```

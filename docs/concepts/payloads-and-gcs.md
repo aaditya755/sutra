@@ -70,6 +70,8 @@ Sutra handles this in three parts.
 
 **Parallel transfers.** The server runs the GCS uploads for one completion's big payloads in parallel. It also reads a task's payloads in parallel. At most `SUTRA_PAYLOAD_CONCURRENCY` (default 16, from 1 to 256) run at once. If one transfer fails, the rest are canceled and the whole request fails. Nothing is written.
 
+The worker keeps renewing its task lease while it waits for the completion response, up to `MaxWorkflowTaskTime` (default 1 minute for the whole task). This gives slow uploads time to finish before another worker can claim the task. If the lease expires, only a worker with a current lease can commit.
+
 **Crash safety.** Staging writes no database rows. If a worker crashes after an upload, nothing points to that file. The [payload cleanup](payload-cleanup.md) deletes it after its grace period. The completion is still one transaction with a lease check. So it applies fully or not at all.
 
 The server also checks each staged ref. A ref is accepted only if:

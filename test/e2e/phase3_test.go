@@ -122,13 +122,23 @@ func scheduleRuns(t *testing.T, id string) []api.Run {
 	return d.RecentRuns
 }
 
-// maxOpenAtOnce returns the most runs of a schedule that were open at the same time.
+// maxOpenAtOnce measures overlap for schedules whose runs finish successfully.
+// Run row timestamps come from transaction start, which can precede a lock wait.
+// The history events are stamped after the start or completion has been applied.
 func maxOpenAtOnce(t *testing.T, scheduleID string) int {
 	var n int
-	err := db.QueryRow(bg, `SELECT coalesce(max(c), 0) FROM (
-		SELECT (SELECT count(*) FROM runs b WHERE b.schedule_id = a.schedule_id AND b.created_at <= a.created_at
-			AND coalesce(b.closed_at, now()) > a.created_at) AS c
-		FROM runs a WHERE a.schedule_id = $1) x`, scheduleID).Scan(&n)
+	err := db.QueryRow(bg, `WITH lifetimes AS (
+		SELECT r.run_id,
+			min(e.at) FILTER (WHERE e.type = 'WorkflowStarted') AS started_at,
+			min(e.at) FILTER (WHERE e.type = 'WorkflowCompleted') AS finished_at
+		FROM runs r JOIN run_events e USING (run_id)
+		WHERE r.schedule_id = $1 AND e.type IN ('WorkflowStarted', 'WorkflowCompleted')
+		GROUP BY r.run_id
+	)
+	SELECT coalesce(max(c), 0) FROM (
+		SELECT (SELECT count(*) FROM lifetimes b WHERE b.started_at <= a.started_at
+			AND (b.finished_at IS NULL OR b.finished_at > a.started_at)) AS c
+		FROM lifetimes a) x`, scheduleID).Scan(&n)
 	if err != nil {
 		t.Fatal(err)
 	}
