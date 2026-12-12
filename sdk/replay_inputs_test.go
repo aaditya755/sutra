@@ -92,7 +92,9 @@ func TestReplayerChecksInputsByDefault(t *testing.T) {
 func TestWorkerDoesNotCheckInputs(t *testing.T) {
 	doc := chargeHistory(t)
 	task := taskFromHistory(doc)
-	task.TaskNumber++
+	// Deliver the activity result for the first time on the live task.
+	task.Run.Status, task.Run.TaskCount, task.Run.Result = api.StatusRunning, 1, nil
+	task.Steps[0].SeenTask = 0
 	if _, failure := replay(def(chargeV2), task); failure != nil {
 		t.Fatalf("worker replay must ignore inputs: %+v", failure)
 	}

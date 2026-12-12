@@ -94,7 +94,8 @@ func (e *Engine) prepareWorkflowTask(ctx context.Context, t *store.TaskRow, omit
 		out.TraceParent = *run.TraceCtx
 	}
 	if partial {
-		out.Run.Input = nil // the worker's cached workflow already has it
+		out.Run.Input = nil          // the worker's cached workflow already has it
+		out.Run.ReplayAttempts = nil // cached continuations do not replay past rounds
 	}
 	// Every payload of the task, downloaded in parallel.
 	items := []*[]byte{(*[]byte)(&out.Run.Input), (*[]byte)(&out.Run.Result), (*[]byte)(&out.Run.State)}
@@ -289,7 +290,7 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 		if req.TaskNumber != n {
 			return errf(CodeConflict, "task number %d does not match the run (expected %d)", req.TaskNumber, n)
 		}
-		if err := tx.FinishTaskBookkeeping(ctx, run.RunID, n, req.SeenSteps, req.SeenSignals, stickyID); err != nil {
+		if err := tx.FinishTaskBookkeeping(ctx, run.RunID, n, req.SeenSteps, req.SeenSignals, stickyID, task.Attempt); err != nil {
 			return err
 		}
 		d := map[string]any{"task": n, "commands": len(req.Commands), "scheduled_at": task.ReadyAt}
@@ -303,6 +304,7 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 			tx.Count(run.NS, api.UsagePayloadBytesOffloaded, stagedBytes) // charged once, with the commit
 		}
 		// Consecutive schedule_activity commands (a fan-out) are written together.
+		var cancellations []int
 		var acts []api.Command
 		flush := func() error {
 			if len(acts) == 0 {
@@ -329,6 +331,10 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 			if err := flush(); err != nil {
 				return err
 			}
+			switch c.Kind {
+			case api.CmdCancelActivity, api.CmdCancelTimer, api.CmdCancelChild:
+				cancellations = append(cancellations, c.Seq)
+			}
 			if err := e.applyCommand(ctx, tx, run, c, n); err != nil {
 				if store.IsUniqueViolation(err) {
 					return errf(CodeConflict, "seq %d already exists in the journal", c.Seq)
@@ -338,6 +344,11 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 		}
 		if err := flush(); err != nil {
 			return err
+		}
+		if len(cancellations) > 0 {
+			if err := tx.RecordCancellations(ctx, run.RunID, n, cancellations); err != nil {
+				return err
+			}
 		}
 		if !run.Open() {
 			return nil // closing removed every task of the run
@@ -356,7 +367,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if c.Activity == nil || c.Activity.Queue == "" || c.Name == "" {
 			return errf(CodeBadRequest, "schedule_activity needs name and activity.queue")
 		}
-		if err := tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity, tracing.TraceParent(ctx)); err != nil {
+		if err := tx.InsertActivityStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Input, *c.Activity, tracing.TraceParent(ctx), n); err != nil {
 			return err
 		}
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventActivityScheduled, Seq: store.Ptr(c.Seq),
@@ -364,7 +375,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		return nil
 
 	case api.CmdStartTimer:
-		if err := tx.InsertTimerStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Duration.D()); err != nil {
+		if err := tx.InsertTimerStep(ctx, run.NS, run.RunID, c.Seq, c.Name, c.Duration.D(), n); err != nil {
 			return err
 		}
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventTimerStarted, Seq: store.Ptr(c.Seq),
@@ -407,8 +418,13 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 
 	case api.CmdCancelChild:
 		step, err := tx.GetStep(ctx, run.RunID, c.Seq)
-		if err != nil || step.ChildRunID == nil || api.StepClosed(step.Status) {
+		if err != nil || step.ChildRunID == nil || step.CancelRequested || api.StepClosed(step.Status) {
 			return ignoreNotFound(err)
+		}
+		// Keep the cancellation visible to a replaying parent while its child
+		// is still shutting down.
+		if err := tx.RequestStepCancel(ctx, run.RunID, c.Seq); err != nil {
+			return err
 		}
 		child, err := tx.LockRun(ctx, *step.ChildRunID)
 		if err != nil || !child.Open() {
@@ -419,6 +435,18 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		return e.requestCancel(ctx, tx, child, "parent canceled the child")
 
 	case api.CmdSetVersion:
+		// The run is locked for this transaction. Remember new choices here too
+		// so two commands in the same completion cannot overwrite each other.
+		if v, ok := run.Versions[c.Name]; ok {
+			if v != c.Version {
+				return errf(CodeConflict, "version %q already recorded as %d", c.Name, v)
+			}
+			return nil
+		}
+		if run.Versions == nil {
+			run.Versions = make(map[string]int)
+		}
+		run.Versions[c.Name] = c.Version
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventVersionRecorded, Details: map[string]any{"change_id": c.Name, "version": c.Version}})
 		return tx.SetRunVersion(ctx, run.RunID, c.Name, c.Version)
 	case api.CmdSetTags:
@@ -495,7 +523,7 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 		queue = parent.Queue
 	}
 	if _, err := tx.LockOpenRun(ctx, parent.NS, c.Child.WorkflowID); err == nil {
-		if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, nil); err != nil {
+		if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, nil, parent.TaskCount+1); err != nil {
 			return err
 		}
 		startErr := &api.Error{Type: "ChildAlreadyStarted",
@@ -519,7 +547,7 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 	if err := setTimeouts(ctx, tx, child, c.Child.ExecutionTimeout, c.Child.RunTimeout, nil); err != nil {
 		return err
 	}
-	if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, &child.RunID); err != nil {
+	if err := tx.InsertChildStep(ctx, parent.RunID, c.Seq, c.Name, c.Input, &child.RunID, parent.TaskCount+1); err != nil {
 		return err
 	}
 	tx.AddEvent(store.Event{NS: parent.NS, RunID: parent.RunID, Type: api.EventChildWorkflowStarted, Seq: store.Ptr(c.Seq),
@@ -772,7 +800,7 @@ func (e *Engine) scheduleActivities(ctx context.Context, tx *store.Tx, run *stor
 		}
 		acts[i] = store.NewActivity{Seq: c.Seq, Name: c.Name, Input: c.Input, Opts: *c.Activity}
 	}
-	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts, traceCtx); err != nil {
+	if err := tx.InsertActivitySteps(ctx, run.NS, run.RunID, acts, traceCtx, run.TaskCount+1); err != nil {
 		return err
 	}
 	for _, c := range cmds {

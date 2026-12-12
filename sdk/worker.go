@@ -58,7 +58,7 @@ type WorkerOptions struct {
 	// worker keeps up to this many workflows in memory between their tasks, and a
 	// server with SUTRA_STICKY=on sends their next tasks here with only what is new,
 	// so a task's cost no longer grows with the run's history. 0 (default) = off.
-	// Memory: each cached workflow holds its journal (step results) and paused
+	// Memory: each cached workflow holds live state, buffered signals and paused
 	// coroutines (one goroutine each).
 	StickyCacheSize int
 
@@ -502,7 +502,7 @@ func (w *Worker) runWorkflowTask(t *api.WorkflowTask) {
 		return
 	}
 	if keep != nil {
-		keep.env.settle(t.TaskNumber)
+		keep.env.discardReplayData(!t.Partial)
 		w.cache.put(&cachedRun{runID: t.Run.RunID, taskNumber: t.TaskNumber, out: keep})
 		keep = nil // the cache now owns the replay state
 	}
@@ -580,26 +580,17 @@ type replayOutcome struct {
 	mismatch *nonDeterminismError
 }
 
-// runReplay is Sutra's one replay engine. The worker runs it for every workflow task,
-// and the Replayer (replayer.go) runs it for exported histories, so both always follow
-// exactly the same rules. It runs the workflow code once per past workflow task (see
-// wfEnv) and then for this task. historyClosed tells GetVersion that the run already
-// closed, so a change ID it never recorded belongs to code the run never reached.
-// It returns a failure if the code panicked or no longer matches the journal.
-func runReplay(def workflowDef, t *api.WorkflowTask, historyClosed bool) (*replayOutcome, *api.Error) {
-	return runReplayOpts(def, t, replayOptions{historyClosed: historyClosed})
-}
-
-// replayOptions change how runReplay works for the Replayer and sticky workers.
+// The worker and the Replayer share structural checks. Only a live worker
+// may advance beyond the last committed workflow task.
 type replayOptions struct {
-	historyClosed bool
-	checkInputs   bool // Replayer: compare the inputs the code passes with the history's
-	keep          bool // sticky workers: leave the coroutines paused (the caller closes them)
+	offline     bool
+	checkInputs bool // Replayer: compare the inputs the code passes with the history's
+	keep        bool // sticky workers: leave the coroutines paused (the caller closes them)
 }
 
 func runReplayOpts(def workflowDef, t *api.WorkflowTask, o replayOptions) (out *replayOutcome, failure *api.Error) {
 	env := newEnv(t)
-	env.historyClosed = o.historyClosed
+	env.offline = o.offline
 	env.checkInputs = o.checkInputs
 	out = &replayOutcome{env: env}
 	env.disp.spawn(func(co *coroutine) {
@@ -611,14 +602,55 @@ func runReplayOpts(def workflowDef, t *api.WorkflowTask, o replayOptions) (out *
 			env.disp.close()
 		}
 	}()
-	for _, r := range env.rounds() {
+	mismatch := func(nd nonDeterminismError) (*replayOutcome, *api.Error) {
+		out.mismatch = &nd
+		return out, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
+	}
+	rounds := env.rounds()
+	for i, r := range rounds {
+		if o.offline || r < env.last {
+			env.info.TaskAttempt = max(1, t.Run.ReplayAttempts[r])
+		} else {
+			env.info.TaskAttempt = t.Attempt
+		}
 		env.startRound(r)
-		if bad := env.disp.executeUntilAllBlocked(); bad != nil {
-			if nd, ok := bad.panicV.(nonDeterminismError); ok {
-				out.mismatch = &nd
-				return out, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
-			}
+		bad := env.disp.executeUntilAllBlocked()
+		if env.mismatch != nil {
+			return mismatch(*env.mismatch)
+		}
+		if bad != nil {
 			return out, panicError(bad)
+		}
+		// Validate before the current task can consume a new signal or return.
+		// Some rounds are skipped because nothing became visible in them.
+		if env.historical() {
+			for _, seq := range env.cancelDue[r] {
+				if env.journal[seq].CancelTask != 0 {
+					return mismatch(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: missing workflow cancellation in task %d", seq, r)})
+				}
+			}
+			// A cancel can originate in startRound (outside a workflow coroutine).
+			// Previously accepted cancellations have already been suppressed by
+			// cancelPending. Never carry a new cancellation into the live task.
+			for _, c := range env.commands {
+				switch c.Kind {
+				case api.CmdCancelActivity, api.CmdCancelChild, api.CmdCancelTimer:
+					st := env.journal[c.Seq]
+					return mismatch(nonDeterminismError{kind: ReplayExtraStep, seq: c.Seq, msg: fmt.Sprintf("step %d: code now cancels %s %q but the run did not cancel it", c.Seq, st.Kind, st.Name)})
+				}
+			}
+			boundary := i+1 == len(rounds) || (!o.offline && rounds[i+1] == env.last)
+			if env.nextSeq <= env.maxSeq && (boundary || out.finished) {
+				st := env.journal[env.nextSeq]
+				how := "is waiting for something else"
+				if out.finished {
+					how = "returned first"
+				}
+				return mismatch(nonDeterminismError{kind: ReplayMissingStep, seq: env.nextSeq, msg: fmt.Sprintf("step %d: journal has %s %q but code did not call it (the workflow %s)", env.nextSeq, st.Kind, st.Name, how)})
+			}
+			if out.finished && r < env.last {
+				return mismatch(nonDeterminismError{kind: ReplayOutcome, msg: fmt.Sprintf("workflow returned in historical task %d before task %d", r, env.last)})
+			}
 		}
 		if out.finished {
 			break
@@ -631,7 +663,7 @@ func panicError(bad *coroutine) *api.Error {
 	return &api.Error{Type: "Panic", Message: fmt.Sprintf("%v\n%s", bad.panicV, bad.stack)}
 }
 
-// replay runs a workflow task (runReplay) and returns the new commands plus what this
+// replay runs a workflow task and returns the new commands plus what this
 // task saw for the first time.
 func replay(def workflowDef, t *api.WorkflowTask) (*api.CompleteWorkflowTaskRequest, *api.Error) {
 	req, _, failure := replayKeep(def, t, false)

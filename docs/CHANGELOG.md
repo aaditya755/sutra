@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- 2026-12-12: Workflow replay checks recorded task boundaries and restores historical task numbers and attempts. `GetVersion` uses the old path for a new change ID during historical replay. Migration 0022 adds records for workflow cancellations so replay can catch missing cancels. Offline replay reports an input mismatch when the new input cannot be encoded for a step with saved input. Deploy migrations 0021 and 0022 and drain old servers before upgrading SDK workers. See [Replay testing](guides/replay-testing.md).
+- 2026-12-12: Sticky workers release the replay journal after saving a task and keep the active workflow state. When many steps are waiting during full replay, the SDK looks up ready results by task number. See [Sticky workers](concepts/sticky-workers.md) and [Workflows and the step journal](concepts/workflows-and-journal.md).
+- 2026-12-12: Go SDK adds opt-in `BuildQueue(queue, buildID)` to route new runs to a build-specific queue saved on the run. See [Versioning and BLOCKED runs](concepts/versioning-and-blocked.md).
 - 2026-12-10: Overview recent failures and **View failed runs** now sort newest first by failure time (the run's closed time). The queue backlog table fits its rows up to the scroll limit, so quiet queues use less space.
 - 2026-12-10: Settings > API keys now shows active keys by default. Admins can check **Show revoked keys** to include revoked records when any exist.
 - 2026-12-10: `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS` caps the namespace-lock pool at 8 connections by default. `SUTRA_DB_MAX_CONNS` caps the primary pool separately. Workflow heartbeats and inline activity updates can continue while namespace lock connections are busy.

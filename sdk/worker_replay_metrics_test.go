@@ -58,7 +58,12 @@ func TestObserveWorkflowReplay(t *testing.T) {
 			if tc.workflow != nil {
 				RegisterWorkflow(w, "workflow", tc.workflow)
 			}
-			w.runWorkflowTask(&api.WorkflowTask{TaskID: 1, TaskNumber: 2, Run: api.Run{WorkflowType: "workflow"}, Steps: tc.steps})
+			// Only the mismatch case replays an earlier task.
+			n := 1
+			if len(tc.steps) > 0 {
+				n = 2
+			}
+			w.runWorkflowTask(&api.WorkflowTask{TaskID: 1, TaskNumber: n, Run: api.Run{WorkflowType: "workflow"}, Steps: tc.steps})
 			if reports.Load() != 1 {
 				t.Fatalf("reported %d times, want 1", reports.Load())
 			}

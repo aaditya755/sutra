@@ -85,9 +85,9 @@ Each call that can wait or save a result is a durable call. Each one gets the ne
 | `Receive` on a signal channel | `signal` | the signal name |
 | `ExecuteChildWorkflow` | `child` | the child workflow type |
 
-### The kind and name check
+### Checking historical calls
 
-On replay, Sutra checks each call against the journal. If seq 4 was an activity named `RcAdvance` but the new code calls `Sleep` at seq 4, the check fails. This stops the run from going on with wrong data. See "What happens when the code changes" below.
+On replay, Sutra checks each call against the journal. If seq 4 was an activity named `RcAdvance` but the new code calls `Sleep` at seq 4, the check fails. The worker also checks that the code visited all recorded steps before it handles new input. A historical task cannot schedule extra work or complete an open run early. For steps recorded since migration 0021, the scheduling task must match too. Migration 0022 records which task issued each workflow cancellation. Replay can use that record to detect a missing cancellation. See "What happens when the code changes" below.
 
 ## Ordered replay
 
@@ -111,7 +111,7 @@ Say `B` finished first in the real world. The workflow printed `B first`. On the
 How Sutra prevents it:
 - Each step and each signal has a **seen task**. This is the workflow task that first saw its result.
 - A workflow task is one run of the code, from start to the next wait. Each task has a number (1, 2, 3, ...).
-- On replay, the SDK runs the code once per past task. In each round it shows only the results that task had seen. So a result that arrived later is hidden until its round.
+- On replay, the SDK resumes the workflow as results become visible. It shows each result to the task that first saw it. When many steps are waiting, the SDK can look up results by that task number and wake just the steps whose results are ready.
 - The workers report which steps and signals they saw when they complete a task. The server checks that the task number is right. A wrong number gets `409 CONFLICT`.
 
 So in the example, `B` was seen first. The replay shows `B` first, every time, even if `A` is already done.
@@ -151,7 +151,7 @@ The same path is used when:
 - the workflow code **panics** (`task_error` type `Panic`), or
 - no worker on the queue has the workflow type (`task_error` type `UnknownWorkflowType`).
 
-For planned changes, wrap the new path in `sutra.GetVersion`. Old runs keep the old path. See [Versioning and BLOCKED runs](versioning-and-blocked.md). After a fix, `RetryWorkflowTask` resumes a BLOCKED run at once.
+For planned changes, wrap the new path in `sutra.GetVersion`. A new change ID uses the old path while reconstructing committed tasks. Code reached for the first time in a new task can take the new path. See [Versioning and BLOCKED runs](versioning-and-blocked.md). After a fix, `RetryWorkflowTask` makes an unleased task ready now. A compatible worker still has to claim it.
 
 ## On failure
 

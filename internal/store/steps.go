@@ -27,6 +27,8 @@ type StepRow struct {
 	LastHeartbeatAt *time.Time
 	FireAt          *time.Time
 	SignalID        *int64
+	CancelTask      int
+	ScheduledTask   int
 	SeenTask        *int
 	CancelRequested bool
 	ChildRunID      *uuid.UUID
@@ -40,7 +42,7 @@ const historyCols = stepStart + `input, output, error, NULL::jsonb, attempt, NUL
 
 func (s *StepRow) API() api.Step {
 	out := api.Step{
-		Seq: s.Seq, Kind: s.Kind, Name: s.Name, Status: s.Status,
+		CancelTask: s.CancelTask, ScheduledTask: s.ScheduledTask, Seq: s.Seq, Kind: s.Kind, Name: s.Name, Status: s.Status,
 		Input: s.Input, Output: s.Output, Error: s.Error, Attempt: s.Attempt,
 		Heartbeat: s.Heartbeat, LastHeartbeatAt: s.LastHeartbeatAt, FireAt: s.FireAt,
 		ScheduledAt: s.ScheduledAt, StartedAt: s.StartedAt, ClosedAt: s.ClosedAt,
@@ -61,14 +63,14 @@ func (s *StepRow) API() api.Step {
 const stepStart = `run_id, seq, kind, name, status, `
 const stepCols = stepStart + `input, output, error, options, attempt, heartbeat, ` + stepEnd
 const replayCols = stepStart + `NULL::bytea, output, error, NULL::jsonb, attempt, NULL::bytea, ` + stepEnd
-const stepEnd = `last_heartbeat_at, fire_at, signal_id, seen_task, cancel_requested, child_run_id,
+const stepEnd = `last_heartbeat_at, fire_at, signal_id, seen_task, scheduled_task, coalesce(cancel_task, 0), cancel_requested, child_run_id,
 	scheduled_at, started_at, closed_at`
 
 func scanStep(row pgx.Row) (*StepRow, error) {
 	var s StepRow
 	var errJSON, optsJSON []byte
 	if err := row.Scan(&s.RunID, &s.Seq, &s.Kind, &s.Name, &s.Status, &s.Input, &s.Output, &errJSON, &optsJSON,
-		&s.Attempt, &s.Heartbeat, &s.LastHeartbeatAt, &s.FireAt, &s.SignalID, &s.SeenTask, &s.CancelRequested, &s.ChildRunID,
+		&s.Attempt, &s.Heartbeat, &s.LastHeartbeatAt, &s.FireAt, &s.SignalID, &s.SeenTask, &s.ScheduledTask, &s.CancelTask, &s.CancelRequested, &s.ChildRunID,
 		&s.ScheduledAt, &s.StartedAt, &s.ClosedAt); err != nil {
 		return nil, notFound(err)
 	}
@@ -143,10 +145,10 @@ func (t *Tx) GetStep(ctx context.Context, runID uuid.UUID, seq int) (*StepRow, e
 }
 
 // InsertActivityStep journals a new activity and queues its first attempt.
-func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, input []byte, opts api.ActivityOptions, traceCtx string) error {
+func (t *Tx) InsertActivityStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, input []byte, opts api.ActivityOptions, traceCtx string, n int) error {
 	optsJSON, _ := json.Marshal(opts)
-	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx)
-		VALUES ($1, $2, 'activity', $3, 'SCHEDULED', $4, $5, nullif($6, ''))`, runID, seq, name, input, optsJSON, traceCtx); err != nil {
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx, scheduled_task)
+		VALUES ($1, $2, 'activity', $3, 'SCHEDULED', $4, $5, nullif($6, ''), $7)`, runID, seq, name, input, optsJSON, traceCtx, n); err != nil {
 		return err
 	}
 	if _, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq) VALUES ($1, $2, 'activity', $3, $4)`,
@@ -169,7 +171,7 @@ type NewActivity struct {
 // instead of three statements per activity (a workflow that fans out to 1,000
 // activities commits in one round of statements).
 // traceCtx (W3C traceparent, "" = none) is stored with every step (tracing on).
-func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID, acts []NewActivity, traceCtx string) error {
+func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID, acts []NewActivity, traceCtx string, n int) error {
 	if len(acts) == 0 {
 		return nil
 	}
@@ -184,10 +186,10 @@ func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID
 		seqs[i], names[i], inputs[i], opts[i], queues[i] = int32(a.Seq), a.Name, a.Input, string(b), a.Opts.Queue
 		keys[notifyKey(ns, a.Opts.Queue, "activity")] = true
 	}
-	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx)
-		SELECT $1, x.seq, 'activity', x.name, 'SCHEDULED', x.input, x.opts::jsonb, nullif($6, '')
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, options, trace_ctx, scheduled_task)
+		SELECT $1, x.seq, 'activity', x.name, 'SCHEDULED', x.input, x.opts::jsonb, nullif($6, ''), $7
 		FROM unnest($2::int[], $3::text[], $4::bytea[], $5::text[]) AS x(seq, name, input, opts)`,
-		runID, seqs, names, inputs, opts, traceCtx); err != nil {
+		runID, seqs, names, inputs, opts, traceCtx, n); err != nil {
 		return err
 	}
 	// The per-row trigger fills schedule_deadline from the step inserted above.
@@ -205,9 +207,9 @@ func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID
 }
 
 // InsertTimerStep journals a timer and schedules it to fire after d.
-func (t *Tx) InsertTimerStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, d time.Duration) error {
-	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, fire_at)
-		VALUES ($1, $2, 'timer', $3, 'SCHEDULED', now() + ($4 * interval '1 millisecond'))`, runID, seq, name, d.Milliseconds()); err != nil {
+func (t *Tx) InsertTimerStep(ctx context.Context, ns string, runID uuid.UUID, seq int, name string, d time.Duration, n int) error {
+	if _, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, fire_at, scheduled_task)
+		VALUES ($1, $2, 'timer', $3, 'SCHEDULED', now() + ($4 * interval '1 millisecond'), $5)`, runID, seq, name, d.Milliseconds(), n); err != nil {
 		return err
 	}
 	_, err := t.tx.Exec(ctx, `INSERT INTO tasks (ns, queue, kind, run_id, seq, ready_at)
@@ -222,15 +224,15 @@ func (t *Tx) InsertClosedStep(ctx context.Context, runID uuid.UUID, seq int, kin
 	if e != nil {
 		status = api.StepFailed
 	}
-	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, output, error, signal_id, seen_task, started_at, closed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())`, runID, seq, kind, name, status, output, encodeErr(e), signalID, n)
+	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, output, error, signal_id, seen_task, scheduled_task, started_at, closed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, now(), now())`, runID, seq, kind, name, status, output, encodeErr(e), signalID, n)
 	return err
 }
 
 // InsertChildStep journals a child workflow start.
-func (t *Tx) InsertChildStep(ctx context.Context, runID uuid.UUID, seq int, workflowType string, input []byte, childRunID *uuid.UUID) error {
-	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, child_run_id, started_at)
-		VALUES ($1, $2, 'child', $3, 'STARTED', $4, $5, now())`, runID, seq, workflowType, input, childRunID)
+func (t *Tx) InsertChildStep(ctx context.Context, runID uuid.UUID, seq int, workflowType string, input []byte, childRunID *uuid.UUID, n int) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO steps (run_id, seq, kind, name, status, input, child_run_id, started_at, scheduled_task)
+		VALUES ($1, $2, 'child', $3, 'STARTED', $4, $5, now(), $6)`, runID, seq, workflowType, input, childRunID, n)
 	return err
 }
 
@@ -239,6 +241,17 @@ func (t *Tx) CloseStepIfOpen(ctx context.Context, runID uuid.UUID, seq int, stat
 	tag, err := t.tx.Exec(ctx, `UPDATE steps SET status = $3, output = $4, error = $5, closed_at = now()
 		WHERE run_id = $1 AND seq = $2 AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELED')`, runID, seq, status, output, encodeErr(e))
 	return tag.RowsAffected() == 1, err
+}
+
+// RecordCancellations preserves command timing even if a step finished between
+// polling and commit. One update per batch, none on tasks without cancellation.
+func (t *Tx) RecordCancellations(ctx context.Context, runID uuid.UUID, n int, seqs []int) error {
+	// An older worker can re-send an unflagged, already delivered child
+	// cancellation after upgrade. Do not stamp that retry as its original task.
+	_, err := t.tx.Exec(ctx, `UPDATE steps SET cancel_task = $2
+        WHERE run_id = $1 AND seq = ANY($3) AND cancel_task IS NULL
+        AND (kind <> 'child' OR scheduled_task > 0)`, runID, n, seqs)
+	return err
 }
 
 func (t *Tx) RequestStepCancel(ctx context.Context, runID uuid.UUID, seq int) error {

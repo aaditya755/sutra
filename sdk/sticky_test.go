@@ -81,9 +81,10 @@ func (s *stickySim) task() []api.Command {
 	if norm(got) != norm(want) {
 		s.t.Fatalf("task %d: cached run and full replay differ:\ncached: %s\nfull:   %s", n, norm(got), norm(want))
 	}
+	fullReplay := s.cache == nil
 	s.cache = nil
 	if keep != nil {
-		keep.env.settle(n)
+		keep.env.discardReplayData(fullReplay)
 		s.cache = &cachedRun{runID: "run-1", taskNumber: n, out: keep}
 	}
 	return s.apply(got, n)

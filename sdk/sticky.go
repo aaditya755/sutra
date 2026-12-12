@@ -128,11 +128,12 @@ func (r *cachedRun) continueTask(t *api.WorkflowTask) (*api.CompleteWorkflowTask
 	env := out.env
 	env.applyPartial(t)
 	env.startRound(t.TaskNumber)
-	if bad := env.disp.executeUntilAllBlocked(); bad != nil {
-		if nd, ok := bad.panicV.(nonDeterminismError); ok {
-			out.mismatch = &nd
-			return nil, &api.Error{Type: "NonDeterminism", Message: nd.Error()}
-		}
+	bad := env.disp.executeUntilAllBlocked()
+	if env.mismatch != nil {
+		out.mismatch = env.mismatch
+		return nil, &api.Error{Type: "NonDeterminism", Message: env.mismatch.Error()}
+	}
+	if bad != nil {
 		return nil, panicError(bad)
 	}
 	return completion(out, t), nil
@@ -145,6 +146,7 @@ func (e *wfEnv) applyPartial(t *api.WorkflowTask) {
 	e.info.TaskAttempt, e.info.TaskNumber, e.info.Deadline = t.Attempt, t.TaskNumber, t.Run.Deadline
 	e.last = t.TaskNumber
 	e.commands = nil
+	e.journal = make(map[int]api.Step, len(t.Steps))
 	for _, s := range t.Steps {
 		e.journal[s.Seq] = s
 		e.maxSeq = max(e.maxSeq, s.Seq)
@@ -154,9 +156,9 @@ func (e *wfEnv) applyPartial(t *api.WorkflowTask) {
 	}
 	var fresh []*api.Signal
 	for i := range t.Signals {
-		s := &t.Signals[i]
-		if s.SeenTask == 0 && !e.taken[s.ID] {
-			fresh = append(fresh, s)
+		s := t.Signals[i]
+		if s.SeenTask == 0 {
+			fresh = append(fresh, &s)
 		}
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].ID < fresh[j].ID })
@@ -172,13 +174,27 @@ func (e *wfEnv) applyPartial(t *api.WorkflowTask) {
 	}
 }
 
-// settle marks what task n saw as seen by task n, so the cached workflow matches the
-// journal the server now has (seen_task = n).
-func (e *wfEnv) settle(n int) {
-	for seq, s := range e.journal {
-		if api.StepClosed(s.Status) && s.SeenTask == 0 {
-			s.SeenTask = n
-			e.journal[seq] = s
+// discardReplayData runs only after successful commit. The next partial
+// response supplies every open step and every newly closed result. Pending
+// futures, buffered signals and workflow-owned values stay in memory.
+func (e *wfEnv) discardReplayData(full bool) {
+	// The ready queues can contain pointers into a much larger poll response.
+	// On full replay, detach any leftover signals from that backing array.
+	if full {
+		for name, h := range e.readySignals {
+			if len(*h) == 0 {
+				delete(e.readySignals, name)
+				continue
+			}
+			for i, sig := range *h {
+				copied := *sig
+				(*h)[i] = &copied
+			}
 		}
 	}
+	e.journal = nil
+	e.wake = nil
+	e.cancelDue = nil
+	e.pendingSignals = nil
+	e.commands = nil
 }

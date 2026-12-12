@@ -14,8 +14,8 @@ import (
 
 // Input checks of the replay checker (docs/guides/replay-testing.md#inputs).
 //
-// A live worker never compares inputs: like Temporal, a run only becomes BLOCKED when
-// the code calls a different step (kind or name). The Replayer also compares the
+// A live worker validates historical calls and their order without comparing inputs.
+// The Replayer also compares the
 // input the code passes to each activity and child workflow with the input the
 // history recorded, because a changed input usually means changed behaviour that a
 // reviewer should see. Turn it off with ReplayerOptions.IgnoreInputs.
@@ -32,10 +32,10 @@ func (e *wfEnv) checkInput(seq int, s *api.Step, input any) {
 	}
 	now, err := json.Marshal(input)
 	if err != nil {
-		return // ExecuteActivity reports encode errors itself
+		e.reject(nonDeterminismError{seq: seq, kind: ReplayInputMismatch, msg: fmt.Sprintf("step %d: cannot encode %s %q input: %v", seq, s.Kind, s.Name, err)})
 	}
 	if diffs := JSONDiff(s.Input, now, 5); len(diffs) > 0 {
-		panic(nonDeterminismError{seq: seq, input: true, msg: fmt.Sprintf("step %d: %s %q input differs from history: %s",
+		e.reject(nonDeterminismError{seq: seq, kind: ReplayInputMismatch, msg: fmt.Sprintf("step %d: %s %q input differs from history: %s",
 			seq, s.Kind, s.Name, strings.Join(diffs, "; "))})
 	}
 }

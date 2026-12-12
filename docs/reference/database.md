@@ -24,7 +24,7 @@ One row per workflow run. A run is one execution of a workflow ID.
 | `ns` | text | Namespace (for example `default`) |
 | `workflow_id` | text | Your workflow ID |
 | `workflow_type` | text | Name of the workflow function, for example `OrderWorkflow` |
-| `queue` | text | Queue whose workers run the workflow |
+| `queue` | text | Queue saved for the run, including any build suffix from `BuildQueue` |
 | `status` | text | `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED` or `CONTINUED_AS_NEW` |
 | `request_id` | text, optional | The start call's `request_id`. Used to make start calls safe to retry. |
 | `input` | bytea | The workflow input, as JSON bytes |
@@ -34,6 +34,7 @@ One row per workflow run. A run is one execution of a workflow ID.
 | `created_at` | timestamptz | When the run started |
 | `updated_at` | timestamptz | When the row last changed |
 | `closed_at` | timestamptz | When the run closed (null while `RUNNING` or `QUEUED`) |
+| `replay_attempts` | jsonb, optional | Workflow task number to successful attempt number, stored only for attempts above 1. |
 | `task_count` | int | Workflow tasks finished so far. The next task's number is this + 1. |
 | `parent_run_id` | uuid, optional | Child runs: the parent run |
 | `parent_seq` | int, optional | Child runs: the parent's step seq for this child |
@@ -79,6 +80,8 @@ The journal. One row per durable call a workflow makes (activity, timer, local s
 | `scheduled_at` | timestamptz | When the call was journaled. Used for `ScheduleToClose`. |
 | `started_at` | timestamptz | When the current attempt started |
 | `closed_at` | timestamptz | When the step finished (`COMPLETED`, `FAILED` or `CANCELED`) |
+| `scheduled_task` | int | Workflow task that added this step to the journal. Zero means the task number was never recorded. |
+| `cancel_task` | int, optional | Workflow task that first issued a cancellation for this step. Null when there is no recorded workflow cancellation. |
 | `seen_task` | int, optional | The workflow task number that first saw this step's result. Keeps replay in order. |
 | `cancel_requested` | boolean | An activity was asked to cancel (it learns on its next heartbeat) |
 | `child_run_id` | uuid, optional | Child steps: the child run's ID |
@@ -568,3 +571,13 @@ Migration `0019` sets these per-table settings with `ALTER TABLE ... SET (...)`.
 Fillfactor only affects pages written after the change. Existing pages are not rewritten.
 
 Watch the table health with `sutra_table_tuples{state="dead"}` and `sutra_table_seconds_since_vacuum`. See [Metrics](metrics.md#payload-transfers-sticky-workers-tracing-autovacuum). A value of `-1` for seconds since vacuum means no vacuum since the stats were reset.
+
+## Replay boundaries (migration 0021)
+
+`migrations/0021_replay_boundaries.sql` adds `steps.scheduled_task` and `runs.replay_attempts`. The server records these fields when it saves a workflow task. Old steps keep `scheduled_task=0`, which skips the task-number check during replay. Old runs and history exports can lack an attempt entry, so historical replay uses attempt `1` for those tasks.
+
+### Workflow cancellations (migration 0022)
+
+`migrations/0022_workflow_cancellations.sql` adds `steps.cancel_task` for workflow-issued activity, timer, and child cancellations. It leaves existing rows unchanged. Legacy children with no scheduling task stay unmarked because a repeated cancellation cannot prove when the first request occurred. Without a recorded task number, replay can miss an omitted cancellation.
+
+Deploy the server with both migrations and drain all old server replicas before upgrading SDK workers. Older SDK clients can still submit workflow-task completions without the new replay checks.

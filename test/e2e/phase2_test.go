@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -232,7 +233,7 @@ func TestP7_Versioning(t *testing.T) {
 	}
 	o, _ := client.Describe(bg, old, "")
 	n, _ := client.Describe(bg, fresh, "")
-	if o.Versions["add-sleep"] != 0 || n.Versions["add-sleep"] != 1 {
+	if _, recorded := o.Versions["add-sleep"]; recorded || n.Versions["add-sleep"] != 1 {
 		t.Fatalf("versions: old=%v new=%v", o.Versions, n.Versions)
 	}
 	h, _ := client.History(bg, fresh, "")
@@ -353,18 +354,27 @@ func TestP10_ConcurrencyGroups(t *testing.T) {
 	if maxSeen > 2 {
 		t.Fatalf("saw %d running, limit is 2", maxSeen)
 	}
-	// Priority: runs 0 and 1 started first (no wait); among the queued 2..5, higher priority started first.
-	var order []string
-	rows, _ := db.Query(bg, `SELECT r.workflow_id FROM runs r JOIN steps s USING (run_id) WHERE r.concurrency_key = $1 AND s.seq = 1
-		ORDER BY s.scheduled_at`, key)
-	for rows.Next() {
-		var w string
-		rows.Scan(&w) //nolint:errcheck
-		order = append(order, w[len(key)+1:])
+	// The group lock serializes admission, but workers can schedule their
+	// first activities in either order after two slots open together.
+	rows, err := db.Query(bg, `SELECT r.priority FROM runs r JOIN run_events e USING (run_id)
+        WHERE r.concurrency_key = $1 AND e.type = $2 ORDER BY e.id`, key, api.EventWorkflowDequeued)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rows.Close()
-	if strings.Join(order[2:], ",") != "5,4,3,2" {
-		t.Errorf("queued runs should start by priority 5,4,3,2; got %v", order)
+	defer rows.Close()
+	var order []int
+	for rows.Next() {
+		var priority int
+		if err := rows.Scan(&priority); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, priority)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []int{5, 4, 3, 2}) {
+		t.Errorf("queued runs should be admitted by priority 5,4,3,2; got %v", order)
 	}
 }
 

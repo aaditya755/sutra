@@ -1,6 +1,6 @@
 # Replay testing
 
-This guide shows how to catch a bad workflow change **before** it reaches production. The idea: save the histories of real runs, then replay them against your new code in a unit test or in CI. If the new code would make a real run `BLOCKED`, the test fails.
+This guide shows how to catch a bad workflow change **before** it reaches production. The idea: save the histories of real runs, then replay them against your new code in a unit test or in CI. A replay failure can reveal changes that would block a live run.
 
 Background: [Versioning and BLOCKED runs](../concepts/versioning-and-blocked.md) and [Workflows and the step journal](../concepts/workflows-and-journal.md).
 
@@ -131,13 +131,13 @@ How the comparison works:
 
 - Inputs are compared as JSON values. These do not count as a change: key order, spaces, HTML escaping (`<` and `<`), and number spelling (`1`, `1.0`, `1e0`).
 - Numbers are compared exactly. `0.1` and `0.1000001` are different.
-- A step with no saved input is skipped.
+- A step with no saved input is skipped. If a step has a saved input and the new input cannot be encoded as JSON, replay reports `ReplayInputMismatch`.
 - Exports include the step inputs (GCS payloads are read in the export). Older files have no inputs. They still replay, and the input check skips those steps.
 - To leave the input check out of a download, use `sutra-history -no-inputs`, or `?inputs=false` on the export endpoint.
 - To turn the check off in a test, use `sutra.NewReplayerWithOptions(sutra.ReplayerOptions{IgnoreInputs: true})`.
 - To compare two saved histories, run `sutra-history -diff A.json B.json`. Add `-ignore-inputs` to skip inputs. It prints the step-by-step differences and exits with `1` when they differ.
 
-Live workers do not check inputs. A real run is `BLOCKED` only when a step's kind or name differs, as before.
+Input comparison runs only in offline replay tests.
 
 ## What it catches
 
@@ -147,7 +147,13 @@ Live workers do not check inputs. A real run is `BLOCKED` only when a step's kin
 - A workflow that now finishes differently from how the run ended (for example, the run completed but the code now fails).
 - A workflow type that has no registered code.
 
-The kind and name checks are the same checks the server does for a live run. So those failures match the cases where a real run would be `BLOCKED`. The input check is stricter. The server does not do it.
+## Workflow task boundaries
+
+An offline replay stops at the last workflow task the server saved, even for a running workflow. A live worker reconstructs those past tasks before processing the current one. The SDK remembers the first replay mismatch even if workflow code catches it with recover(). During historical replay, a new step is a mismatch. For example, a newly added local step is rejected before its callback runs.
+
+With migration 0021, the server records which workflow task scheduled each new step. Replay can then catch calls moved between tasks even when their kinds and names still match. The worker also restores the task number and recorded successful attempt for each replayed task. Migration 0022 records the task that issued each workflow cancellation. Replay can detect a missing cancellation when the history contains that record.
+
+Older histories and journals use `scheduled_task=0` or omit the field. Replay still checks their step order, kinds, and names. It skips the task-number match for those steps and uses attempt `1` when the recorded attempt is missing. Older histories without `cancel_task` can miss omitted cancellations. Deploy both migrations and drain old servers, then upgrade all SDK workers before relying on the live checks. Refresh exports to pick up newly recorded data. See [Database](../reference/database.md#replay-boundaries-migration-0021).
 
 ## What it does not catch
 

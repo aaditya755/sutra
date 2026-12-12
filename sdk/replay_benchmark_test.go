@@ -98,7 +98,7 @@ func workflowReplayFixture(kind string, count int) (workflowDef, *api.WorkflowTa
 		payload := json.RawMessage(strconv.Itoa(seq))
 		scheduled := started.Add(time.Duration(seq-1) * time.Second)
 		closed := scheduled.Add(time.Second)
-		step := api.Step{Seq: seq, Kind: kind, Status: api.StepCompleted,
+		step := api.Step{Seq: seq, ScheduledTask: seq, Kind: kind, Status: api.StepCompleted,
 			SeenTask: seq + 1, ScheduledAt: scheduled, ClosedAt: &closed}
 		if seq == count {
 			step.SeenTask = 0 // the latest result is visible for the first time
@@ -118,9 +118,45 @@ func workflowReplayFixture(kind string, count int) (workflowDef, *api.WorkflowTa
 			if seq == count {
 				continue
 			}
+			step.ScheduledTask = step.SeenTask
 			step.Name, step.Output, step.SignalID = signal.Name, payload, signal.ID
 		}
 		task.Steps = append(task.Steps, step)
 	}
 	return w.workflows["replay"], task
+}
+
+// All activities start together but each finishes in a separate workflow task.
+// Scanning every outstanding future on every wake-up makes this quadratic.
+func BenchmarkFanoutReplay(b *testing.B) {
+	for _, n := range []int{256, 4096} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			_, task := workflowReplayFixture(api.KindActivity, n)
+			for i := range task.Steps {
+				task.Steps[i].ScheduledTask = 1
+			}
+			wf := def(func(ctx Context, count int) (int, error) {
+				futures := make([]Future[int], count)
+				for i := range count {
+					futures[i] = ExecuteActivity[int](ctx, "work", i+1, ActivityOptions{})
+				}
+				total := 0
+				for _, f := range futures {
+					v, err := f.Get(ctx)
+					if err != nil {
+						return 0, err
+					}
+					total += v
+				}
+				return total, nil
+			})
+			b.ReportAllocs()
+			for b.Loop() {
+				req, bad := replay(wf, task)
+				if bad != nil || len(req.Commands) != 1 || string(req.Commands[0].Output) != strconv.Itoa(n*(n+1)/2) {
+					b.Fatalf("bad replay: %v %+v", bad, req)
+				}
+			}
+		})
+	}
 }

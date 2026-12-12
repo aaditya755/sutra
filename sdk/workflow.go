@@ -65,8 +65,10 @@ type WorkflowInfo struct {
 	RunID        string
 	WorkflowType string
 	Queue        string
-	TaskAttempt  int
-	TaskNumber   int
+	// Historical rounds restore the successful attempt (1 for legacy histories).
+	// Keep retry logic outside workflow business decisions.
+	TaskAttempt int
+	TaskNumber  int
 	// ScheduledFor is the schedule fire time this run stands for (schedule and backfill runs).
 	// Use it, not the clock, to decide which day/period to process.
 	ScheduledFor *time.Time
@@ -78,9 +80,9 @@ func GetWorkflowInfo(ctx Context) WorkflowInfo { return ctx.env.info }
 
 // nonDeterminismError is raised when workflow code makes a different call than the journal recorded.
 type nonDeterminismError struct {
-	msg   string
-	seq   int  // the journal step it is about (0 = not about one step, e.g. a version check)
-	input bool // the step matches but its input differs (Replayer input check only)
+	kind string // optional classification for offline replay
+	msg  string
+	seq  int // the journal step it is about (0 = not about one step, e.g. a version check)
 }
 
 func (e nonDeterminismError) Error() string { return "non-deterministic workflow: " + e.msg }
@@ -91,7 +93,7 @@ func (e nonDeterminismError) Error() string { return "non-deterministic workflow
 type scope struct {
 	env      *wfEnv
 	canceled bool
-	handlers []func()
+	pending  map[int]string // sequence to cancel command, only while unresolved
 	children []*scope
 	done     *future
 }
@@ -105,23 +107,21 @@ func newScope(env *wfEnv, parent *scope) *scope {
 	return s
 }
 
-func (s *scope) onCancel(fn func()) {
-	if s.canceled {
-		fn()
-		return
-	}
-	s.handlers = append(s.handlers, fn)
-}
-
 func (s *scope) cancel() {
 	if s.canceled {
 		return
 	}
 	s.canceled = true
-	for _, h := range s.handlers {
-		h()
+	// Preserve registration order, including across parallel branches.
+	seqs := make([]int, 0, len(s.pending))
+	for seq := range s.pending {
+		seqs = append(seqs, seq)
 	}
-	s.handlers = nil
+	sort.Ints(seqs)
+	for _, seq := range seqs {
+		s.env.cancelPending(seq, s.pending[seq])
+	}
+	s.pending = nil
 	if s.done != nil && !s.done.ready {
 		s.done.set(nil, nil)
 	}
@@ -160,6 +160,7 @@ func NewDisconnectedContext(ctx Context) Context {
 // ---- futures ----
 
 type future struct {
+	scope *scope // only while waiting on a cancellable step
 	ready bool
 	out   json.RawMessage
 	err   error
@@ -206,12 +207,14 @@ func (f Future[T]) base() *future { return f.f }
 // only the results that task had seen. So the code takes exactly the same path it
 // took the first time, even with several coroutines or Selectors racing.
 type wfEnv struct {
+	mismatch       *nonDeterminismError // first violation, even if user code calls recover
 	info           WorkflowInfo
 	journal        map[int]api.Step
 	maxSeq         int
 	pendingSignals []*api.Signal // sorted by the round when each signal becomes visible
 	readySignals   map[string]*signalHeap
-	taken          map[int64]bool
+	wake           []stepWake    // lazily indexed results for wide fan-outs
+	cancelDue      map[int][]int // expected workflow cancellations by historical task
 	nextSeq        int
 	round, last    int
 	commands       []api.Command
@@ -224,9 +227,11 @@ type wfEnv struct {
 	startState     []byte
 	root           *scope
 	cancelSeen     bool
-	historyClosed  bool // replaying a closed run's history (Replayer): there is no "later"
+	offline        bool // even the last round is historical when replaying an export
 	checkInputs    bool // Replayer: compare step inputs with the history (replay_inputs.go)
 }
+
+type stepWake struct{ task, seq int }
 
 func newEnv(t *api.WorkflowTask) *wfEnv {
 	e := &wfEnv{
@@ -234,7 +239,6 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 			Queue: t.Run.Queue, TaskAttempt: t.Attempt, TaskNumber: t.TaskNumber,
 			ScheduledFor: t.Run.ScheduledFor, Deadline: t.Run.Deadline},
 		journal:  make(map[int]api.Step, len(t.Steps)),
-		taken:    map[int64]bool{},
 		nextSeq:  1,
 		last:     t.TaskNumber,
 		disp:     &dispatcher{},
@@ -245,6 +249,12 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 	}
 	for _, s := range t.Steps {
 		e.journal[s.Seq] = s
+		if s.CancelTask > 0 {
+			if e.cancelDue == nil {
+				e.cancelDue = make(map[int][]int)
+			}
+			e.cancelDue[s.CancelTask] = append(e.cancelDue[s.CancelTask], s.Seq)
+		}
 		e.maxSeq = max(e.maxSeq, s.Seq)
 	}
 	if len(t.Signals) > 0 {
@@ -288,7 +298,15 @@ func (e *wfEnv) stepVisible(s *api.Step) bool { return api.StepClosed(s.Status) 
 // rounds returns the past task numbers at which something new became visible, plus the current one.
 func (e *wfEnv) rounds() []int {
 	set := map[int]bool{1: true, e.last: true}
+	for task := range e.cancelDue {
+		if task < e.last {
+			set[task] = true
+		}
+	}
 	for _, s := range e.journal {
+		if s.ScheduledTask > 0 && s.ScheduledTask < e.last {
+			set[s.ScheduledTask] = true
+		}
 		if s.SeenTask > 0 && s.SeenTask < e.last {
 			set[s.SeenTask] = true
 		}
@@ -309,10 +327,27 @@ func (e *wfEnv) rounds() []int {
 // startRound makes the results seen by task r visible and wakes what they unblock.
 func (e *wfEnv) startRound(r int) {
 	e.round = r
-	for seq, f := range e.waiting {
-		if s, ok := e.journal[seq]; ok && e.stepVisible(&s) {
-			f.set(stepResult(&s))
-			delete(e.waiting, seq)
+	e.info.TaskNumber = r
+	// A long fan-out can finish one result per round. Index once instead
+	// of repeatedly scanning all remaining futures. Short chains and sticky
+	// continuations avoid the index entirely.
+	if r < e.last && e.wake == nil && len(e.waiting) > 32 {
+		e.wake = make([]stepWake, 0, len(e.waiting))
+		for seq, s := range e.journal {
+			if s.SeenTask >= r && s.SeenTask < e.last && api.StepClosed(s.Status) {
+				e.wake = append(e.wake, stepWake{s.SeenTask, seq})
+			}
+		}
+		sort.Slice(e.wake, func(i, j int) bool { return e.wake[i].task < e.wake[j].task })
+	}
+	if r < e.last && e.wake != nil {
+		for len(e.wake) > 0 && e.wake[0].task <= r {
+			e.resolve(e.wake[0].seq)
+			e.wake = e.wake[1:]
+		}
+	} else {
+		for seq := range e.waiting {
+			e.resolve(seq)
 		}
 	}
 	for len(e.pendingSignals) > 0 && e.seen(e.pendingSignals[0].SeenTask) {
@@ -331,6 +366,18 @@ func (e *wfEnv) startRound(r int) {
 	}
 }
 
+// A live worker may emit new steps only after reconstructing the last commit.
+// The offline Replayer never has a live round, including for open runs.
+func (e *wfEnv) historical() bool { return e.offline || e.round < e.last }
+
+// Workflow recover handlers must not turn a replay error into a valid commit.
+func (e *wfEnv) reject(nd nonDeterminismError) {
+	if e.mismatch == nil {
+		e.mismatch = &nd
+	}
+	panic(nd)
+}
+
 // step allocates the next seq and returns the journal entry for it, if any.
 // It panics with nonDeterminismError if the journal recorded a different call there.
 func (e *wfEnv) step(kind, name string) (int, *api.Step) {
@@ -338,41 +385,75 @@ func (e *wfEnv) step(kind, name string) (int, *api.Step) {
 	e.nextSeq++
 	s, ok := e.journal[seq]
 	if !ok {
+		// Reject before executing a new Run callback or scheduling any work.
+		if e.historical() {
+			e.reject(nonDeterminismError{kind: ReplayExtraStep, seq: seq, msg: fmt.Sprintf("step %d: journal has no step but code now calls %s %q", seq, kind, name)})
+		}
 		return seq, nil
 	}
 	if s.Kind != kind || s.Name != name {
-		panic(nonDeterminismError{msg: fmt.Sprintf("step %d: journal has %s %q but code now calls %s %q", seq, s.Kind, s.Name, kind, name), seq: seq})
+		e.reject(nonDeterminismError{msg: fmt.Sprintf("step %d: journal has %s %q but code now calls %s %q", seq, s.Kind, s.Name, kind, name), seq: seq})
+	}
+	// A local result or signal consumption is visible in its scheduling task,
+	// including in journals written before scheduled_task was added.
+	if s.ScheduledTask == 0 && (kind == api.KindLocal || kind == api.KindSignal) {
+		s.ScheduledTask = s.SeenTask
+	}
+	if s.ScheduledTask != 0 && s.ScheduledTask != e.round {
+		e.reject(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: journal scheduled %s %q in task %d, code now calls it in task %d", seq, kind, name, s.ScheduledTask, e.round)})
 	}
 	return seq, &s
 }
 
 func (e *wfEnv) newFuture() *future { return &future{env: e} }
 
-// pending registers a future for an activity/timer/child step and resolves it if its result is visible.
-func (e *wfEnv) pending(seq int, s *api.Step) *future {
+// pending registers an unresolved step for delivery and cancellation.
+// Resolved futures belong only to code that still holds them.
+func (e *wfEnv) pending(sc *scope, seq int, s *api.Step, cmdKind string) *future {
 	f := e.newFuture()
 	if s != nil && e.stepVisible(s) {
 		f.set(stepResult(s))
-	} else {
-		e.waiting[seq] = f
+		return f
 	}
+	if sc.pending == nil {
+		sc.pending = make(map[int]string)
+	}
+	sc.pending[seq] = cmdKind
+	f.scope = sc
+	e.waiting[seq] = f
 	return f
 }
 
-// cancelPending sets up what happens when sc is canceled while the step is pending:
-// the future fails with ErrCanceled and (unless already done) a cancel command is sent.
-func (e *wfEnv) cancelPending(sc *scope, seq int, f *future, cmdKind string) {
-	sc.onCancel(func() {
-		if f.ready {
-			return
-		}
-		s, inJournal := e.journal[seq]
-		if !inJournal || (!s.CancelRequested && !api.StepClosed(s.Status)) {
+func (e *wfEnv) resolve(seq int) {
+	f := e.waiting[seq]
+	if f == nil {
+		return
+	} // cancellation may have won an earlier round
+	if s, ok := e.journal[seq]; ok && e.stepVisible(&s) {
+		delete(f.scope.pending, seq)
+		f.scope = nil
+		delete(e.waiting, seq)
+		f.set(stepResult(&s))
+	}
+}
+
+func (e *wfEnv) cancelPending(seq int, cmdKind string) {
+	f := e.waiting[seq]
+	s, inJournal := e.journal[seq]
+	if s.CancelTask != 0 && s.CancelTask == e.round {
+		// Mark only the replay copy. The history stays immutable.
+		s.CancelTask = 0
+		e.journal[seq] = s
+	} else {
+		// Older servers delivered child cancellations without flagging the parent.
+		legacyChild := e.historical() && cmdKind == api.CmdCancelChild && s.ScheduledTask == 0
+		if !legacyChild && (!inJournal || (!s.CancelRequested && !api.StepClosed(s.Status))) {
 			e.commands = append(e.commands, api.Command{Kind: cmdKind, Seq: seq})
 		}
-		delete(e.waiting, seq)
-		f.set(nil, ErrCanceled)
-	})
+	}
+	delete(e.waiting, seq)
+	f.scope = nil
+	f.set(nil, ErrCanceled)
 }
 
 func stepResult(s *api.Step) (json.RawMessage, error) {
@@ -447,8 +528,7 @@ func ExecuteActivity[T any](ctx Context, name string, input any, opts ActivityOp
 		e.commands = append(e.commands, api.Command{Kind: api.CmdScheduleActivity, Seq: seq, Name: name, Input: in,
 			Activity: opts.toAPI(e.info.Queue)})
 	}
-	f := e.pending(seq, s)
-	e.cancelPending(ctx.sc, seq, f, api.CmdCancelActivity)
+	f := e.pending(ctx.sc, seq, s, api.CmdCancelActivity)
 	return Future[T]{f}
 }
 
@@ -465,8 +545,7 @@ func NewTimer(ctx Context, d time.Duration) Future[struct{}] {
 	if s == nil {
 		e.commands = append(e.commands, api.Command{Kind: api.CmdStartTimer, Seq: seq, Name: "timer", Duration: api.Duration(d)})
 	}
-	f := e.pending(seq, s)
-	e.cancelPending(ctx.sc, seq, f, api.CmdCancelTimer)
+	f := e.pending(ctx.sc, seq, s, api.CmdCancelTimer)
 	return Future[struct{}]{f}
 }
 
@@ -573,8 +652,7 @@ func ExecuteChildWorkflow[T any](ctx Context, opts ChildOptions, workflowType st
 			Child: &api.ChildOptions{WorkflowID: opts.ID, Queue: opts.Queue, ParentClosePolicy: opts.ParentClosePolicy, Tags: opts.Tags,
 				ExecutionTimeout: api.Duration(opts.ExecutionTimeout), RunTimeout: api.Duration(opts.RunTimeout)}})
 	}
-	f := e.pending(seq, s)
-	e.cancelPending(ctx.sc, seq, f, api.CmdCancelChild)
+	f := e.pending(ctx.sc, seq, s, api.CmdCancelChild)
 	return Future[T]{f}
 }
 
@@ -607,23 +685,25 @@ const DefaultVersion = -1
 //	if sutra.GetVersion(ctx, "add-fraud-check", sutra.DefaultVersion, 1) == 1 { ... new step ... }
 func GetVersion(ctx Context, changeID string, minSupported, maxSupported int) int {
 	e := ctx.env
+	if minSupported > maxSupported || minSupported < DefaultVersion {
+		e.reject(nonDeterminismError{msg: fmt.Sprintf("invalid version range %d..%d for %q", minSupported, maxSupported, changeID)})
+	}
 	if v, ok := e.versions[changeID]; ok {
 		if v < minSupported || v > maxSupported {
-			panic(nonDeterminismError{msg: fmt.Sprintf("version %d of %q is no longer supported (code supports %d..%d)", v, changeID, minSupported, maxSupported)})
+			e.reject(nonDeterminismError{msg: fmt.Sprintf("version %d of %q is no longer supported (code supports %d..%d)", v, changeID, minSupported, maxSupported)})
 		}
 		return v
 	}
 	v := maxSupported
-	if e.maxSeq >= e.nextSeq || e.historyClosed {
-		// This run already went past here with the old code (or, for a closed run's
-		// history, closed without ever reaching this point).
+	if e.historical() {
+		// A wait can finish a task without allocating any journal step.
 		v = DefaultVersion
 	} else {
 		e.commands = append(e.commands, api.Command{Kind: api.CmdSetVersion, Name: changeID, Version: v})
 	}
 	e.versions[changeID] = v
 	if v < minSupported {
-		panic(nonDeterminismError{msg: fmt.Sprintf("run predates change %q and the old code path (DefaultVersion) was removed", changeID)})
+		e.reject(nonDeterminismError{msg: fmt.Sprintf("run predates change %q and the old code path (DefaultVersion) was removed", changeID)})
 	}
 	return v
 }
@@ -687,35 +767,29 @@ func GetSignalChannel(ctx Context, name string) SignalChannel {
 }
 
 // available reports whether a signal can be received now.
-func (c SignalChannel) available() bool { return c.next() != nil }
-
-func (c SignalChannel) next() *api.Signal {
+func (c SignalChannel) available() bool {
 	ready := c.env.readySignals[c.name]
-	if ready == nil {
-		return nil
-	}
-	for ready.Len() > 0 {
-		s := (*ready)[0]
-		if !c.env.taken[s.ID] {
-			return s
-		}
-		heap.Pop(ready)
-	}
-	return nil
+	return ready != nil && ready.Len() > 0
 }
 
-// take receives the next available signal (the caller checked available).
+// take removes the oldest visible signal immediately. A committed signal is
+// never sent again on the same sticky continuation.
 func (c SignalChannel) take(out any) {
 	e := c.env
 	seq, s := e.step(api.KindSignal, c.name)
-	var payload json.RawMessage
+	ready := e.readySignals[c.name]
+	sig := heap.Pop(ready).(*api.Signal)
+	if ready.Len() == 0 && !e.historical() {
+		delete(e.readySignals, c.name)
+	}
+	payload := sig.Payload
 	if s != nil {
+		if s.SignalID != sig.ID {
+			e.reject(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: journal consumed signal %d but replay selected %d", seq, s.SignalID, sig.ID)})
+		}
 		payload = s.Output
-		e.taken[s.SignalID] = true
-	} else if sig := c.next(); sig != nil {
-		e.taken[sig.ID] = true
+	} else {
 		e.commands = append(e.commands, api.Command{Kind: api.CmdConsumeSignal, Seq: seq, Name: c.name, SignalID: sig.ID})
-		payload = sig.Payload
 	}
 	e.disp.progress++
 	if out != nil && len(payload) > 0 && string(payload) != "null" {

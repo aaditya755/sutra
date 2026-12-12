@@ -4,7 +4,7 @@
 
 Each workflow task used to go to any free worker. That worker had to read the run's whole **journal** (the list of steps the run has already taken) before it could go on. For a long run, that cost more every time.
 
-A **sticky worker** keeps the run with one worker. After each task, that worker keeps the run's state in memory. The next task then only sends the new steps and signals. The cost no longer grows with the length of the history.
+A **sticky worker** keeps the run with one worker. After each task, that worker keeps the run's state in memory. The next task sends open steps, newly closed steps, and signals the worker has yet to see. After each saved task, the worker releases the replay journal from the cache. It keeps the paused workflow, pending work, buffered signals, and values held by workflow code.
 
 This is **off by default**.
 
@@ -34,7 +34,7 @@ How it works:
 1. After a worker finishes a task, it keeps the run in memory. That includes the journal and the paused workflow code.
 2. The completion tells the server the worker's sticky ID. The server saves it on the run.
 3. The run's next task goes to that same worker. Other workers see it only after `SUTRA_STICKY_TIMEOUT`.
-4. The task is **partial**. It has only the steps and signals that no task has seen yet. It does not have the full journal or the run input.
+4. The task is **partial**. It contains open steps, newly closed steps, and signals the worker has yet to see. The worker uses its cached workflow state to resume.
 
 Watch `sutra_sticky_tasks_total` by its `result` label (`hit`, `fallback`, `full`). Use `sutra_sticky_enabled` to see whether the setting is on. The alert `SutraStickyFallbackHigh` fires when fallbacks are high.
 
@@ -53,7 +53,7 @@ Archived runs have no tasks, so there is nothing to stick to.
 
 - **Off by default.** Turn it on for one namespace or one worker set first, and watch the metrics.
 - **A dead worker costs time.** Each of its cached runs waits one sticky timeout on its next task.
-- **Memory.** Each paused piece of workflow code uses one goroutine (a small Go thread) while its run is cached. A bigger `StickyCacheSize` uses more memory.
+- **Memory.** Cached workflows use memory for paused workflow code, pending work, buffered signals, and workflow values. A bigger `StickyCacheSize` can use more memory.
 - **The journal is still the source of truth.** The cache is only a copy. Any doubt means a full replay.
 
 ## See also

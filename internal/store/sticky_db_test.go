@@ -22,7 +22,7 @@ func stickyRun(t *testing.T, db *DB, ns, owner string) *RunRow {
 		if err := tx.InsertRun(ctx, r); err != nil {
 			return err
 		}
-		return tx.FinishTaskBookkeeping(ctx, r.RunID, 1, nil, nil, owner)
+		return tx.FinishTaskBookkeeping(ctx, r.RunID, 1, nil, nil, owner, 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestStickyRoutingDB(t *testing.T) {
 	}
 	enqueue(t, db, e) // something happened while the task ran: rerun
 	if err := db.InTx(ctx, func(tx *Tx) error {
-		if err := tx.FinishTaskBookkeeping(ctx, e.RunID, 2, nil, nil, "cache-A"); err != nil {
+		if err := tx.FinishTaskBookkeeping(ctx, e.RunID, 2, nil, nil, "cache-A", 1); err != nil {
 			return err
 		}
 		return tx.FinishWorkflowTask(ctx, te)

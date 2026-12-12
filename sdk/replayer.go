@@ -126,50 +126,18 @@ func (r *Replayer) ReplayHistory(doc *api.HistoryDocument) error {
 	if task.TaskNumber == 0 {
 		return nil // no workflow task finished yet: nothing was recorded to compare against
 	}
-	closed := historyClosed(doc.Run.Status)
-	out, failure := runReplayOpts(def, task, replayOptions{historyClosed: closed, checkInputs: !r.opts.IgnoreInputs})
+	out, failure := runReplayOpts(def, task, replayOptions{offline: true, checkInputs: !r.opts.IgnoreInputs})
 	if failure != nil {
 		if out.mismatch != nil {
 			kind := ReplayMismatch
-			if out.mismatch.input {
-				kind = ReplayInputMismatch
+			if out.mismatch.kind != "" {
+				kind = out.mismatch.kind
 			}
 			return fail(kind, out.mismatch.seq, "%s", out.mismatch.msg)
 		}
 		return fail(ReplayPanic, 0, "workflow code panicked: %s", failure.Message)
 	}
 	env := out.env
-	// Every call the code made must already be in the journal: the replay stops at the
-	// last workflow task that finished, and that task's calls were all recorded.
-	for _, c := range env.commands {
-		switch c.Kind {
-		case api.CmdScheduleActivity, api.CmdStartTimer, api.CmdStartChild, api.CmdRecordLocal, api.CmdConsumeSignal:
-			return fail(ReplayExtraStep, c.Seq, "step %d: journal has no step but code now calls %s %q", c.Seq, commandStep(c.Kind), c.Name)
-		case api.CmdCancelActivity, api.CmdCancelTimer, api.CmdCancelChild:
-			// Fine when the run canceled it too: the step is CANCELED, or flagged, or it
-			// closed after the last task (its cancel may have been in that task).
-			s, ok := originalStep(doc, c.Seq)
-			if ok && !s.CancelRequested && s.Status != api.StepCanceled && !(api.StepClosed(s.Status) && s.SeenTask == 0) {
-				return fail(ReplayExtraStep, c.Seq, "step %d: code now cancels %s %q but the run did not cancel it", c.Seq, s.Kind, s.Name)
-			}
-		}
-	}
-	// Every step in the journal must have been called by the code.
-	if called := env.nextSeq - 1; called < env.maxSeq {
-		seqs := make([]int, 0, len(env.journal))
-		for seq := range env.journal {
-			if seq > called {
-				seqs = append(seqs, seq)
-			}
-		}
-		sort.Ints(seqs)
-		s := env.journal[seqs[0]]
-		how := "is waiting for something else"
-		if out.finished {
-			how = "returned first"
-		}
-		return fail(ReplayMissingStep, s.Seq, "step %d: journal has %s %q but code did not call it (the workflow %s)", s.Seq, s.Kind, s.Name, how)
-	}
 	// The run must end the same way.
 	got := "still waiting"
 	if out.finished {
@@ -186,19 +154,6 @@ func (r *Replayer) ReplayHistory(doc *api.HistoryDocument) error {
 	return nil
 }
 
-func originalStep(doc *api.HistoryDocument, seq int) (api.Step, bool) {
-	for _, s := range doc.Steps {
-		if s.Seq == seq {
-			return s, true
-		}
-	}
-	return api.Step{}, false
-}
-
-func historyClosed(status string) bool {
-	return status != api.StatusRunning && status != api.StatusQueued
-}
-
 // taskFromHistory builds the workflow task the replay engine runs: the last workflow
 // task that finished (number run.task_count). Results and signals that arrived after
 // it (seen_task 0) are hidden, because no task had shown them to the code yet.
@@ -206,7 +161,9 @@ func taskFromHistory(doc *api.HistoryDocument) *api.WorkflowTask {
 	t := &api.WorkflowTask{TaskNumber: doc.Run.TaskCount, Run: doc.Run, Steps: make([]api.Step, 0, len(doc.Steps))}
 	for _, s := range doc.Steps {
 		if api.StepClosed(s.Status) && s.SeenTask == 0 {
-			s.Status, s.Output, s.Error = api.StepStarted, nil, nil // arrived after the last task
+			// A cancellation may have completed after the last task. Suppress
+			// reissuing it while keeping the result invisible.
+			s.Status, s.Output, s.Error, s.CancelRequested = api.StepStarted, nil, nil, true
 		}
 		t.Steps = append(t.Steps, s)
 	}
@@ -216,22 +173,6 @@ func taskFromHistory(doc *api.HistoryDocument) *api.WorkflowTask {
 		}
 	}
 	return t
-}
-
-func commandStep(kind string) string {
-	switch kind {
-	case api.CmdScheduleActivity:
-		return api.KindActivity
-	case api.CmdStartTimer:
-		return api.KindTimer
-	case api.CmdStartChild:
-		return api.KindChild
-	case api.CmdRecordLocal:
-		return api.KindLocal
-	case api.CmdConsumeSignal:
-		return api.KindSignal
-	}
-	return kind
 }
 
 func outcomeText(got string, out *replayOutcome) string {

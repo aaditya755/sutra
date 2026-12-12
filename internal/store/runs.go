@@ -30,6 +30,7 @@ type RunRow struct {
 	ParentClosePolicy *string
 	Tags              map[string]any
 	State             []byte
+	ReplayAttempts    map[int]int
 	Versions          map[string]int
 	ConcurrencyKey    *string
 	Priority          int
@@ -51,23 +52,24 @@ func (r *RunRow) Open() bool { return r.Status == api.StatusRunning || r.Status 
 
 func (r *RunRow) API() api.Run {
 	out := api.Run{
-		RunID:        r.RunID.String(),
-		WorkflowID:   r.WorkflowID,
-		WorkflowType: r.WorkflowType,
-		Queue:        r.Queue,
-		Status:       r.Status,
-		Input:        r.Input,
-		Result:       r.Result,
-		Error:        r.Error,
-		TaskError:    r.TaskError,
-		Blocked:      r.TaskError != nil && r.TaskError.Type == "NonDeterminism" && r.Open(),
-		Tags:         r.Tags,
-		State:        r.State,
-		Priority:     r.Priority,
-		TaskCount:    r.TaskCount,
-		Versions:     r.Versions,
-		CreatedAt:    r.CreatedAt,
-		ClosedAt:     r.ClosedAt,
+		RunID:          r.RunID.String(),
+		WorkflowID:     r.WorkflowID,
+		WorkflowType:   r.WorkflowType,
+		Queue:          r.Queue,
+		Status:         r.Status,
+		Input:          r.Input,
+		Result:         r.Result,
+		Error:          r.Error,
+		TaskError:      r.TaskError,
+		Blocked:        r.TaskError != nil && r.TaskError.Type == "NonDeterminism" && r.Open(),
+		Tags:           r.Tags,
+		State:          r.State,
+		Priority:       r.Priority,
+		TaskCount:      r.TaskCount,
+		ReplayAttempts: r.ReplayAttempts,
+		Versions:       r.Versions,
+		CreatedAt:      r.CreatedAt,
+		ClosedAt:       r.ClosedAt,
 	}
 	if r.ConcurrencyKey != nil {
 		out.ConcurrencyKey = *r.ConcurrencyKey
@@ -94,14 +96,14 @@ func (r *RunRow) API() api.Run {
 const runCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
 	input, result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
 	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
-	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx`
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx, replay_attempts`
 
 // Search responses omit input and result. Avoid reading those potentially large
 // values from Postgres when listing runs; scanRun still sees the same columns.
 const searchRunCols = `run_id, ns, workflow_id, workflow_type, queue, status, request_id,
 	NULL::bytea AS input, NULL::bytea AS result, error, task_error, task_count, parent_run_id, parent_seq, parent_close_policy,
 	tags, state, versions, concurrency_key, priority, continued_from, schedule_id, created_at, closed_at,
-	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx`
+	scheduled_for, backfill_id, deadline, execution_deadline, run_timeout_ms, sticky_worker, trace_ctx, replay_attempts`
 
 func scanRun(row pgx.Row) (*RunRow, error) {
 	var r RunRow
@@ -109,7 +111,7 @@ func scanRun(row pgx.Row) (*RunRow, error) {
 	if err := row.Scan(&r.RunID, &r.NS, &r.WorkflowID, &r.WorkflowType, &r.Queue, &r.Status, &r.RequestID,
 		&r.Input, &r.Result, &errJSON, &taskErrJSON, &r.TaskCount, &r.ParentRunID, &r.ParentSeq, &r.ParentClosePolicy,
 		&tagsJSON, &r.State, &versionsJSON, &r.ConcurrencyKey, &r.Priority, &r.ContinuedFrom, &r.ScheduleID, &r.CreatedAt, &r.ClosedAt,
-		&r.ScheduledFor, &r.BackfillID, &r.Deadline, &r.ExecutionDeadline, &r.RunTimeoutMS, &r.StickyWorker, &r.TraceCtx); err != nil {
+		&r.ScheduledFor, &r.BackfillID, &r.Deadline, &r.ExecutionDeadline, &r.RunTimeoutMS, &r.StickyWorker, &r.TraceCtx, &r.ReplayAttempts); err != nil {
 		return nil, notFound(err)
 	}
 	r.Error = decodeErr(errJSON)
@@ -291,9 +293,11 @@ func (t *Tx) SetRunTaskError(ctx context.Context, runID uuid.UUID, e *api.Error)
 // FinishTaskBookkeeping records that workflow task n completed: the task counter,
 // which steps and signals it saw first, and the latest tags, state and versions.
 // stickyWorker is the worker cache that now holds the run ("" = none).
-func (t *Tx) FinishTaskBookkeeping(ctx context.Context, runID uuid.UUID, n int, seenSteps []int, seenSignals []int64, stickyWorker string) error {
-	if _, err := t.tx.Exec(ctx, `UPDATE runs SET task_count = $2, task_error = NULL, updated_at = now(), sticky_worker = nullif($3, '')
-		WHERE run_id = $1`, runID, n, stickyWorker); err != nil {
+func (t *Tx) FinishTaskBookkeeping(ctx context.Context, runID uuid.UUID, n int, seenSteps []int, seenSignals []int64, stickyWorker string, attempt int) error {
+	if _, err := t.tx.Exec(ctx, `UPDATE runs SET task_count = $2, task_error = NULL, updated_at = now(), sticky_worker = nullif($3, ''),
+		replay_attempts = CASE WHEN $4::int > 1 THEN coalesce(replay_attempts, '{}'::jsonb) ||
+			jsonb_build_object(($2::int)::text, $4::int) ELSE replay_attempts END
+		WHERE run_id = $1`, runID, n, stickyWorker, attempt); err != nil {
 		return err
 	}
 	if len(seenSteps) > 0 {
@@ -323,7 +327,7 @@ func (t *Tx) SetRunState(ctx context.Context, runID uuid.UUID, state []byte) err
 }
 
 func (t *Tx) SetRunVersion(ctx context.Context, runID uuid.UUID, changeID string, version int) error {
-	_, err := t.tx.Exec(ctx, `UPDATE runs SET versions = versions || jsonb_build_object($2::text, $3::int) WHERE run_id = $1`,
+	_, err := t.tx.Exec(ctx, `UPDATE runs SET versions = versions || jsonb_build_object($2::text, $3::bigint) WHERE run_id = $1`,
 		runID, changeID, version)
 	return err
 }

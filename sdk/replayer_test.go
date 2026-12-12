@@ -77,13 +77,13 @@ func (s *sim) apply(req *api.CompleteWorkflowTaskRequest, n int) []api.Command {
 	for _, c := range req.Commands {
 		switch c.Kind {
 		case api.CmdScheduleActivity:
-			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindActivity, Name: c.Name, Status: api.StepScheduled, Input: c.Input})
+			s.doc.Steps = append(s.doc.Steps, api.Step{ScheduledTask: n, Seq: c.Seq, Kind: api.KindActivity, Name: c.Name, Status: api.StepScheduled, Input: c.Input})
 		case api.CmdStartTimer:
-			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindTimer, Name: c.Name, Status: api.StepScheduled})
+			s.doc.Steps = append(s.doc.Steps, api.Step{ScheduledTask: n, Seq: c.Seq, Kind: api.KindTimer, Name: c.Name, Status: api.StepScheduled})
 		case api.CmdStartChild:
-			s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindChild, Name: c.Name, Status: api.StepStarted, Input: c.Input})
+			s.doc.Steps = append(s.doc.Steps, api.Step{ScheduledTask: n, Seq: c.Seq, Kind: api.KindChild, Name: c.Name, Status: api.StepStarted, Input: c.Input})
 		case api.CmdRecordLocal:
-			st := api.Step{Seq: c.Seq, Kind: api.KindLocal, Name: c.Name, Status: api.StepCompleted, Output: c.Output, Error: c.Error, SeenTask: n}
+			st := api.Step{ScheduledTask: n, Seq: c.Seq, Kind: api.KindLocal, Name: c.Name, Status: api.StepCompleted, Output: c.Output, Error: c.Error, SeenTask: n}
 			if c.Error != nil {
 				st.Status = api.StepFailed
 			}
@@ -93,11 +93,12 @@ func (s *sim) apply(req *api.CompleteWorkflowTaskRequest, n int) []api.Command {
 				if sg := &s.doc.Signals[i]; sg.ID == c.SignalID {
 					sg.ConsumedSeq = c.Seq
 					id := sg.ID
-					s.doc.Steps = append(s.doc.Steps, api.Step{Seq: c.Seq, Kind: api.KindSignal, Name: sg.Name, Status: api.StepCompleted,
+					s.doc.Steps = append(s.doc.Steps, api.Step{ScheduledTask: n, Seq: c.Seq, Kind: api.KindSignal, Name: sg.Name, Status: api.StepCompleted,
 						Output: sg.Payload, SignalID: id, SeenTask: n})
 				}
 			}
 		case api.CmdCancelActivity, api.CmdCancelTimer, api.CmdCancelChild:
+			s.step(c.Seq).CancelTask = n
 			if st := s.step(c.Seq); !api.StepClosed(st.Status) {
 				st.Status, st.Error = api.StepCanceled, &api.Error{Type: "Canceled", Message: "canceled by the workflow"}
 			}

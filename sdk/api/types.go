@@ -145,6 +145,7 @@ type Run struct {
 	Deadline          *time.Time     `json:"deadline,omitempty"`
 	ExecutionDeadline *time.Time     `json:"execution_deadline,omitempty"`
 	RunTimeout        Duration       `json:"run_timeout,omitempty"`
+	ReplayAttempts    map[int]int    `json:"replay_attempts,omitempty"` // successful workflow task attempts above one
 	TaskCount         int            `json:"task_count"`
 	Versions          map[string]int `json:"versions,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
@@ -169,7 +170,9 @@ type Step struct {
 	LastHeartbeatAt *time.Time       `json:"last_heartbeat_at,omitempty"`
 	FireAt          *time.Time       `json:"fire_at,omitempty"`
 	SignalID        int64            `json:"signal_id,omitempty"`
-	SeenTask        int              `json:"seen_task,omitempty"` // workflow task that first saw the result (0 = not yet)
+	CancelTask      int              `json:"cancel_task,omitempty"`    // workflow task that issued a cancellation, if recorded
+	ScheduledTask   int              `json:"scheduled_task,omitempty"` // task that emitted the step, zero for legacy journals
+	SeenTask        int              `json:"seen_task,omitempty"`      // workflow task that first saw the result (0 = not yet)
 	CancelRequested bool             `json:"cancel_requested,omitempty"`
 	ChildRunID      string           `json:"child_run_id,omitempty"`
 	ScheduledAt     time.Time        `json:"scheduled_at"`
