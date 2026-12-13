@@ -2,6 +2,10 @@
 
 Sutra is a reliability engine, so tests are about proving **no run is lost, done twice by mistake, or stuck**, even when things break.
 
+## Trace collection during failure tests
+
+The end-to-end target starts the tracing profile before the server replicas. This keeps both exporters connected during the suite. Starting the collector only when the trace assertion runs can lose server spans while an exporter retries earlier batches. The test still requires an unbroken parent chain across the client, server and worker, including workflow-task completion. The test collector retains up to 20,000 traces in memory. The quickstart has no collector.
+
 ## Three levels
 
 | Level | Where | Runs with | What it proves |

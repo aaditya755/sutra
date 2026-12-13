@@ -35,6 +35,12 @@ services:
       OTEL_BSP_SCHEDULE_DELAY: "200"
   sutra-2: *e2e
 
+  # Keep the collector reachable before either replica starts exporting.
+  # Bound the in-memory trace store during large fan-out tests.
+  jaeger:
+    environment:
+      MEMORY_MAX_TRACES: "20000"
+
   # A third server used only by the supervision tests (test/e2e/supervision_test.go):
   # not behind the load balancer, started per test with injected faults.
   #   SUTRA_TEST_FAULT=timers:panic docker compose ... --profile fault up -d sutra-fault

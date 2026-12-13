@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Start the test trace collector before the replicas to avoid missing spans from exporter startup retries.
+
 - Add an image-digest quickstart, upgrade and troubleshooting guides, community policies, documentation checks and a public Helm image default.
 
 ## [0.1.0-beta.1](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.1)

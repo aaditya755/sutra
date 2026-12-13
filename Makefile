@@ -25,6 +25,7 @@ test:            ## Unit tests
 	cd sdk && go test -race ./...
 
 e2e:             ## End-to-end tests in Docker, including failure cases
+	$(COMPOSE_E2E) --profile tracing up -d --wait jaeger
 	$(COMPOSE_E2E) up -d --build --wait
 	go test -tags e2e -count=1 -timeout 30m -v ./test/e2e/... > test/e2e/last-run.log 2>&1; status=$$?; cat test/e2e/last-run.log; exit $$status
 
