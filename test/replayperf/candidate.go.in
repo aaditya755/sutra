@@ -1,0 +1,29 @@
+package sutra
+
+import (
+	"bytes"
+	"encoding/json"
+
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+func decodeResponse(data []byte, out any) error {
+	task, ok := out.(*api.WorkflowTask)
+	if !ok || task == nil || len(data) < 64<<10 || task.Steps != nil {
+		return json.Unmarshal(data, out)
+	}
+	// Avoid repeatedly growing a large journal. Payloads can also contain
+	// "seq", so bound the hint and let JSON alone determine the actual steps.
+	n := min(bytes.Count(data, []byte(`"seq":`)), 8192, len(data)/128)
+	if n < 128 {
+		return json.Unmarshal(data, out)
+	}
+	task.Steps = make([]api.Step, 0, n)
+	err := json.Unmarshal(data, out)
+	// An omitted field must stay nil. For [] the decoder replaces the
+	// backing slice with a new empty slice, and null clears it.
+	if len(task.Steps) == 0 && cap(task.Steps) == n {
+		task.Steps = nil
+	}
+	return err
+}

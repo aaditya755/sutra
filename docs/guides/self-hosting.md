@@ -9,10 +9,10 @@
 
 ## Linux VM on AWS, Azure, GCP or bare metal
 
-Use the same Linux image and reachable PostgreSQL (tested locally with 17). Build with `docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.1.0-beta.1 -t sutra:0.1.0-beta.1 .`. Provision a dedicated database and schema owner with migration rights. Supply a protected env file outside the checkout with SUTRA_DATABASE_URL (PostgreSQL DSN with TLS verification and trusted CA) and SUTRA_BOOTSTRAP_ADMIN_KEY (unique random secret). Never reuse the demo key.
+Use the same Linux image and reachable PostgreSQL (tested locally with 17). Build with `docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.1.0-beta.2 -t sutra:0.1.0-beta.2 .`. Provision a dedicated database and schema owner with migration rights. Supply a protected env file outside the checkout with SUTRA_DATABASE_URL (PostgreSQL DSN with TLS verification and trusted CA) and SUTRA_BOOTSTRAP_ADMIN_KEY (unique random secret). Never reuse the demo key.
 
 ```sh
-docker run -d --name sutra --restart unless-stopped --env-file /etc/sutra/server.env -p 127.0.0.1:7233:7233 sutra:0.1.0-beta.1
+docker run -d --name sutra --restart unless-stopped --env-file /etc/sutra/server.env -p 127.0.0.1:7233:7233 sutra:0.1.0-beta.2
 curl -f http://127.0.0.1:7233/readyz
 ```
 

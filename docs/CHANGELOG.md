@@ -2,9 +2,24 @@
 
 ## Unreleased
 
-- Start the test trace collector before the replicas to avoid missing spans from exporter startup retries.
+### 0.1.0-beta.2 candidate
 
+#### Engine and Go SDK
+
+- Insert single history events directly. Larger batches still use ordered inserts.
+- Lease an activity and mark its step started in one SQL statement. Queue limits, deadline checks and lease fencing remain in force.
+- Reuse response buffers for successful Go SDK workflow polls. Each process keeps at most eight idle buffers of up to 512 KiB each. Larger responses are still accepted.
+- Add experimental post-commit notification batching. The default keeps transactional notifications. See [latency and recovery trade-offs](reference/settings.md#notification-batching) and [benchmark results](../test/replayperf/README.md#beta2-candidate-observations).
+
+#### Operations and testing
+
+- Add isolated Docker replay comparisons, repeated load tests, upgrade checks and failure injection. Verify payload references after restoring a database copy.
+- Fix a race in the SDK staging test and start the trace collector before the replicas to avoid missing spans during startup.
 - Add an image-digest quickstart, upgrade and troubleshooting guides, community policies, documentation checks and a public Helm image default.
+
+#### Upgrade notes
+
+There are no new migrations or worker protocol changes. Keep PostgreSQL synchronous commits enabled. Leave batching off during the upgrade. To test it separately, set `SUTRA_BATCH_NOTIFY=on`. Set it back to `off` and restart all servers to restore transactional notifications. Follow the [upgrade checklist](guides/upgrades.md) for application-specific replay validation.
 
 ## [0.1.0-beta.1](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.1)
 

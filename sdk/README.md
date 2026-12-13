@@ -1,6 +1,6 @@
 # Sutra Go SDK
 
-Go 1.26. Import `github.com/debrajrout/sutra/sdk`. Install the beta in your Go module:
+Go 1.26. Import `github.com/debrajrout/sutra/sdk`. The source tree targets beta.2. Install the published beta.1 in your Go module with the matching beta.1 server.
 
 ```sh
 go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.1

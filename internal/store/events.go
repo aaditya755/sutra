@@ -70,6 +70,36 @@ func (t *Tx) flushEvents(ctx context.Context) error {
 	if len(t.events) == 0 {
 		return nil
 	}
+	// A single event needs no arrays, unnest or ordering. Keep the same
+	// transaction and usage accounting for both paths.
+	var err error
+	if len(t.events) == 1 {
+		e := t.events[0]
+		_, err = t.tx.Exec(ctx, `INSERT INTO run_events (run_id, type, seq, attempt, worker, details)
+			VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, e.RunID, e.Type, e.Seq, e.Attempt, e.Worker, eventDetails(e))
+	} else {
+		err = t.insertEvents(ctx)
+	}
+	if err == nil {
+		for _, e := range t.events {
+			t.Count(e.NS, api.UsageEvents, 1)
+		}
+	}
+	t.events = nil
+	return err
+}
+
+func eventDetails(e Event) *string {
+	if len(e.Details) > 0 {
+		if b, err := json.Marshal(e.Details); err == nil {
+			s := string(b)
+			return &s
+		}
+	}
+	return nil
+}
+
+func (t *Tx) insertEvents(ctx context.Context) error {
 	n := len(t.events)
 	runs := make([]uuid.UUID, n)
 	types := make([]string, n)
@@ -87,24 +117,13 @@ func (t *Tx) flushEvents(ctx context.Context) error {
 			v := int32(*e.Attempt)
 			attempts[i] = &v
 		}
-		if len(e.Details) > 0 {
-			if b, err := json.Marshal(e.Details); err == nil {
-				s := string(b)
-				details[i] = &s
-			}
-		}
+		details[i] = eventDetails(e)
 	}
 	// ORDER BY ord keeps id order equal to the order the engine added the events.
 	_, err := t.tx.Exec(ctx, `INSERT INTO run_events (run_id, type, seq, attempt, worker, details)
 		SELECT r, ty, s, a, w, d::jsonb FROM unnest($1::uuid[], $2::text[], $3::int[], $4::int[], $5::text[], $6::text[])
 			WITH ORDINALITY AS x(r, ty, s, a, w, d, ord) ORDER BY ord`,
 		runs, types, seqs, attempts, workers, details)
-	if err == nil {
-		for _, e := range t.events {
-			t.Count(e.NS, api.UsageEvents, 1)
-		}
-	}
-	t.events = nil
 	return err
 }
 

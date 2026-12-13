@@ -1,0 +1,27 @@
+package sutra
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+func TestDecodeLargeWorkflowTask(t *testing.T) {
+	// False matches in arbitrary payloads must never change the journal.
+	prefix := `{"run":{"input":[` + strings.Repeat(`{"seq":1},`, 9000) + `{}]}`
+	for _, suffix := range []string{
+		`}`, `,"steps":null}`, `,"steps":[]}`, `,"steps":[{"seq":7}]}`,
+		`,"steps":[{"seq":"bad"}]}`, `,"steps":[`,
+	} {
+		body := []byte(prefix + suffix)
+		var got, want api.WorkflowTask
+		err := decodeResponse(body, &got)
+		ref := json.Unmarshal(body, &want)
+		if (err == nil) != (ref == nil) || !reflect.DeepEqual(got, want) {
+			t.Errorf("different result for suffix %q: got %v, want %v", suffix, err, ref)
+		}
+	}
+}

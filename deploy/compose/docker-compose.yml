@@ -27,6 +27,7 @@ services:
     environment: &sutra-env
       SUTRA_DATABASE_URL: "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"
       SUTRA_DB_MAX_CONNS: "40"
+      SUTRA_BATCH_NOTIFY: "${SUTRA_BATCH_NOTIFY:-off}"
       SUTRA_LOG_LEVEL: info
       SUTRA_POLL_TIMEOUT: 20s
       SUTRA_SHUTDOWN_GRACE: 5s

@@ -1,0 +1,186 @@
+# Workflow engine performance and recovery tests
+
+## Release checks
+
+Use Linux containers, Python 3.10+ and Compose 2.24.4 or newer. Run these from
+the repository root. The driver uses a fresh Compose project per invocation
+and never mounts the Docker socket into the test container.
+
+```sh
+docker compose --profile demo build
+python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --workflows 2000 --rounds 5 --batch-notify --validate --outages
+python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --workflows 500 --upgrade-from sutra:0.1.0-beta.1 --validate --outages
+```
+
+The second command requires a local beta.1 server image. It runs the current
+load driver against the previous server, fingerprints completed event rows,
+replaces both replicas and checks the same rows before starting new work.
+This covers a stopped-server upgrade. It does not certify mixed-version
+replicas or custom workflow compatibility.
+
+- `--rounds` repeats the short workflow burst on the same servers and database.
+  Each round starts new workers. Check per-round SQL, deadlocks, WAL deltas and
+  server memory in the printed output directory. WAL statistics update
+  asynchronously. The samples cannot exclude slow leaks.
+- `--single` stops the second replica during the load. The load report
+  includes the selected replica count.
+- `--wal-compression` enables pglz compression of full-page images only in the
+  test database. Synchronous commit stays enabled in both configurations.
+- With `--load-only`, `--validate` runs 21 selected checks and a mixed replay
+  test with simultaneous cold and sticky workflows. `--outages` starts 20
+  workflows for each PostgreSQL restart, worker network disconnect and replica
+  kill. Combining both options adds a logical database restore and verification
+  of payload references against the original fake bucket. It does not restore
+  the bucket or simulate point-in-time recovery.
+
+## Beta.2 candidate observations
+
+Five batches of 2,000 L1 workflows on the same database with two servers and
+notification batching enabled completed at 121, 81, 95, 120 and 101 workflows/s.
+There were no lost or stuck runs, repeated activity attempts, reported history
+mismatches or recorded database deadlocks. Eight snapshots showed 31.58 to
+43.81 MiB per server and no notification lock waiters. These short runs do
+not establish a capacity target or long-term memory stability.
+
+Two 1,000-workflow comparisons used the same SDK and batched notifications
+on both sides. The control had the earlier event and lease SQL. The candidate
+removed one database round trip per successful activity claim and reduced
+aggregate event insert time from 4.13 to 3.29 seconds and from 5.79 to 4.61
+seconds. Overall throughput was lower in these pairs, 99 versus 105 and 66
+versus 73 workflows/s. The host varied substantially across runs. There is no
+demonstrated end-to-end speedup from these two SQL changes.
+
+A single-replica run reached 100 workflows/s. One pglz run reached 69 workflows/s
+and showed no WAL volume improvement over the two-replica control. Keep
+PostgreSQL durability and compression defaults. Repeat under representative
+network latency and storage before tuning.
+
+## Workflow poll decoding experiment
+
+Run from the repository root with Docker in Linux mode and Python 3 on the host.
+
+```sh
+docker build -f test/replayperf/Dockerfile -t sutra-replayperf:local .
+docker run --rm --cpus=2 --memory=1g --network=none -e GOMAXPROCS=2 sutra-replayperf:local > poll.txt
+python test/replayperf/summary.py < poll.txt
+```
+
+In PowerShell, use `Get-Content poll.txt | python test/replayperf/summary.py` for the last command.
+
+The image builds the benchmark inside a disposable copy of the SDK. Only the benchmark links Rust. Each case uses the same JSON bytes from the SDK replay fixtures. Before timing, it checks the decoded task and resulting replay commands against the standard decoder.
+
+- Baseline uses Go's encoding/json directly.
+- Go uses an experimental step count hint in candidate.go.in. Nested fields may inflate the estimate. Formatting may cause it to miss entries. The decoder still reads every step.
+- Rust counts the same compact JSON markers in one native call. Timing includes cgo and Go decoding. This measures the value of offloading the scan alone. The 32-step controls skip the scan in both variants.
+
+The default run collects five 300 ms samples per case in fixed order. Compare median time and Go heap bytes allocated per operation. These exclude HTTP, database work and workflow execution. Allocated bytes do not measure peak resident memory. Repeat on an idle machine before treating small differences as meaningful.
+
+## PostgreSQL and worker measurements
+
+Run from the root with Python 3.10+, Docker Compose 2.24.4+ and Linux containers. Build a local server first. The driver uses the current SDK and a fixed server image. Run one command at a time on an idle host.
+
+```sh
+docker build -t sutra:dev -f deploy/docker/Dockerfile .
+python test/replayperf/stack.py
+python test/replayperf/stack.py --buffers --validate --workflows 1000
+python test/replayperf/stack.py --load-only --workflows 5000
+```
+
+Each invocation creates a unique Compose project with no published ports, Postgres 17 with pg_stat_statements, fake GCS, two servers and nginx. It removes that project on exit. The Go build and module cache volumes persist. The printed temporary directory contains test binaries, logs, profiles and SQL summaries. Treat profiles as local diagnostics.
+
+The default experiment compares plain io.ReadAll with the count hint using Go overlays. The --buffers experiment compares plain io.ReadAll with the SDK's reusable poll buffers. Both run baseline, candidate, candidate, baseline. Eight independent queues each receive 256 initial signals, 128 timed signals and one recovery signal. Half the workers restart before measurement. A separate profiled run covers setup, measured work and replacement. The default experiment also varies sticky caching, worker count and connection pool size.
+
+Use `go tool pprof -top original cpu` and `go tool pprof -alloc_space -top original mem` from the results directory. Substitute candidate for original with --buffers. Profiles include the driver and workers. SQL rows contain calls, cumulative execution ms, shared blocks read and dirtied, WAL bytes, read ms and a query excerpt. The last row summarizes deadlocks, temporary bytes and database read/write ms. SQL totals include prefill and recovery.
+
+With --buffers --validate the driver also runs 21 recovery checks, followed by L1 with four worker processes. It samples database waits and container memory during load. A short run cannot establish long-term memory stability.
+
+## Poll buffer measurements on 2026-12-13
+
+The current SDK reuses up to eight idle buffers of at most 512 KiB each across workers in a process. This limits idle storage to 4 MiB. In-flight responses can be larger. The decoder still accepts the same JSON. The count hint and Rust scanner remain experiments only.
+
+Linux amd64, Go 1.27.5, Docker Desktop, two sutra:dev replicas (8046b86041dc), PostgreSQL 17 with statement statistics and tracing disabled on Sutra. Each row measures 1,024 commits at depths 256 through 383. The driver and SDK share a process. Excluded a separate run that overlapped another load generator.
+
+| Reader in run order | Commits/s | p99 ms | Allocated bytes/commit | GC cycles | CPU ms/commit |
+|---|---:|---:|---:|---:|---:|
+| Original | 251.0 | 48.2 | 1,050,824 | 335 | 6.84 |
+| Reuse | 259.1 | 41.8 | 669,508 | 188 | 5.81 |
+| Reuse | 233.2 | 56.2 | 668,574 | 186 | 6.33 |
+| Original | 246.3 | 50.2 | 1,052,998 | 341 | 6.99 |
+
+Across the two pairs, reuse cut allocated bytes by 36% and GC cycles by 45%. The throughput and p99 ranges overlap. Do not assume a speedup or extrapolate to workflow starts per second. The four runs verified 12,352 replay observations with zero failures, including replacement workers.
+
+In a separate comparison using the original reader, eight sticky workers served 3,068 of 3,088 tasks from cache. Average measured poll size fell from about 159 KB to 1.1 KB. Replacement p99 reached 2.045 seconds with a two-second sticky timeout. With 16 non-sticky workers, pools of 40 and 10 connections per replica yielded 216 and 226 commits/s respectively, but p99 rose from 105 to 165 ms with the smaller pool. These single samples do not justify changing defaults.
+
+The highest cumulative SQL time in the first reuse run was the step journal read (3,088 calls, 2.35 seconds total, no shared blocks read from storage). Event insertion and signal reads followed. PostgreSQL reported no deadlocks in this run. Investigate commit waits under bursts before changing notification or durability semantics.
+
+### Burst and recovery checks
+
+With reusable buffers the 16 focused recovery tests passed, including failed workers, stale completions, sticky eviction, timeouts, incompatible replay and retries. A separate L1 burst with four worker processes completed 5,000 workflows in 116 seconds (43 workflows/s). There were no stuck, lost or failed runs, no repeated activities in 15,000 attempts and no history discrepancies in 60,000 events. Start-to-finish p50 was 14.47 seconds and p99 was 41.94 seconds. These are burst completion times, not task pickup latency. The earlier baseline load overlapped other tests, so its throughput is unsuitable for comparison.
+
+During the burst, two manual pg_locks snapshots showed 16 and 27 waiters on the shared database object lock (class 1262, object 0, subobject 0). [PostgreSQL 17 notification code](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/commands/async.c#L867) takes that lock at commit. Samples also showed WAL and transaction waits. These observations identify contention, but do not quantify how much time each source added. Keep transactional wake-ups and synchronous commits until equivalent durability and bounded recovery are demonstrated. Two minutes of load cannot rule out leaks.
+
+## PostgreSQL notification comparison on 2026-12-13
+
+Build the current server once. Run the two commands in order, then reverse
+their order for the second pair. Each creates a fresh isolated Compose stack.
+Add `--validate` to the batched command for recovery tests after the load.
+
+```sh
+docker build -f deploy/docker/Dockerfile -t sutra-notify:local .
+python test/replayperf/stack.py --image sutra-notify:local --load-only --workflows 1000
+python test/replayperf/stack.py --image sutra-notify:local --load-only --workflows 1000 --batch-notify
+```
+
+Docker Desktop, PostgreSQL 17, two replicas with 40 primary connections each,
+four worker processes, sticky routing enabled, tracing disabled, L1 short
+workflows. The only server setting changed was `SUTRA_BATCH_NOTIFY`.
+The script prints a temporary directory containing `load.log`, query totals
+in `load.sql.txt` and periodic samples in `load-stats.txt`.
+
+| Batch | Workflows/s | Completion p50 | Completion p99 | Notification SQL calls |
+| --- | ---: | ---: | ---: | ---: |
+| off | 57 | 5.10 s | 6.12 s | 7,000 |
+| on | 117 | 2.67 s | 3.94 s | 3,541 |
+| on | 121 | 2.43 s | 3.43 s | 3,547 |
+| off | 58 | 5.31 s | 6.48 s | 7,000 |
+
+All 4,000 workflows completed with 48,000 events, no reported history mismatches,
+no activity re-runs and zero recorded database deadlocks. A statement can carry
+several hints. The short runs captured only one lock sample each, sometimes
+after the burst. Use longer tests to evaluate lock waits. All 16 selected
+recovery checks passed with batching on, including sticky owner replacement
+2.278 seconds after the signal.
+
+A further 5,000-workflow burst with batching enabled completed in 48 seconds
+at 104 workflows/s. Completion p50 was 9.89 s and p99 was 13.41 s. The driver
+checked 60,000 events and 15,000 activity attempts with no reported errors or
+re-runs. PostgreSQL recorded 17,251 notification statements and zero deadlocks.
+All four samples showed zero notification lock waiters and 3?9 WAL write
+waiters. Event inserts led the SQL profile with 40,000 calls and 18.83 seconds
+of aggregate execution time across concurrent sessions. This does not
+establish how much wall time a faster insert would save.
+
+These local burst results do not predict isolated task latency or sustained
+capacity. Keep the setting off unless local measurements justify the extra
+delay and best-effort wakeups. See [operational trade-offs](../../docs/reference/settings.md#notification-batching).
+
+## Earlier journal capacity hint comparison on 2026-12-13
+
+Hold the SDK optimization for further measurement. One sequential pair on Docker Desktop used Go 1.27.5 Linux amd64, CGO disabled, two local sutra:dev replicas (image 8046b86041dc), nginx, PostgreSQL 17 and fake GCS. Tracing was off. The same isolated stack served both runs. The first used sdk/transport.go from 2da6b92 and the second used the bounded capacity hint.
+
+| Workload and SDK | Commits/s | Signal-to-commit p99 | Driver + SDK bytes allocated/commit | Replacement p99 |
+|---|---:|---:|---:|---:|
+| Deep baseline | 226.3 | 184 ms | 1,880,067 | 100 ms |
+| Deep candidate | 202.4 | 243 ms | 1,581,664 | 97 ms |
+| Heavy payload baseline | 26.9 | 353 ms | 3,445,390 | 309 ms |
+| Heavy payload candidate | 26.6 | 390 ms | 3,373,715 | 320 ms |
+
+TestReplayConcurrentLoad measured 4,608 deep commits and 512 heavy payload commits per variant. Each variant observed 18,496 replays with no failures. Replacement samples were limited to 24 and 8 respectively. Repeat in alternating order on an idle machine before attributing latency differences to the change.
+
+The candidate passed TestCompactSignalPoll and SK1 through SK4. Sticky owner crash recovery completed in 2.274 seconds. Set SUTRA_E2E_DIRECT_METRICS=1 only when the test driver runs on the Compose network and can resolve sutra-1 and sutra-2.
+
+## Rollout plan
+
+1. Compare large journals and short controls and run SDK tests with cgo disabled.
+2. Before release, measure mixed workloads including large nested user payloads, sticky hits, eviction and replacement workers against PostgreSQL. Compare signal-to-commit p99, worker memory and replay mismatches with the previous SDK.
+3. Keep Rust experimental unless a broader prototype beats optimized Go on representative end-to-end workloads and passes the same recovery and compatibility checks.

@@ -176,6 +176,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		safego.Go("soft-delete-check", func() { payloadgc.CheckSoftDelete(bgCtx, payloads, cfg.PITRWindow, log) })
 	}
 	var wg sync.WaitGroup
+	if cfg.BatchNotify {
+		db.EnableBatchNotify()
+		sup.Go(bgCtx, &wg, supervisor.Spec{Name: "task-notifier", Run: func(c context.Context) { db.RunNotifier(c, log) }})
+	}
 	for _, spec := range []supervisor.Spec{
 		{Name: "task-listener", Run: m.Listen}, // waits for NOTIFY; quiet for long stretches is normal
 		{Name: "task-recheck", Run: m.RunRechecks, StallAfter: time.Minute},

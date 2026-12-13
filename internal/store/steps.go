@@ -202,8 +202,7 @@ func (t *Tx) InsertActivitySteps(ctx context.Context, ns string, runID uuid.UUID
 	for k := range keys {
 		list = append(list, k)
 	}
-	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, k) FROM unnest($2::text[]) AS k`, NotifyChannel, list)
-	return err
+	return t.notifyKeys(ctx, list...)
 }
 
 // InsertTimerStep journals a timer and schedules it to fire after d.

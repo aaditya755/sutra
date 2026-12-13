@@ -135,6 +135,13 @@ func TestStageSmallCompletionUntouched(t *testing.T) {
 // not sent; the task is retried after its lease and stages again).
 func TestStageFirstErrorChangesNothing(t *testing.T) {
 	srv := &stageServer{failOn: 3, status: http.StatusRequestEntityTooLarge}
+	// Register before stagingWorker so its server closes first. Canceled
+	// requests can still be executing in the handler after stagePayloads returns.
+	t.Cleanup(func() {
+		if srv.requests > 6 {
+			t.Errorf("%d staging requests after the failure; the rest should stop", srv.requests)
+		}
+	})
 	w := stagingWorker(t, srv, WorkerOptions{StagePayloadsOver: 1 << 20, StageMinPayload: 1 << 10, StageBatchBytes: 256 << 10, StageConcurrency: 2})
 	req := fanOutRequest(400, 20<<10)
 	_, err := w.stagePayloads(context.Background(), stageTask, req)
@@ -145,9 +152,6 @@ func TestStageFirstErrorChangesNothing(t *testing.T) {
 		if c.InputRef != "" || len(c.Input) == 0 {
 			t.Fatalf("command %d changed after a failed staging", i)
 		}
-	}
-	if srv.requests > 6 {
-		t.Fatalf("%d staging requests after the failure; the rest should stop", srv.requests)
 	}
 }
 

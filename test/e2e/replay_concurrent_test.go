@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,13 +51,34 @@ func receiveReplayLoadSignals(ctx sutra.Context, input replayLoadInput) (int, er
 	return input.Signals, nil
 }
 
+func TestReplayProfile(t *testing.T) {
+	if os.Getenv("SUTRA_REPLAY_LOAD") != "1" {
+		t.Skip("set SUTRA_REPLAY_LOAD=1 for profiling")
+	}
+	runs, err := strconv.Atoi(getenv("SUTRA_PROFILE_LANES", "8"))
+	if err != nil || runs < 1 || runs > 64 {
+		t.Fatal("SUTRA_PROFILE_LANES must be 1..64")
+	}
+	replayDeepRuns(t, runs, 256, 128, 128, os.Getenv("SUTRA_PROFILE_STICKY") == "1")
+}
+
+// TestMixedReplay overlaps payload-heavy cold replay with sticky cache hits
+// and replacement workers. Keep the comparison profile separate and stable.
+func TestMixedReplay(t *testing.T) {
+	if os.Getenv("SUTRA_REPLAY_LOAD") != "1" {
+		t.Skip("requires isolated replay load stack")
+	}
+	t.Run("large", func(t *testing.T) { t.Parallel(); replayDeepRuns(t, 4, 64, 32, 4096, false) })
+	t.Run("sticky", func(t *testing.T) { t.Parallel(); replayDeepRuns(t, 4, 128, 64, 192, true) })
+}
+
 func TestReplayConcurrentLoad(t *testing.T) {
 	if os.Getenv("SUTRA_REPLAY_LOAD") != "1" {
 		t.Skip("set SUTRA_REPLAY_LOAD=1 to run the replay load benchmark")
 	}
-	t.Run("deep-runs", func(t *testing.T) { replayDeepRuns(t, 24, 512, 192, 128) })
-	t.Run("very-deep-runs", func(t *testing.T) { replayDeepRuns(t, 12, 2048, 128, 64) })
-	t.Run("payload-heavy", func(t *testing.T) { replayDeepRuns(t, 8, 128, 64, 4096) })
+	t.Run("deep-runs", func(t *testing.T) { replayDeepRuns(t, 24, 512, 192, 128, false) })
+	t.Run("very-deep-runs", func(t *testing.T) { replayDeepRuns(t, 12, 2048, 128, 64, false) })
+	t.Run("payload-heavy", func(t *testing.T) { replayDeepRuns(t, 8, 128, 64, 4096, false) })
 	t.Run("queued-burst", replayQueuedBurst)
 }
 
@@ -71,11 +93,19 @@ type replayLoadObservations struct {
 	completed atomic.Int64
 	failed    atomic.Int64
 	nanos     atomic.Int64
+	cached    atomic.Int64
+	misses    atomic.Int64
 }
 
 func (o *replayLoadObservations) observe(sample sutra.WorkflowReplayObservation) {
 	o.completed.Add(1)
 	o.nanos.Add(int64(sample.Duration))
+	switch sample.Sticky {
+	case "cached":
+		o.cached.Add(1)
+	case "miss":
+		o.misses.Add(1)
+	}
 	if sample.Failed {
 		o.failed.Add(1)
 	}
@@ -88,9 +118,10 @@ func (o *replayLoadObservations) check(t *testing.T, want int) {
 		t.Fatalf("SDK replay samples=%d, want %d, failed=%d, total=%dns", completed, want, failed, nanos)
 	}
 	t.Logf("SDK replay samples=%d failed=%d mean=%s", completed, failed, (time.Duration(nanos / completed)).Round(time.Microsecond))
+	t.Logf("cached=%d misses=%d", o.cached.Load(), o.misses.Load())
 }
 
-func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int) {
+func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int, sticky bool) {
 	total := prefill + measured + 1 // one extra wake-up on a replacement worker
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
@@ -100,6 +131,10 @@ func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int) {
 	lanes := make([]replayLane, runs)
 	var observations replayLoadObservations
 	prefix := uniq(t)
+	cache := 0
+	if sticky {
+		cache = 1
+	}
 	for i := range lanes {
 		lane := &lanes[i]
 		id := fmt.Sprintf("%s-%d", prefix, i)
@@ -112,6 +147,7 @@ func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int) {
 		lane.makeWorker = func() *sutra.Worker {
 			w := sutra.NewWorker(c, id, sutra.WorkerOptions{
 				MaxConcurrentWorkflowTasks: 1, ObserveWorkflowReplay: observations.observe,
+				StickyCacheSize: cache,
 			})
 			sutra.RegisterWorkflow(w, "ReceiveReplayLoadSignals", receiveReplayLoadSignals)
 			w.Start()
@@ -179,6 +215,7 @@ func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int) {
 	elapsed := time.Since(start)
 	cpu := replayLoadCPU(t) - cpuStart
 	runtime.ReadMemStats(&after)
+	t.Logf("GC cycles=%d pause=%s", after.NumGC-before.NumGC, time.Duration(after.PauseTotalNs-before.PauseTotalNs))
 	var bytes int64
 	for _, n := range pollBytes {
 		bytes += n
@@ -216,6 +253,9 @@ func replayDeepRuns(t *testing.T, runs, prefill, measured, padBytes int) {
 	}
 	checkReplayLoadCounts(t, ctx, ids, total, total, total+1)
 	observations.check(t, runs*(total+1))
+	if sticky && observations.cached.Load() == 0 {
+		t.Fatal("sticky profile did not exercise the cache")
+	}
 }
 
 func replayQueuedBurst(t *testing.T) {

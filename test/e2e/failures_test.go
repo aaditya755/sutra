@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -154,6 +155,33 @@ func TestF6_PostgresRestart(t *testing.T) {
 	runs := startMany(t, q, "ThreeStep", 20, map[string]int{"sleep_ms": 500})
 	time.Sleep(time.Second)
 	compose(t, "restart", "-t", "2", "postgres")
+	waitReady(t, 60*time.Second)
+	waitAll(t, runs, 90*time.Second)
+}
+
+// TestIsolatedOutage coordinates with stack.py using files on a private
+// mount. The worker and test runner never need access to the Docker socket.
+func TestIsolatedOutage(t *testing.T) {
+	dir := os.Getenv("SUTRA_OUTAGE_DIR")
+	if dir == "" {
+		t.Skip("requires the isolated --outages driver")
+	}
+	q := uniq(t)
+	startWorker(t, q, "outage")
+	runs := startMany(t, q, "ThreeStep", 20, map[string]int{"sleep_ms": 2000})
+	if err := os.WriteFile(dir+"/ready", []byte("ready"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		if _, err := os.Stat(dir + "/restored"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("outage driver did not recover")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	waitReady(t, 60*time.Second)
 	waitAll(t, runs, 90*time.Second)
 }

@@ -51,6 +51,7 @@ type Config struct {
 	// Scale and observability (docs/concepts/sticky-workers.md, docs/concepts/tracing.md,
 	// docs/concepts/payloads-and-gcs.md).
 	PayloadConcurrency int           // SUTRA_PAYLOAD_CONCURRENCY: GCS uploads/downloads one request runs at once
+	BatchNotify        bool          // Coalesce queue wakeups after commit.
 	StickyOn           bool          // SUTRA_STICKY=on: route a run's next task to the worker that cached it
 	StickyTimeout      time.Duration // SUTRA_STICKY_TIMEOUT: how long that task waits for that worker
 	StageMaxBytes      int64         // SUTRA_STAGE_MAX_BYTES: most payload bytes one workflow-task lease may stage
@@ -135,6 +136,9 @@ func Load() (Config, error) {
 	}
 	if c.PayloadConcurrency < 1 || c.PayloadConcurrency > 256 {
 		return c, fmt.Errorf("SUTRA_PAYLOAD_CONCURRENCY must be between 1 and 256")
+	}
+	if c.BatchNotify, err = onOff("SUTRA_BATCH_NOTIFY", "off"); err != nil {
+		return c, err
 	}
 	if c.StickyOn, err = onOff("SUTRA_STICKY", "off"); err != nil {
 		return c, err

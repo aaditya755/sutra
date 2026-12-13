@@ -14,6 +14,10 @@
 
 You need Docker with Compose v2. The example runs the worker for you. It simulates a charge, signals approval, waits on a durable timer and ships the order. No cloud account or Go installation is required.
 
+The source build targets the [beta.2 candidate](docs/CHANGELOG.md). The published
+images, offline bundle and SDK install commands below use beta.1 until the new
+release is available. When testing from source, use the SDK in this checkout.
+
 ### Quickstart with published images
 
 In an empty directory, download the [Compose file](compose.release.yaml). It pins the three Linux amd64 images by digest. Review it before starting the stack.

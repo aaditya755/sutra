@@ -121,6 +121,9 @@ func (t *transport) once(ctx context.Context, method, path string, body []byte, 
 		return 0, err
 	}
 	defer resp.Body.Close()
+	if task, ok := out.(*api.WorkflowTask); ok && resp.StatusCode == http.StatusOK {
+		return resp.StatusCode, readWorkflowPoll(resp.Body, task)
+	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return resp.StatusCode, err
@@ -144,6 +147,35 @@ func (t *transport) once(ctx context.Context, method, path string, body []byte, 
 		return resp.StatusCode, json.Unmarshal(data, out)
 	}
 	return resp.StatusCode, nil
+}
+
+// Keep at most 4 MiB of idle poll buffers across workers. Never wait for one.
+var pollBuffers = make(chan *bytes.Buffer, 8)
+
+func readWorkflowPoll(body io.Reader, task *api.WorkflowTask) error {
+	var buf *bytes.Buffer
+	select {
+	case buf = <-pollBuffers:
+	default:
+		buf = new(bytes.Buffer)
+	}
+	defer func() {
+		if buf.Cap() <= 512<<10 {
+			buf.Reset()
+			select {
+			case pollBuffers <- buf:
+			default:
+			}
+		}
+	}()
+	if _, err := buf.ReadFrom(body); err != nil {
+		return err
+	}
+	if buf.Len() == 0 {
+		return nil
+	}
+	// Unmarshal copies RawMessage fields before the buffer is reused.
+	return json.Unmarshal(buf.Bytes(), task)
 }
 
 func temporary(status int, err error) bool {

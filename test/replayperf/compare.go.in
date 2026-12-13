@@ -1,0 +1,60 @@
+package sutra
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/debrajrout/sutra/sdk/api"
+)
+
+func BenchmarkPollDecode(b *testing.B) {
+	for _, kind := range []string{api.KindActivity, api.KindTimer, api.KindSignal} {
+		for _, n := range []int{32, 4096} {
+			def, task := workflowReplayFixture(kind, n)
+			body, err := json.Marshal(task)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var want api.WorkflowTask
+			if err := json.Unmarshal(body, &want); err != nil {
+				b.Fatal(err)
+			}
+			expected, failure := replay(def, &want)
+			if failure != nil {
+				b.Fatal(failure)
+			}
+			for _, mode := range []string{"baseline", "go", "rust"} {
+				b.Run(fmt.Sprintf("%s/%d/%s", kind, n, mode), func(b *testing.B) {
+					decode := func() (*api.WorkflowTask, error) {
+						var out api.WorkflowTask
+						if mode == "go" {
+							return &out, decodeResponse(body, &out)
+						}
+						if mode == "rust" && len(body) >= 64<<10 {
+							if hint := min(nativeCount(body), 8192, len(body)/128); hint >= 128 {
+								out.Steps = make([]api.Step, 0, hint)
+							}
+						}
+						return &out, json.Unmarshal(body, &out)
+					}
+					got, err := decode()
+					if err != nil || !reflect.DeepEqual(got, &want) {
+						b.Fatalf("decoded task differs: %v", err)
+					}
+					req, bad := replay(def, got)
+					if bad != nil || !reflect.DeepEqual(req, expected) {
+						b.Fatalf("replay differs: %v", bad)
+					}
+					b.SetBytes(int64(len(body)))
+					for b.Loop() {
+						if _, err := decode(); err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+			}
+		}
+	}
+}

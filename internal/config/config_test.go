@@ -34,3 +34,14 @@ func TestDatabaseConnectionLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchNotify(t *testing.T) {
+	t.Setenv("SUTRA_DATABASE_URL", "dbname=sutra")
+	for _, v := range []string{"", "off", "on", "invalid"} {
+		t.Setenv("SUTRA_BATCH_NOTIFY", v)
+		cfg, err := Load()
+		if (err != nil) != (v == "invalid") || cfg.BatchNotify != (v == "on") {
+			t.Fatalf("setting %q enabled=%v err=%v", v, cfg.BatchNotify, err)
+		}
+	}
+}

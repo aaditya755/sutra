@@ -119,6 +119,7 @@ These control big fan-outs, sticky workers and tracing. See [Payloads and GCS](.
 |---|---|---|
 | `SUTRA_PAYLOAD_CONCURRENCY` | `16` (1 to 256) | Most GCS transfers the server runs at once, for one completion's big payloads or one task's payload reads. The first error cancels the rest. |
 | `SUTRA_STAGE_MAX_BYTES` | `1073741824` (1 GiB; `0` = no cap) | Most payload bytes one workflow-task lease may stage for a big fan-out. Over it, staging gets `413`. |
+| `SUTRA_BATCH_NOTIFY` | `off` | Experimental. Use `on` to group task wakeups after commit on busy queues. See [notification batching](#notification-batching). |
 | `SUTRA_STICKY` | `off` | `on` turns on sticky workers. A run's next task goes to the worker that ran its last task. |
 | `SUTRA_STICKY_TIMEOUT` | `5s` (100ms to 1m) | How long a sticky task waits for its worker before any worker may take it. |
 | `SUTRA_TRACING` | `off` | `on` sends spans over OTLP/HTTP. |
@@ -139,6 +140,23 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
 OTEL_SERVICE_NAME=sutra
 OTEL_TRACES_SAMPLER_ARG=0.05
 ```
+
+### Notification batching
+
+By default, task writes and PostgreSQL notifications commit together. With
+`SUTRA_BATCH_NOTIFY=on`, each server gathers committed wakeups for about 1 ms
+or until it has 256 distinct payloads. It sends one SQL statement through the
+existing pool to wake listeners on every replica. Sticky owner IDs and scheduled
+wake times remain distinct. No schema or worker changes are needed.
+
+The server buffers up to 4,096 pending hints. A crash, shutdown, full buffer
+or failed send can lose hints. Tasks stay in PostgreSQL. Active queues recheck
+every second, so missed hints can increase latency. A recheck is not a deadline
+for task execution. Look for `task wakeups missed` in server logs after send
+errors or overflow. Compare queue latency and throughput on your own workload,
+especially with sparse traffic. Set the option back to `off` and restart the
+replicas to restore transactional notifications. The local development Compose
+stack reads this variable from the host when it creates the server containers.
 
 ## Worker settings (SDK, not env vars)
 

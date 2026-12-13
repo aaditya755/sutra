@@ -8,21 +8,24 @@ permissions:
   packages: write
 jobs:
   publish:
-    if: github.repository == 'debrajrout/sutra' && (github.ref == 'refs/tags/v0.1.0-beta.1' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    if: github.repository == 'debrajrout/sutra' && github.ref == 'refs/tags/v0.1.0-beta.2'
     runs-on: ubuntu-latest
     steps:
       - name: Verify and publish the tested Linux amd64 bundle
         env:
+          BUNDLE_SHA256: ${{ vars.SUTRA_BETA_2_SHA256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          bundle=sutra-0.1.0-beta.1-linux-amd64.tar
-          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$bundle"
-          echo "3ff6076250646321c7e2a919779fc6062e45ffc9a7b675f4a09f547b253ad55b  $bundle" | sha256sum -c -
+          bundle=sutra-0.1.0-beta.2-linux-amd64.tar
+          gh release download v0.1.0-beta.2 --repo "$GITHUB_REPOSITORY" --pattern "$bundle"
+          [[ "$BUNDLE_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "Missing reviewed SUTRA_BETA_2_SHA256"; exit 1; }
+          echo "$BUNDLE_SHA256  $bundle" | sha256sum -c -
           docker load -i "$bundle"
+          test "$(docker run --rm sutra:0.1.0-beta.2 version)" = "0.1.0-beta.2"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for name in sutra sutra-hello sutra-postgres; do
-            image="$name:0.1.0-beta.1"
+            image="$name:0.1.0-beta.2"
             target="ghcr.io/$GITHUB_REPOSITORY_OWNER/$image"
             docker tag "$image" "$target"
             docker push --platform linux/amd64 "$target"

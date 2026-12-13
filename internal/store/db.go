@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,9 @@ type DB struct {
 	History HistoryOptions
 	// StickyTimeout > 0 turns sticky workers on (docs/concepts/sticky-workers.md): a
 	// run's next workflow task waits this long for the worker that cached it.
-	StickyTimeout time.Duration
+	StickyTimeout  time.Duration
+	wakeups        chan string
+	droppedWakeups atomic.Uint64
 }
 
 func Open(ctx context.Context, url string, maxConns, namespaceLockMaxConns int32) (*DB, error) {
@@ -68,10 +71,11 @@ func (db *DB) Ping(ctx context.Context) error { return db.Pool.Ping(ctx) }
 
 // Tx is a running transaction. All write queries are methods on Tx.
 type Tx struct {
-	tx     pgx.Tx
-	db     *DB
-	events []Event    // written in one INSERT just before commit
-	usage  usageDelta // added to db.Usage only after the commit succeeds
+	tx      pgx.Tx
+	db      *DB
+	wakeups []string   // private to this attempt until commit
+	events  []Event    // written in one INSERT just before commit
+	usage   usageDelta // added to db.Usage only after the commit succeeds
 }
 
 // InTx runs fn in a READ COMMITTED transaction. It retries a few times on
@@ -109,6 +113,7 @@ func (db *DB) inTxOnce(ctx context.Context, fn func(*Tx) error) error {
 	}
 	// Count only what really committed. A retried transaction starts with a fresh Tx.
 	db.Usage.merge(t.usage)
+	db.publishWakeups(t.wakeups)
 	return nil
 }
 

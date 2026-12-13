@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -81,8 +82,7 @@ func serverMetric(t *testing.T, name, filter string) float64 {
 	t.Helper()
 	total := 0.0
 	for _, svc := range []string{"sutra-1", "sutra-2"} {
-		out, err := exec.Command("docker", "compose", "-f", filepath.Join(repoRoot, "deploy/compose/docker-compose.yml"),
-			"exec", "-T", svc, "wget", "-qO-", "http://localhost:7233/metrics").Output()
+		out, err := replicaMetrics(t.Context(), svc)
 		if err != nil {
 			t.Fatalf("metrics of %s: %v", svc, err)
 		}
@@ -95,6 +95,30 @@ func serverMetric(t *testing.T, name, filter string) float64 {
 		}
 	}
 	return total
+}
+
+// A driver inside the Compose network can read each replica directly without
+// mounting the host Docker socket.
+func replicaMetrics(ctx context.Context, svc string) ([]byte, error) {
+	if os.Getenv("SUTRA_E2E_DIRECT_METRICS") != "1" {
+		return exec.CommandContext(ctx, "docker", "compose", "-f", filepath.Join(repoRoot, "deploy/compose/docker-compose.yml"),
+			"exec", "-T", svc, "wget", "-qO-", "http://localhost:7233/metrics").Output()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+svc+":7233/metrics", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("metrics returned %s", resp.Status)
+	}
+	return io.ReadAll(resp.Body)
 }
 
 // needServer skips a test that needs a server feature the stack runs without

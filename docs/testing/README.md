@@ -2,6 +2,13 @@
 
 Sutra is a reliability engine, so tests are about proving **no run is lost, done twice by mistake, or stuck**, even when things break.
 
+## Release candidate validation
+
+The [Docker verification driver](../../test/replayperf/README.md#release-checks)
+compares database settings, tests the previous schema and checks recovery from
+a lost worker connection, a replica failure and a database restart. Run it in
+addition to the full end-to-end suite before publishing a beta.
+
 ## Trace collection during failure tests
 
 The end-to-end target starts the tracing profile before the server replicas. This keeps both exporters connected during the suite. Starting the collector only when the trace assertion runs can lose server spans while an exporter retries earlier batches. The test still requires an unbroken parent chain across the client, server and worker, including workflow-task completion. The test collector retains up to 20,000 traces in memory. The quickstart has no collector.
@@ -44,6 +51,8 @@ The end-to-end target starts the tracing profile before the server replicas. Thi
 Every run checks a **ledger**: each workflow writes what it did to a side table. After the test, a checker compares the ledger with what was started. Any lost, stuck or wrongly duplicated run fails the test.
 
 ## Workflow replay benchmarks
+
+For the isolated Docker comparison, CPU and allocation profiles, SQL statistics and worker recovery checks, see the [replay performance guide](../../test/replayperf/README.md).
 
 The SDK benchmark measures replay and JSON decoding separately for runs driven by activities, timers, or signals. The opt-in stack tests measure signal-to-commit latency, poll sizes, concurrent throughput, and wake-ups on replacement workers. The concurrent test also drains a prequeued burst across 16 signal channels and checks exact task and signal counts in PostgreSQL.
 

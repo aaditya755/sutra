@@ -20,8 +20,7 @@ const NotifyChannel = "sutra_tasks"
 func notifyKey(ns, queue, kind string) string { return ns + "|" + queue + "|" + kind }
 
 func (t *Tx) notify(ctx context.Context, ns, queue, kind string) error {
-	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel, notifyKey(ns, queue, kind))
-	return err
+	return t.notifyKeys(ctx, notifyKey(ns, queue, kind))
 }
 
 // TaskRow is one row of the tasks table.
@@ -60,9 +59,7 @@ func StickyNotifyKey(ns, queue, stickyID string) string {
 // notifySticky wakes the owner's poll now, and every poll of the queue when the
 // sticky timeout ends (readyMS), so another worker takes the task if the owner did not.
 func (t *Tx) notifySticky(ctx context.Context, ns, queue, stickyID string, readyMS int64) error {
-	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, $2), pg_notify($1, $3)`, NotifyChannel,
-		notifyKey(ns, queue, stickyKind(stickyID)), notifyKey(ns, queue, "workflow")+"|"+strconv.FormatInt(readyMS, 10))
-	return err
+	return t.notifyKeys(ctx, notifyKey(ns, queue, stickyKind(stickyID)), notifyKey(ns, queue, "workflow")+"|"+strconv.FormatInt(readyMS, 10))
 }
 
 const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline,
@@ -208,8 +205,7 @@ func (t *Tx) EnqueueWorkflowTasks(ctx context.Context, runs []*RunRow) error {
 	for k := range keys {
 		list = append(list, k)
 	}
-	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, k) FROM unnest($2::text[]) AS k`, NotifyChannel, list)
-	return err
+	return t.notifyKeys(ctx, list...)
 }
 
 // FinishWorkflowTask is called when a worker completes a workflow task.
@@ -273,9 +269,7 @@ func (t *Tx) RequeueTask(ctx context.Context, task *TaskRow, delay time.Duration
 	}
 	// A delayed task (retry backoff): the notify carries the ready time, so every
 	// replica wakes one poller exactly then instead of at its next 1s recheck.
-	_, err := t.tx.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
-		notifyKey(task.NS, task.Queue, task.Kind)+"|"+strconv.FormatInt(readyMS, 10))
-	return err
+	return t.notifyKeys(ctx, notifyKey(task.NS, task.Queue, task.Kind)+"|"+strconv.FormatInt(readyMS, 10))
 }
 
 func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
@@ -388,17 +382,22 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 			v := hb.Milliseconds()
 			hbMS = &v
 		}
-		task, err := scanTask(t.tx.QueryRow(ctx, `UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $2,
+		// Drive the step update from the lease itself. An expired task returns
+		// no row, so it cannot advance the step or consume a queue slot.
+		task, err := scanTask(t.tx.QueryRow(ctx, `WITH leased AS (
+			UPDATE tasks SET lease_token = gen_random_uuid(), lease_owner = $2,
 				claimed_at = now(), last_worker = $2,
 				attempt_deadline = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond')),
 				heartbeat_ms = $4::bigint,
 				lease_expires_at = LEAST(schedule_deadline, now() + ($3::bigint * interval '1 millisecond'), now() + ($4::bigint * interval '1 millisecond'))
-			WHERE id = $1 AND (schedule_deadline IS NULL OR schedule_deadline > clock_timestamp()) RETURNING `+taskCols, id, worker, stcMS, hbMS))
+			WHERE id = $1 AND (schedule_deadline IS NULL OR schedule_deadline > clock_timestamp())
+			RETURNING *
+		), started AS (
+			UPDATE steps s SET status = 'STARTED', attempt = l.attempt, started_at = now()
+			FROM leased l WHERE s.run_id = l.run_id AND s.seq = l.seq RETURNING s.seq
+		)
+		SELECT `+taskCols+` FROM leased WHERE EXISTS (SELECT 1 FROM started)`, id, worker, stcMS, hbMS))
 		if err != nil {
-			return err
-		}
-		if _, err := t.tx.Exec(ctx, `UPDATE steps SET status = 'STARTED', attempt = $3, started_at = now()
-			WHERE run_id = $1 AND seq = $2`, runID, seq, task.Attempt); err != nil {
 			return err
 		}
 		c.Task = *task

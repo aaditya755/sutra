@@ -1,0 +1,17 @@
+package sutra
+
+/*
+#cgo LDFLAGS: ${SRCDIR}/libcount.a -ldl -lm
+#include <stddef.h>
+size_t count_steps(const unsigned char *, size_t);
+*/
+import "C"
+
+import "unsafe"
+
+func nativeCount(body []byte) int {
+	if len(body) == 0 {
+		return 0
+	}
+	return int(C.count_steps((*C.uchar)(unsafe.Pointer(&body[0])), C.size_t(len(body))))
+}
