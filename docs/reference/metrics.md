@@ -39,6 +39,21 @@ Each replica refreshes the database gauges every `SUTRA_METRICS_INTERVAL` (defau
 | `sutra_db_pool_empty_acquire_wait_seconds_total` | counter | `pool` | Total wait time for those successful acquires. |
 | `sutra_db_pool_canceled_acquires_total` | counter | `pool` | Acquires canceled before a connection was acquired. |
 
+### Batched notifications
+
+These series appear on each replica with `SUTRA_BATCH_NOTIFY=on`. A hint
+is a request to check a queue. Check for increasing overflow or error counts
+and sustained backlog alongside queue age. A missed hint can add latency
+until the next recheck. Successful sends do not prove a worker claimed a task.
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `sutra_notify_pending` | gauge | none | Committed hints waiting in the buffer, excluding the batch being sent. |
+| `sutra_notify_capacity` | gauge | none | Maximum hints the buffer can hold. |
+| `sutra_notify_overflow_total` | counter | none | Hints discarded because the buffer was full. |
+| `sutra_notify_sent_total` | counter | none | Distinct payloads sent successfully, counted once per batch. |
+| `sutra_notify_batches_total` | counter | `result` | Completed batch attempts with result `success` or `error`. |
+
 ### Tasks and workflows
 
 | Name | Type | Labels | Meaning |

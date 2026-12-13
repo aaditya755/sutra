@@ -46,6 +46,7 @@ func (db *DB) publishWakeups(keys []string) {
 func (db *DB) RunNotifier(ctx context.Context, log *slog.Logger) {
 	seen := make(map[string]bool)
 	keys := make([]string, 0, 256)
+	var reported uint64
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
@@ -73,11 +74,34 @@ func (db *DB) RunNotifier(ctx context.Context, log *slog.Logger) {
 		send, cancel := context.WithTimeout(ctx, time.Second)
 		_, err := db.Pool.Exec(send, notifySQL, NotifyChannel, keys)
 		cancel()
-		if dropped := db.droppedWakeups.Swap(0); (err != nil || dropped > 0) && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			db.notifyFailures.Add(1)
+		} else {
+			db.notifyBatches.Add(1)
+			db.notifySent.Add(uint64(len(keys)))
+		}
+		total := db.droppedWakeups.Load()
+		if dropped := total - reported; err != nil || dropped > 0 {
+			reported = total
 			log.Warn("task wakeups missed; relying on queue rechecks", "overflow", dropped, "batch_size", len(keys), "error", err)
 		}
 		clear(seen)
 		clear(keys)
 		keys = keys[:0]
 	}
+}
+
+// NotifyStats snapshots this replica's asynchronous notifications without DB I/O.
+type NotifyStats struct {
+	Pending, Capacity              int
+	Batches, Failed, Sent, Dropped uint64
+}
+
+func (db *DB) NotifyStats() NotifyStats {
+	return NotifyStats{Pending: len(db.wakeups), Capacity: cap(db.wakeups),
+		Batches: db.notifyBatches.Load(), Failed: db.notifyFailures.Load(),
+		Sent: db.notifySent.Load(), Dropped: db.droppedWakeups.Load()}
 }

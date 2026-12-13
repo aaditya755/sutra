@@ -120,6 +120,10 @@ func TestCommittedWakeupsDB(t *testing.T) {
 	defer db.Pool.Exec(context.Background(), "DROP TABLE IF EXISTS notify_commit_check")
 	select {
 	case <-warn:
+		s := db.NotifyStats()
+		if s.Failed != 1 || s.Batches < 1 || s.Sent < 4 || s.Dropped != 0 {
+			t.Fatalf("bad notification stats: %+v", s)
+		}
 	case <-ctx.Done():
 		t.Fatal("missing notification failure warning")
 	}

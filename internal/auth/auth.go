@@ -84,13 +84,17 @@ type Checker struct {
 	CacheTTL time.Duration // 0 = DefaultCacheTTL
 
 	mu    sync.Mutex
-	cache map[string]cached
+	cache map[[sha256.Size]byte]*cached
 }
 
+// Bound retained entries, including negative lookups. Only digests are stored.
+const maxCachedKeys = 4096
+
 type cached struct {
-	id  *Identity
-	err error
-	at  time.Time
+	ready chan struct{} // non-nil while one request is refreshing this key
+	id    *Identity
+	err   error
+	at    time.Time
 }
 
 var (
@@ -108,36 +112,85 @@ func (c *Checker) Identify(r *http.Request) (*Identity, error) {
 	if !ok || key == "" {
 		return nil, ErrNoKey
 	}
-	c.mu.Lock()
-	if c.cache == nil {
-		c.cache = map[string]cached{}
-	}
-	ttl := c.CacheTTL
-	if ttl <= 0 {
-		ttl = DefaultCacheTTL
-	}
-	if e, ok := c.cache[key]; ok && time.Since(e.at) < ttl {
-		c.mu.Unlock()
-		return e.id, e.err
-	}
-	c.mu.Unlock()
-
-	id, err := c.lookup(r.Context(), key)
-	if err != nil && !errors.Is(err, ErrBadKey) {
-		return nil, err // database problem: don't cache
-	}
-	c.mu.Lock()
-	c.cache[key] = cached{id: id, err: err, at: time.Now()}
-	c.mu.Unlock()
-	if err == nil {
-		touchCtx := context.WithoutCancel(r.Context())
-		safego.Go("auth-touch-key", func() { _ = c.DB.TouchAPIKey(touchCtx, id.KeyID) }) // best effort, once per cache period
+	digest := sha256.Sum256([]byte(key))
+	id, err, fresh := c.identify(r.Context(), digest, c.lookup)
+	if fresh && err == nil {
+		safego.Go("auth-touch-key", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = c.DB.TouchAPIKey(ctx, id.KeyID)
+		})
 	}
 	return id, err
 }
 
-func (c *Checker) lookup(ctx context.Context, key string) (*Identity, error) {
-	k, err := c.DB.KeyByHash(ctx, Hash(key))
+// Waiters can cancel independently. Recheck the cache after every wake so
+// cancellation, transient errors and Forget never publish a stale identity.
+func (c *Checker) identify(ctx context.Context, digest [sha256.Size]byte, lookup func(context.Context, []byte) (*Identity, error)) (*Identity, error, bool) {
+	ttl := c.CacheTTL
+	if ttl <= 0 {
+		ttl = DefaultCacheTTL
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err, false
+		}
+		c.mu.Lock()
+		if c.cache == nil {
+			c.cache = make(map[[sha256.Size]byte]*cached)
+		}
+		if e := c.cache[digest]; e != nil {
+			if ready := e.ready; ready != nil {
+				c.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err(), false
+				case <-ready:
+					continue
+				}
+			}
+			if time.Since(e.at) < ttl {
+				c.mu.Unlock()
+				return e.id, e.err, false
+			}
+		} else if len(c.cache) >= maxCachedKeys {
+			// An arbitrary eviction only causes an earlier database lookup.
+			for k := range c.cache {
+				delete(c.cache, k)
+				break
+			}
+		}
+		e := &cached{ready: make(chan struct{}), at: time.Now()}
+		c.cache[digest] = e
+		c.mu.Unlock()
+
+		if c.refresh(ctx, digest, e, lookup) {
+			return e.id, e.err, true
+		}
+	}
+}
+
+// Always release waiters, including if the database driver panics. An entry
+// invalidated during the lookup must never repopulate the cache.
+func (c *Checker) refresh(ctx context.Context, digest [sha256.Size]byte, e *cached, lookup func(context.Context, []byte) (*Identity, error)) (current bool) {
+	completed := false
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		close(e.ready)
+		e.ready = nil
+		current = c.cache[digest] == e
+		if current && (!completed || e.err != nil && !errors.Is(e.err, ErrBadKey)) {
+			delete(c.cache, digest)
+		}
+	}()
+	e.id, e.err = lookup(ctx, digest[:])
+	completed = true
+	return
+}
+
+func (c *Checker) lookup(ctx context.Context, digest []byte) (*Identity, error) {
+	k, err := c.DB.KeyByHash(ctx, digest)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrBadKey
 	}
@@ -153,7 +206,7 @@ func (c *Checker) lookup(ctx context.Context, key string) (*Identity, error) {
 // Forget drops cached lookups (call after revoking a key on this replica).
 func (c *Checker) Forget() {
 	c.mu.Lock()
-	c.cache = map[string]cached{}
+	c.cache = nil
 	c.mu.Unlock()
 }
 

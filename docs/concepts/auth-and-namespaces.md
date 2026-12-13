@@ -104,7 +104,9 @@ Every route and the role it needs is listed in [HTTP API](../reference/http-api.
 
 ### Key lookups are cached
 
-A key lookup is cached for `SUTRA_AUTH_CACHE_TTL` (default 30 seconds). This keeps the database quiet under load.
+A key lookup is cached for `SUTRA_AUTH_CACHE_TTL` (default 30 seconds). Each replica keeps up to 4,096 SHA-256 digests with their lookup results, including invalid keys. An eviction may cause an earlier refresh. Requests for the same key share an in-flight lookup. A database error is never cached.
+
+The last-used timestamp is approximate. A successful refresh triggers one best-effort update per replica with a two-second timeout. Use application audit logs when you need a record of every request.
 
 The effect: when you revoke a key on one replica, that replica stops it at once. Other replicas may still accept it for up to the cache time. Plan for that when you rotate keys.
 

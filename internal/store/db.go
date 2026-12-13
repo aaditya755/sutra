@@ -31,6 +31,9 @@ type DB struct {
 	StickyTimeout  time.Duration
 	wakeups        chan string
 	droppedWakeups atomic.Uint64
+	notifyBatches  atomic.Uint64
+	notifyFailures atomic.Uint64
+	notifySent     atomic.Uint64
 }
 
 func Open(ctx context.Context, url string, maxConns, namespaceLockMaxConns int32) (*DB, error) {

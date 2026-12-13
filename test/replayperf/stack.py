@@ -24,6 +24,8 @@ parser.add_argument("--single", action="store_true", help="stop replica two for 
 parser.add_argument("--wal-compression", action="store_true", help="test Postgres full-page compression")
 parser.add_argument("--outages", action="store_true", help="exercise isolated database and network failures")
 parser.add_argument("--upgrade-from", help="run L1 on this local image first, then upgrade in place")
+parser.add_argument("--standard-storage", action="store_true",
+                    help="use the normal hourly storage interval instead of the accelerated 3s E2E interval")
 args = parser.parse_args()
 if args.rounds < 1 or (args.single or args.outages or args.upgrade_from or args.rounds > 1) and not args.load_only:
     parser.error("use positive rounds and --load-only for replica, outage and repeat tests")
@@ -70,6 +72,7 @@ def start(pool, image=None):
     environment:
       SUTRA_BATCH_NOTIFY: "{'on' if args.batch_notify else 'off'}"
       SUTRA_DB_MAX_CONNS: "{pool}"
+      SUTRA_STORAGE_INTERVAL: "{'1h' if args.standard_storage else '3s'}"
   sutra-2: *server
 """)
     run(compose + ["up", "-d", "--no-build", "--wait", "lb", "sutra-1", "sutra-2", "postgres", "fake-gcs"])
@@ -121,7 +124,8 @@ def load(index=1):
     sql("SELECT pg_stat_reset()")
     stop = threading.Event()
     replicas = 1 if args.single and index else 2
-    stack = f"{replicas} server(s) + nginx + PostgreSQL 17, Docker, round {index}"
+    interval = "1h" if args.standard_storage else "3s"
+    stack = f"{replicas} server(s) + nginx + PostgreSQL 17, Docker, round {index}, storage interval {interval}"
     with ThreadPoolExecutor(max_workers=1) as pool:
         monitor = pool.submit(observe_load, stop, label)
         try:
@@ -137,21 +141,36 @@ def load(index=1):
     stats = sql("""SELECT 'notify_statements',coalesce(sum(calls),0) FROM pg_stat_statements
                    WHERE query LIKE 'SELECT pg_notify%';
                    SELECT 'deadlocks',deadlocks FROM pg_stat_database WHERE datname=current_database();
+                   SELECT 'key_touches',coalesce(sum(calls),0) FROM pg_stat_statements
+                   WHERE query LIKE 'UPDATE api_keys SET last_used_at%';
+                   SELECT 'storage_chunks',coalesce(sum(calls),0),round(coalesce(sum(total_exec_time),0)::numeric,1)
+                   FROM pg_stat_statements WHERE query LIKE 'SELECT r.run_id, r.ns, r.closed_at IS NULL%';
                    SELECT calls,round(total_exec_time::numeric,1),left(regexp_replace(query,'[[:space:]]+', ' ', 'g'),130)
                    FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15""")
     delta = int(sql("SELECT wal_bytes FROM pg_stat_wal")) - before
     stats += f"wal_bytes_delta|{delta}\n"
     (out / (label + ".sql.txt")).write_text(stats, encoding="utf8")
-    print(*stats.splitlines()[:2], f"wal_bytes_delta|{delta}", flush=True)
+    print(*stats.splitlines()[:4], f"wal_bytes_delta|{delta}", flush=True)
     if stats.splitlines()[1] != "deadlocks|0":
         raise RuntimeError("database deadlock during load")
 
 
+def check_notifications():
+    for replica in ("sutra-1", "sutra-2"):
+        result = run(compose + ["exec", "-T", replica, "wget", "-qO-", "http://localhost:7233/metrics"])
+        values = {line.split()[0]: float(line.split()[1]) for line in result.splitlines()
+                  if line.startswith("sutra_notify_")}
+        (out / (replica + "-notifications.json")).write_text(json.dumps(values, indent=2))
+        if (values["sutra_notify_overflow_total"] or values['sutra_notify_batches_total{result="error"}']
+                or not values["sutra_notify_sent_total"]):
+            raise RuntimeError(f"unexpected notification metrics for {replica}: {values}")
+
+
 def validate(binary):
     checks = run(driver + ["env", "SUTRA_E2E_WORKER_BIN=/results/worker", binary,
-                  "-test.run=^(TestHappyPath|TestF(1|2|3|7|8|9|11|12)_.*|TestSK[1-4]_.*|TestCompactSignalPoll|TestExpiredLeaseBeforeReaper|TestP8_BlockedAndRetry|TestP11_QueueLimits|TestP13_BigPayloadsInGCS|TestBU1_FanOutTwoQueuesAndTimer|TestScheduleToClose|TestSC1_BigFanOutStaged)$",
+                  "-test.run=^(TestA1_AuthAndRoles|TestHappyPath|TestF(1|2|3|7|8|9|11|12)_.*|TestSK[1-4]_.*|TestCompactSignalPoll|TestExpiredLeaseBeforeReaper|TestP8_BlockedAndRetry|TestP11_QueueLimits|TestP13_BigPayloadsInGCS|TestBU1_FanOutTwoQueuesAndTimer|TestScheduleToClose|TestSC1_BigFanOutStaged)$",
                   "-test.v", "-test.timeout=10m"], "recovery.log")
-    if sum(line.startswith("--- PASS: Test") for line in checks.splitlines()) != 21 or "--- SKIP" in checks:
+    if sum(line.startswith("--- PASS: Test") for line in checks.splitlines()) != 22 or "--- SKIP" in checks:
         raise RuntimeError("incomplete recovery checks")
 
 
@@ -228,6 +247,8 @@ try:
             run(compose + ["stop", "sutra-2"])
         for index in range(1, args.rounds + 1):
             load(index)
+        if args.batch_notify and not args.single:
+            check_notifications()
         if args.single:
             run(compose + ["start", "--wait", "sutra-2"])
         if args.validate or args.outages:

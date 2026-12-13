@@ -147,6 +147,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	h.Routes(mux)
 	poolMetrics := prometheus.NewRegistry()
+	if cfg.BatchNotify {
+		db.EnableBatchNotify()
+		poolMetrics.MustRegister(metrics.Notifications(db.NotifyStats))
+	}
 	poolMetrics.MustRegister(metrics.DatabasePools(db.Pool.Stat, db.NamespaceLockPoolStat))
 	scrape := promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, poolMetrics}, promhttp.HandlerOpts{})
 	mux.Handle("GET /metrics", promhttp.InstrumentMetricHandler(poolMetrics, scrape))
@@ -177,7 +181,6 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	var wg sync.WaitGroup
 	if cfg.BatchNotify {
-		db.EnableBatchNotify()
 		sup.Go(bgCtx, &wg, supervisor.Spec{Name: "task-notifier", Run: func(c context.Context) { db.RunNotifier(c, log) }})
 	}
 	for _, spec := range []supervisor.Spec{

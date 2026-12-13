@@ -11,6 +11,9 @@
 - Reuse response buffers for successful Go SDK workflow polls. Each process keeps at most eight idle buffers of up to 512 KiB each. Larger responses are still accepted.
 - Add experimental post-commit notification batching. The default keeps transactional notifications. See [latency and recovery trade-offs](reference/settings.md#notification-batching) and [benchmark results](../test/replayperf/README.md#beta2-candidate-observations).
 
+- Share concurrent API key refreshes per replica, bound the cache to 4,096 digests and retry invalidated lookups. A failed database query is never cached.
+- Report [batched notification metrics](reference/metrics.md#batched-notifications) for backlog, overflow and delivery errors.
+
 #### Operations and testing
 
 - Add isolated Docker replay comparisons, repeated load tests, upgrade checks and failure injection. Verify payload references after restoring a database copy.

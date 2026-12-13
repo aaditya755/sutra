@@ -24,14 +24,57 @@ replicas or custom workflow compatibility.
   asynchronously. The samples cannot exclude slow leaks.
 - `--single` stops the second replica during the load. The load report
   includes the selected replica count.
+- `--standard-storage` restores the server's hourly measurement interval. By
+  default, this E2E stack measures retained storage every three seconds and
+  refreshes API keys every second. These accelerated settings increase database
+  work as history grows. The hourly mode still measures shortly after startup.
+  Compare runs with equal database sizes. The `storage_chunks` SQL summary
+  reports statement count and cumulative execution time in milliseconds.
+- With two replicas and `--batch-notify`, load checks read each server's
+  notification counters before fault injection. An overflow, failed send or
+  missing successful notification fails the run. The `key_touches` SQL count
+  tracks last-used timestamp updates across both replicas.
 - `--wal-compression` enables pglz compression of full-page images only in the
   test database. Synchronous commit stays enabled in both configurations.
-- With `--load-only`, `--validate` runs 21 selected checks and a mixed replay
+- With `--load-only`, `--validate` runs 22 selected checks and a mixed replay
   test with simultaneous cold and sticky workflows. `--outages` starts 20
   workflows for each PostgreSQL restart, worker network disconnect and replica
   kill. Combining both options adds a logical database restore and verification
   of payload references against the original fake bucket. It does not restore
   the bucket or simulate point-in-time recovery.
+
+## Interpreting repeated load
+
+Run these commands sequentially on an idle host with the same local server build.
+Each starts with a fresh database and issues 2,500 workflows per round.
+
+```sh
+python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --batch-notify --workflows 2500 --rounds 3
+python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --batch-notify --workflows 2500 --rounds 3 --standard-storage
+```
+
+At commit `42a011b`, all 12 rounds completed with 30,000 closed workflows and
+zero database deadlocks. Rates ranged from 60 to 124 workflows/s with a median
+of 83. Individual server memory samples ranged from 31.32 to 44.09 MiB.
+The second round had 46 WAL write waiters in one sample and 227 last-used
+updates on the shared API key. Storage scans used 29.36 seconds of aggregate
+SQL time in round 11 as retained history grew. Sampled waits and aggregate SQL
+time cannot apportion wall-clock latency among causes.
+
+After coalescing authentication lookups, the first three rounds recorded 52,
+60 and 62 last-used updates respectively across two replicas. All 7,500
+workflows completed. No notification batches failed or overflowed during
+load. Second-round p99 was still 14.35 seconds. The change reduces duplicate
+work without establishing a consistent end-to-end throughput gain.
+
+With the same updated server and the normal hourly storage interval,
+the three rounds reached 108, 103 and 112 workflows/s with p99 completion
+times of 7.26, 9.03 and 7.53 seconds. Round two had no storage queries,
+compared with 87 chunks and 9.04 seconds of aggregate SQL time at the
+accelerated interval. Both configurations completed 7,500 workflows without
+deadlocks. These are sequential samples on Docker Desktop. Host I/O and
+checkpoint timing can also affect throughput. Use the hourly interval to
+estimate default behavior and the accelerated interval to stress accounting.
 
 ## Beta.2 candidate observations
 
@@ -92,7 +135,7 @@ The default experiment compares plain io.ReadAll with the count hint using Go ov
 
 Use `go tool pprof -top original cpu` and `go tool pprof -alloc_space -top original mem` from the results directory. Substitute candidate for original with --buffers. Profiles include the driver and workers. SQL rows contain calls, cumulative execution ms, shared blocks read and dirtied, WAL bytes, read ms and a query excerpt. The last row summarizes deadlocks, temporary bytes and database read/write ms. SQL totals include prefill and recovery.
 
-With --buffers --validate the driver also runs 21 recovery checks, followed by L1 with four worker processes. It samples database waits and container memory during load. A short run cannot establish long-term memory stability.
+With --buffers --validate the driver also runs 22 recovery checks, followed by L1 with four worker processes. It samples database waits and container memory during load. A short run cannot establish long-term memory stability.
 
 ## Poll buffer measurements on 2026-12-13
 
