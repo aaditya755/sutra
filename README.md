@@ -10,7 +10,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/debrajrout/sutra/sdk.svg)](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#run-your-first-workflow) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md)
+[Quickstart](#run-your-first-workflow) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
 </div>
 
@@ -166,7 +166,7 @@ Sutra targets Go teams operating a single cluster. It has no built-in cross-regi
 - **Deploy** with the [Linux or Kubernetes guide](docs/guides/self-hosting.md) and [Helm chart](deploy/helm/sutra). Provide a dedicated database, private credentials and TLS.
 - **Operate** with the [runbook](docs/guides/operating.md), [metrics](docs/reference/metrics.md) and [restore drill](docs/guides/restore-runbook.md).
 - **Develop** with the [contributor guide](CONTRIBUTING.md), [test plan](docs/testing/README.md) and [architecture](docs/ARCHITECTURE.md).
-- **Get help** through [support](SUPPORT.md). Use [private reporting](SECURITY.md) for vulnerabilities.
+- **Get help** in [Discussions](https://github.com/debrajrout/sutra/discussions), [report a bug](https://github.com/debrajrout/sutra/issues/new?template=bug.yml), or read the [support guide](SUPPORT.md). Use [private reporting](SECURITY.md) for vulnerabilities.
 - **Participate** under the [code of conduct](CODE_OF_CONDUCT.md). See [governance](GOVERNANCE.md) and the [changelog](docs/CHANGELOG.md).
 
 ## License

@@ -2,6 +2,12 @@
 
 Read the [code of conduct](CODE_OF_CONDUCT.md) and [governance model](GOVERNANCE.md). Small fixes can go directly to a pull request. Discuss protocol, schema, scheduling and replay changes in an issue first. Submit security reports [privately](SECURITY.md).
 
+## Start contributing
+
+- Ask setup questions and compare approaches in [Discussions](https://github.com/debrajrout/sutra/discussions).
+- [Report a bug](https://github.com/debrajrout/sutra/issues/new?template=bug.yml) with a small reproduction, or [propose a feature](https://github.com/debrajrout/sutra/issues/new?template=feature.yml) with a concrete use case.
+- For a first contribution, try the [quickstart](docs/guides/getting-started.md) on a clean checkout. A clarification for a confusing step or a focused regression test is welcome.
+
 ## Set up a checkout
 
 Fork the repository, clone your fork and branch from current main. Use Go 1.26, Docker Compose v2 and Make. Use Linux for the failure tests because they rely on process signals. Node 22 and npm are needed only for local console development outside Docker.

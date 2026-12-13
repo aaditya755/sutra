@@ -1,8 +1,11 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
     url: https://github.com/debrajrout/sutra/security/advisories/new
     about: Send sensitive findings privately.
+  - name: Ask a question or share an idea
+    url: https://github.com/debrajrout/sutra/discussions
+    about: Get community help, discuss SDK needs or show how you use Sutra.
   - name: Troubleshooting guide
     url: https://github.com/debrajrout/sutra/blob/main/docs/guides/troubleshooting.md
     about: Check startup, worker, replay and storage problems.

@@ -1,0 +1,52 @@
+name: Bug report
+description: Report unexpected behavior with a small reproduction.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For setup questions, visit [Discussions](https://github.com/debrajrout/sutra/discussions).
+        Report vulnerabilities [privately](https://github.com/debrajrout/sutra/security/advisories/new).
+        Use synthetic examples. Remove credentials, customer data and internal URLs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Sutra is involved?
+      options:
+        - Workflow engine
+        - Go SDK
+        - HTTP API
+        - Web console
+        - Deployment
+        - Documentation
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Versions and environment"
+      description: "Include the server, SDK and PostgreSQL versions, OS and deployment method."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "How can we reproduce it?"
+      description: "Give numbered steps and a minimal workflow or command. Mention any restarts or retries."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "What did you expect?"
+      description: "Describe the intended outcome."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "What happened instead?"
+      description: "Describe the impact and include sanitized errors if available."
+    validations:
+      required: true

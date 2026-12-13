@@ -1,0 +1,45 @@
+name: Feature request
+description: Describe a use case and propose a change.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For setup questions, visit [Discussions](https://github.com/debrajrout/sutra/discussions).
+        Report vulnerabilities [privately](https://github.com/debrajrout/sutra/security/advisories/new).
+        Use synthetic examples. Remove credentials, customer data and internal URLs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Sutra is involved?
+      options:
+        - Workflow engine
+        - Go SDK
+        - HTTP API
+        - Web console
+        - Deployment
+        - Documentation
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What are you trying to do?"
+      description: "Describe a real workflow and any current workaround."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "What should change?"
+      description: "Explain the behavior you want and how you would verify it."
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: "Alternatives and compatibility"
+      description: "Consider existing histories, worker versions, operational costs and other approaches."
+    validations:
+      required: false
