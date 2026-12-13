@@ -130,7 +130,7 @@ export function HeroFlow() {
           setWorker(1, "polling", "long poll");
           setWorker(2, "polling", "long poll");
           setBeads(0);
-          say("import-service starts order-1042 through the Go SDK.");
+          say("order-service starts order-1042 through the Go SDK.");
         };
         reset();
         gsap.set(q("[data-thread]"), { drawSVG: "0%", stroke: THREAD });

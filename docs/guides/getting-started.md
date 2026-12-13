@@ -5,7 +5,7 @@ This guide takes about 10 minutes. You will start the local Sutra server, run th
 ## What you need
 
 - Docker (running)
-- Go 1.25 or newer
+- Go 1.26 or newer
 - This repo, checked out
 
 ## 1. Start the local server
@@ -16,7 +16,8 @@ From the repo folder:
 make dev
 ```
 
-This starts three containers:
+This starts five containers:
+- **fake-gcs**: test object storage.
 - **postgres**: the database. It is on port 5433 of your machine.
 - **sutra-1** and **sutra-2**: two Sutra server copies.
 - **lb**: a small load balancer on port **7233**. Your code talks to `http://localhost:7233`.
@@ -51,8 +52,9 @@ sutra_local_dev_admin_key
 Use it for local tests only. It is set by `SUTRA_BOOTSTRAP_ADMIN_KEY` in `deploy/compose/docker-compose.yml`. Sign in to the console with it, or send it as a header:
 
 ```bash
+export SUTRA_API_KEY=sutra_local_dev_admin_key
 curl -s http://localhost:7233/api/v1/whoami \
-  -H "Authorization: Bearer sutra_local_dev_admin_key"
+  -H "Authorization: Bearer $SUTRA_API_KEY"
 ```
 
 ```json

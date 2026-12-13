@@ -18,7 +18,7 @@ down:            ## Stop and remove the local stack (keeps nothing)
 	$(COMPOSE) down -v
 
 logs:            ## Follow server logs
-	$(COMPOSE) logs -f sutra
+	$(COMPOSE) logs -f sutra-1 sutra-2
 
 test:            ## Unit tests
 	go test -race ./internal/...

@@ -87,5 +87,5 @@ export const place = (b: Box, L: FlowLayout) => ({
   height: pct(b.h, L.H),
 });
 
-export const SERVICES = ["import-service", "cdc-connect", "billing"];
+export const SERVICES = ["order-service", "import-service", "billing"];
 export const WORKERS = ["worker-1", "worker-2", "worker-3"];

@@ -163,7 +163,7 @@ See [Restore runbook](../guides/restore-runbook.md).
 | `sutra_tracing_export_errors_total` | counter | none | Failed sends to the collector. |
 | `sutra_tracing_spans_dropped_total` | counter | none | Spans that were not sent. Tracing never fails a workflow. |
 
-`sutra_table_tuples` and `sutra_table_seconds_since_vacuum` are database values, so they are the same on every replica. Use `max()`, not `sum()`. The alerts for these and for the payload transfers are in `deployment/sutra/prometheus/sutra-alerts.yml`.
+`sutra_table_tuples` and `sutra_table_seconds_since_vacuum` are database values, so they are the same on every replica. Use `max()`, not `sum()`. The alerts for these and for the payload transfers are in `deploy/prometheus/sutra-alerts.yml`.
 
 ### Queues and runs (from the database, same on every replica)
 
@@ -215,7 +215,7 @@ server accepts a start.
 
 All rules are in `deploy/prometheus/sutra-alerts.yml`. Route them to Slack with Alertmanager.
 
-The alerts for namespace limits and payload cleanup (`SutraNamespaceLimitRejections`, `SutraNamespaceNearOpenRunsLimit`, `SutraNamespaceNearStorageLimit`, `SutraOpenRunsCounterDrift`, `SutraPayloadCleanupStuck`, `SutraPayloadCleanupDeleteFailures`, `SutraPayloadSoftDeleteShort`, `SutraPayloadCleanupBlockedByLongTransaction`) are in the deploy repo, `deployment/sutra/prometheus/sutra-alerts.yml`. What to do for each one is in [Operating](../guides/operating.md).
+The alerts for namespace limits and payload cleanup (`SutraNamespaceLimitRejections`, `SutraNamespaceNearOpenRunsLimit`, `SutraNamespaceNearStorageLimit`, `SutraOpenRunsCounterDrift`, `SutraPayloadCleanupStuck`, `SutraPayloadCleanupDeleteFailures`, `SutraPayloadSoftDeleteShort`, `SutraPayloadCleanupBlockedByLongTransaction`) are in `deploy/prometheus/sutra-alerts.yml`. What to do for each one is in [Operating](../guides/operating.md).
 
 | Alert | Severity | Fires when | Means |
 |---|---|---|---|

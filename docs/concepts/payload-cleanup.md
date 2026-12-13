@@ -128,7 +128,7 @@ Every place that writes, reads or deletes a big payload. Use it to check a chang
 | `sutra_payload_bucket_soft_delete_retention_seconds` | The bucket's soft-delete retention, read at startup (`-1` = could not be read) |
 | `sutra_payload_bucket_soft_delete_short` | `1` if the retention is shorter than the PITR window, or unknown |
 
-Alerts in `deployment/sutra/prometheus/sutra-alerts.yml`: `SutraPayloadCleanupStuck`, `SutraPayloadCleanupDeleteFailures`, `SutraPayloadSoftDeleteShort`, `SutraPayloadCleanupBlockedByLongTransaction` (3 or more barrier timeouts in 6 hours: a transaction has been open a long time). See [Metrics](../reference/metrics.md#payload-cleanup).
+Alerts in `deploy/prometheus/sutra-alerts.yml`: `SutraPayloadCleanupStuck`, `SutraPayloadCleanupDeleteFailures`, `SutraPayloadSoftDeleteShort`, `SutraPayloadCleanupBlockedByLongTransaction` (3 or more barrier timeouts in 6 hours: a transaction has been open a long time). See [Metrics](../reference/metrics.md#payload-cleanup).
 
 ## What the tests cannot prove
 

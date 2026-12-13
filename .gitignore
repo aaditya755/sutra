@@ -22,3 +22,4 @@ web/screenshots/search-bulk/*-1440-*
 web/screenshots/search-bulk/*-2560-*
 web/screenshots/namespace-limits/*-1440-*
 web/screenshots/namespace-limits/*-2560-*
+test/compare/temporal/temporal

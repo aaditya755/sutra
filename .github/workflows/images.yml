@@ -1,0 +1,29 @@
+name: Publish beta images
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    if: github.repository == 'debrajrout/sutra' && (github.ref == 'refs/tags/v0.1.0-beta.1' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish the tested Linux amd64 bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle=sutra-0.1.0-beta.1-linux-amd64.tar
+          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$bundle"
+          echo "3ff6076250646321c7e2a919779fc6062e45ffc9a7b675f4a09f547b253ad55b  $bundle" | sha256sum -c -
+          docker load -i "$bundle"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for name in sutra sutra-hello sutra-postgres; do
+            image="$name:0.1.0-beta.1"
+            target="ghcr.io/$GITHUB_REPOSITORY_OWNER/$image"
+            docker tag "$image" "$target"
+            docker push "$target"
+          done

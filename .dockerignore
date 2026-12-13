@@ -3,3 +3,9 @@ web/dist
 bin
 .git
 test/e2e/last-run.log
+.env*
+**/.env*
+**/*.pem
+**/*.key
+docs/testing/results
+test/compare/temporal/temporal

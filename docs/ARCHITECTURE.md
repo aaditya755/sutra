@@ -1,24 +1,18 @@
 # Sutra — Architecture
 
 > **Sutra** (सूत्र, "thread"): the thread that holds a long job together.
-> A small, self-hosted, highly reliable workflow engine for example services. It does the jobs we use Temporal for today, with one Go binary and Postgres.
-
-Status: **Draft v1 — for review** · Owner: Debaraj · Date: 2026-11-17
-
----
+> A small, self-hosted, highly reliable workflow engine for Go applications. The console ships in the server binary.
 
 ## 1. Why
 
-Temporal works, but it is heavy to self-host: several server services, Cassandra or Postgres, Elasticsearch for search, and a lot of tuning. On Temporal Cloud we pay per action (heartbeats included) and fight its limits.
-
-What we need is smaller and very specific. We need long jobs that survive crashes and deploys, workers, retries, timers, signals, schedules, and concurrency limits. Sutra gives exactly that, as a **shared service** any example project can use.
+Sutra keeps durable execution close to a Go application and its PostgreSQL database.
 
 ### Goals
 - **Reliable.** No lost job, no job run twice by mistake, no stuck job after a crash, a deploy or a DB failover.
 - **Light.** One Go binary plus Postgres (and a GCS bucket for big payloads). No Redis, no Elasticsearch, no Cassandra.
-- **Simple to use.** A Go SDK that feels like Temporal's, so moving import-service is mostly mechanical.
+- **Simple to use.** A Go SDK for workflows and activities.
 - **Shared.** Many projects, each in its own namespace with its own API keys.
-- **Easy to run.** Deploys on GKE with a Helm chart. Has a UI, metrics and alerts.
+- **Easy to run.** Deploys on Kubernetes with a Helm chart. Has a UI, metrics and alerts.
 
 ### Non-goals (v1)
 - Multi-region or cross-cluster replication.
@@ -28,40 +22,14 @@ What we need is smaller and very specific. We need long jobs that survive crashe
 
 ---
 
-## 2. Use cases Sutra must cover
+## 2. Use cases
 
-Taken from a full read of `import-service` (all 3 workflows) plus common Temporal use.
-
-| # | Use case | import-service example today |
-|---|---|---|
-| 1 | **Workflows with saved steps** — resume from the next step after a crash | ExportReport: Start → RcReverse → RcAdvance → Finish |
-| 2 | **Unique workflow ID**, idempotent start, ID reuse rules | batch PID / client `group_id`; `ALLOW_DUPLICATE` for next-queued |
-| 3 | **Workers and task queues** — separate lines of work | 5 queues: batch, webhook, download, pipeline, async |
-| 4 | **Activities** (the real work) with retry policy and non-retryable errors | Init: 15s ×2, max 2m, 6 tries |
-| 5 | **Very long activities with heartbeats** | ProcessBatch: up to 365 days, heartbeat timeout 15m |
-| 6 | **All timeouts**: start-to-close, heartbeat, schedule-to-close | Download 24h; local check 2m |
-| 7 | **Local (inline) steps** — quick DB/Kafka calls inside the workflow | CheckLimit, SyncBatchDB |
-| 8 | **Signals** — send a message to a running job | start / pause / stop / handler / start_webhook / pause_webhook |
-| 9 | **Wait for the first of many** (step done, signal, timer) + **cancel a running activity** | Pause cancels ProcessBatch; TPM change restarts it |
-| 10 | **Durable timers** (seconds to months) | Pipeline sleeps 3 days between retries, ~90 days total |
-| 11 | **Child workflows** + parent-close policy | Batch → Webhook child, killed if batch stops |
-| 12 | **Start another workflow from an activity** (fire and forget) | ProcessBatch starts one Pipeline per job |
-| 13 | **Concurrency limit with a waiting line** | Max 5 CSV + 5 async batches; next queued starts when one ends |
-| 14 | **Search / list by tags** | ProductArn, OrgID, batch_state, created_at |
-| 15 | **Read a job's live state** (query) | `get_state` |
-| 16 | **Safe code changes for running jobs** (versioning) | 8 `GetVersion` markers |
-| 17 | **Cancel and terminate** from outside | (stop is a signal today) |
-| 18 | **Schedules / cron**, exactly once per fire | Cleanup cron (built by hand with robfig/cron + advisory lock) |
-| 19 | **Continue-as-new** for very long loops | — |
-| 20 | **Namespaces, API keys, TLS** | Temporal Cloud API key + namespace |
-| 21 | **UI, metrics, alerts** | Temporal UI |
-
----
+Process orders, wait for approval signals, retry webhooks, and run scheduled imports.
 
 ## 3. The big picture
 
 ```
-   example services (import-service, other-service, ...)
+   Go applications (order-service, import-service, ...)
    ┌───────────────────────────────────────────────┐
    │  app code ──StartWorkflow / Signal / Cancel──┐ │
    │  Sutra Go SDK workers ──Poll / Complete / Heartbeat─┐
@@ -163,7 +131,7 @@ SCHEDULED ──poll──▶ RUNNING ──complete──▶ COMPLETED ──�
 - **Cancel:** if the activity hasn't started, it is removed from the queue. If it is running, the next heartbeat reply says `cancel_requested=true` and the SDK cancels the activity's `ctx`.
 - **Heartbeat details** (e.g. "processed 41,200 / 100,000") are saved and shown in the UI, and given back to the next attempt.
 - **Idempotency key:** every activity gets `info.IdempotencyKey = <run_id>/<seq>`, the same for every attempt. Use it when calling outside systems.
-- **Fast handover on deploy:** when a worker shuts down it **releases** its running activities (`ReleaseTask`) so another pod picks them up at once. This fixes import-service's "heartbeat-timeout wave" ~5 min after every rolling restart.
+- **Fast handover on deploy:** when a worker shuts down it **releases** its running activities (`ReleaseTask`) so another pod picks them up at once. This fixes order-service's "heartbeat-timeout wave" ~5 min after every rolling restart.
 
 ### 4.4 Signals
 - `SignalWorkflow(workflow_id, name, payload)` stores the signal in the run's **mailbox** (table `signals`) and queues a workflow task, in one transaction.
@@ -191,7 +159,7 @@ Instead of calling into running code, a workflow publishes its state with `ctx.S
 
 ## 5. Features that Temporal does not give us out of the box
 
-These are built in because import-service built them by hand:
+These features are built in:
 
 ### 5.1 Concurrency groups (limit + waiting line)
 ```go
@@ -381,31 +349,9 @@ Includes: futures and `Select`, signal channels, `Sleep`/`NewTimer`, `ExecuteChi
 
 ---
 
-## 11. Deployment (GKE)
+## 11. Deployment
 
-All deploy files (production Dockerfile, Helm chart, env files, CI pipelines) live in the **`deployment`** repo under `deployment/sutra/`, the same shape as other example services. Traffic goes through Istio (mesh mTLS + AuthorizationPolicy), like the rest of the stack.
-
-```
-GKE cluster (a single region)
-├─ Deployment  sutra-server   3 replicas, spread across zones, PDB minAvailable=2
-│    ├─ container sutra (server)         readiness: DB ping · liveness: /healthz
-│    └─ Cloud SQL Go connector (in-binary, IAM auth, private IP)
-├─ HPA on CPU (3 → 6)
-├─ Service + internal load balancer      sutra.internal:443 (TLS)  — not public
-├─ Job  sutra-migrate                    Helm pre-upgrade hook (schema migrations)
-└─ Workload Identity → GCS bucket + Cloud SQL
-
-Cloud SQL Postgres 17 — dedicated instance "sutra", regional HA + PITR, 2 vCPU / 8 GB to start
-GCS bucket "sutra-<env>" — payloads/ (retain for replay and database restore) · archive/ (lifecycle: keep 1 year)
-```
-
-- **Dedicated Cloud SQL instance**, not the shared metadata instance, so Sutra's writes never slow down other apps (and theirs never slow down Sutra).
-- **Graceful shutdown:** on SIGTERM a replica stops taking new polls, answers open long polls with "empty", finishes in-flight calls (30s).
-- **Auth:** each namespace gets API keys with a role (`admin`, `worker`, `client`). Keys are stored hashed. TLS on the internal load balancer.
-- **Envs:** `dev`, `uat`, `prod` — one Sutra per env; namespaces per project inside it (e.g. `import-service`, `cdc-connect`).
-- **Local dev:** `docker compose up` (Sutra + Postgres + fake GCS) — one command.
-
----
+See [self-hosting](guides/self-hosting.md) for Docker and Kubernetes.
 
 ## 12. Observability
 
@@ -420,34 +366,3 @@ GCS bucket "sutra-<env>" — payloads/ (retain for replay and database restore) 
 **Logs:** JSON with `ns`, `workflow_id`, `run_id`, `seq`. **Tracing:** OpenTelemetry context passes from `StartWorkflow` through every activity.
 
 ---
-
-## 13. Scale targets (v1)
-| Measure | Target | import-service need |
-|---|---|---|
-| Open runs | 500k | ~62k |
-| Task dispatch | 2,000 / sec | ~17 / sec (1000 TPM) |
-| Heartbeats | 5,000 / sec | a few / sec |
-| Sleeping timers | millions (just rows) | ~60k |
-
-Proven by a load test before import-service moves.
-
----
-
-## 15. Build plan
-
-| Phase | What | Done when |
-|---|---|---|
-| **0. Design** | This doc reviewed and agreed | Sign-off |
-| **1. Core** | Schema + migrations; API; workflow & activity tasks; leases + fencing; retries + timeouts; timers; signals; Go SDK basics; test kit | A pipeline-like workflow survives killing workers mid-step |
-| **2. Full model** | Select + activity cancel; child workflows; cancel/terminate; continue-as-new; versioning + BLOCKED; tags + list; SetState; concurrency groups; queue limits; GCS payloads | import-service's 3 workflows ported in a branch and passing tests |
-| **3. Operate** | Schedules; UI; metrics + alerts; auth + namespaces; archiver + partitions; Helm chart | Runs on a dev GKE cluster |
-| **4. Prove** | Chaos tests (kill pods, DB failover, network cuts); load test to section 13 targets | All pass, numbers recorded |
-| **5. Adopt** | import-service: Pipeline → Webhook → Batch, behind a flag; then other-service backfills | Temporal drained and turned off |
-
----
-
-## 16. Open decisions
-1. Dedicated Cloud SQL instance for Sutra (recommended) or a database on an existing instance?
-2. Default retention: 30 days?
-3. Inline payload threshold: 64 KB?
-4. Who besides import-service will be the second user (to keep the API general)?

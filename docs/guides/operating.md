@@ -1,28 +1,6 @@
 # Operating Sutra
 
-This guide is for the person on call. It covers daily checks, what each alert means, and the common fixes.
-
-Metric names are in [Metrics and alerts](../reference/metrics.md). Alert rules are in `deploy/prometheus/sutra-alerts.yml`.
-
-## Console URLs and backend URLs
-
-The console and API live under `/sutra-con`. Only that prefix is public. See [Path prefix /sutra-con](../reference/http-api.md#path-prefix-sutra-con).
-
-| Environment | Console URL | Notes |
-|---|---|---|
-| development | `https://sutra.example.com | Public |
-| production | `https://example.com/sutra-con/` | Public |
-| UAT | none | Internal only |
-
-Inside the cluster, other services call Sutra at:
-
-- `http://sutra` (same namespace)
-- `http://sutra.develop.svc.cluster.local` (development)
-- `http://sutra.production.svc.cluster.local` (production)
-
-Port 80 maps to Sutra's port 7233. (A Kubernetes service is the internal name that routes to the pods. "Cluster" means the Kubernetes cluster.)
-
-The public route goes through Istio, the traffic router in the cluster. It allows requests up to 90 seconds. `/metrics`, `/healthz` and `/readyz` are never on the public route.
+See [self-hosting](self-hosting.md) for setup.
 
 ## Database connections
 

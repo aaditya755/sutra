@@ -2,6 +2,8 @@
 
 Start here. Every page is in simple English. If something is unclear, fix the doc in the same change as the code.
 
+Start with the [Docker quickstart](../README.md), [Go SDK](../sdk/README.md), or [deployment guide](guides/self-hosting.md).
+
 ## Design
 - [Architecture](ARCHITECTURE.md): the full design and why
 - [Decisions](decisions/): short records of the important choices, for example [0004 retention by archive and delete](decisions/0004-retention-by-archive-and-delete.md), and [0005 event history in the state transaction](decisions/0005-event-history-in-the-state-transaction.md)
@@ -57,4 +59,4 @@ Written as each feature is built. Status shows the build phase.
 
 ## Testing
 - [Test plan](testing/README.md): what we test and how
-- [Results](testing/results/): saved output of each e2e and load run
+- Local results: saved output of each e2e and load run

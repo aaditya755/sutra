@@ -1,0 +1,7 @@
+image:
+  repository: sutra
+  tag: ""
+  pullPolicy: IfNotPresent
+replicas: 1
+existingSecret: sutra-server
+resources: {}

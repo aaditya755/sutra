@@ -196,7 +196,7 @@ Tested with Docker and a load test (L14).
 - **Search on 200,000 runs**: p50 about 1 ms, p99 under 15 ms.
 - **Search on 3 million runs** (store test): page median about 3 ms or less for most filters. Counting can take longer, for example about 1.8 s for a tag filter that matches 60,000 runs.
 
-Full results: [search and bulk test run](../testing/results/2026-11-27-search-bulk.md).
+See [testing](../testing/README.md) for reproduction steps.
 
 ## Limits
 

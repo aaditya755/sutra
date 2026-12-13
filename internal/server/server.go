@@ -151,7 +151,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	scrape := promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, poolMetrics}, promhttp.HandlerOpts{})
 	mux.Handle("GET /metrics", promhttp.InstrumentMetricHandler(poolMetrics, scrape))
 	// Console at /sutra-con/. The API is also reachable at /sutra-con/api/..., so a
-	// gateway only has to route one prefix (e.g. example.com/sutra-con/) to Sutra.
+	// gateway only has to route one prefix (e.g. workflow.example.org/sutra-con/) to Sutra.
 	// Same handlers, same API-key checks: only the path prefix differs.
 	mux.Handle(ui.BasePath+"/api/", http.StripPrefix(ui.BasePath, mux))
 	mux.Handle(ui.BasePath+"/", ui.Handler())

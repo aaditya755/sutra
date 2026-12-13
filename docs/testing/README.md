@@ -49,7 +49,6 @@ docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-com
 SUTRA_REPLAY_LOAD=1 go test -tags e2e -run '^(TestReplay(Wakeup|Concurrent)Load|TestCompactSignalPoll)$' -count=1 -timeout=25m -v ./test/e2e
 ```
 
-See the [SDK and single-run results](results/2026-11-30-workflow-replay.md), [concurrent replay results](results/2026-11-30-workflow-replay-load.md), and [compact signal poll results](results/2026-12-01-compact-signal-polls.md), and [replay checker, namespace limits and payload cleanup results](results/2026-12-08-reliability-limits.md).
 
 ## Phase 2 cases
 
@@ -111,7 +110,7 @@ More load scenarios:
 | B3 | Schedule storm: 300 schedules fire in the same minute | One run per schedule, started close to its fire time |
 | B4 | Concurrency release: 3,000 queued runs, limit raised from 0 to 3,000 | 0 lost, 0 stuck; the limit call returns quickly |
 
-B1 to B4 run only when named, for example `-scenario B1,B2,B3,B4`. Results: [2026-11-27-bursts.md](results/2026-11-27-bursts.md).
+B1 to B4 run only when named, for example `-scenario B1,B2,B3,B4`.
 
 Burst end-to-end cases (`test/e2e/bursts_test.go`):
 
@@ -162,84 +161,11 @@ Run with `test/capacity/run.sh dev` or `test/capacity/run.sh prod` (pod values, 
 | C | Step load: fixed start rate per 30s step, rising until it falls behind twice | Safe = all starts accepted, completions >= 90% of rate, backlog small, p99 < 10s. Afterwards every run must finish with 0 lost, stuck or duplicate runs. |
 | L9 | 200,000 sleeping workflows parked, then the same probe | Pass = same latency as without the parked runs |
 
-## Load tests on GKE
-
-Runs the load tool and test workers inside the dev cluster, next to Sutra. The pod is `test/load/k8s/loadtest-pod.yaml`.
-
-Steps (namespace `develop`):
-
-```sh
-# 1. Build Linux binaries
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/load ./test/load
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/worker ./test/e2e/worker
-
-# 2. Create the secret (namespace admin key)
-kubectl -n develop create secret generic sutra-loadtest --from-literal=SUTRA_TEST_KEY=<namespace admin key>
-
-# 3. Start the pod
-kubectl -n develop apply -f test/load/k8s/loadtest-pod.yaml
-
-# 4. Copy the binaries in
-kubectl -n develop cp bin/load sutra-loadtest:/tmp/load
-kubectl -n develop cp bin/worker sutra-loadtest:/tmp/worker
-
-# 5. Run a scenario (here L1)
-kubectl -n develop exec sutra-loadtest -- sh -c '/tmp/load -url http://sutra.develop.svc.cluster.local -ns test \
-    -key "$SUTRA_TEST_KEY" -db "$SUTRA_DB" -ledger=false -chaos=external -worker-bin /tmp/worker -scenario L1'
-```
-
-Flags used (from `test/load/main.go`):
-
-| Flag | Meaning |
-|---|---|
-| `-url` | Sutra address |
-| `-ns` | Namespace to run in |
-| `-key` | API key |
-| `-db` | Database URL, for read-only checks |
-| `-ledger=false` | Do not write the `e2e_ledger` table |
-| `-chaos=external` | Do not kill anything. An operator injects failures (see below) |
-| `-worker-bin` | Path to the prebuilt worker binary |
-| `-scenario` | Scenario list, such as `L1` or `L1,L2`. Default `all` (L1 to L8) |
-| `-attempt-cap` | L10 only: must match `SUTRA_HISTORY_MAX_ATTEMPT_EVENTS` on the server (default 5) |
-| `-stack` | Optional text that describes the stack in the report |
-
-Chaos with `-chaos=external`: run these from your own terminal while the load runs.
-
-```sh
-# Kill a Sutra pod with no grace period
-kubectl -n develop delete pod <pod-name> --grace-period=0 --force
-
-# Rolling restart of Sutra
-kubectl -n develop rollout restart deploy/sutra
-
-# Cloud SQL failover
-gcloud sql instances failover <instance> --project <project>
-```
-
-Safety notes:
-- The pod has capped resources (3 CPU and 3 GiB memory limits).
-- It is pinned to the `dev-stage-spot-3` node pool (see `nodeSelector` in the pod file).
-- Every check only counts workflows whose ID starts with the scenario's own prefix. It never touches other runs.
-
-Cleanup when done:
-
-```sh
-kubectl -n develop delete pod,secret -l app=sutra-loadtest
-```
-
-Results: [2026-11-27 dev GKE load and chaos](results/2026-11-27-dev-gke-load.md).
-
 ## Results
-Each run is saved in `results/` as `YYYY-MM-DD-<suite>.md` with the version, machine, settings and numbers.
 
-- [2026-11-17 e2e (Phase 1)](results/2026-11-17-e2e.md)
-- [2026-11-17 load (Phase 1)](results/2026-11-17-load.md)
-- [2026-11-17 e2e (Phase 2)](results/2026-11-17-e2e-phase2.md): 28/28 passed
-- [2026-11-17 load (Phase 2)](results/2026-11-17-load-phase2.md): L1 to L6 passed
+Store sanitized local output under `docs/testing/results/`. Exclude raw logs from source distributions.
 
 ## Temporal comparison
 
 `make compare-temporal` runs the same workflows on a real Temporal dev server (Docker, port 17233) and on the running Sutra e2e stack, and compares pending activities, event history and action counts. It fails on any difference not in its fixed list of expected differences.
-Code is in test/compare/temporal, results in results/2026-11-26-temporal-diagnostics-compare.md.
-Scenarios h–j (Signal-With-Start, workflow timeouts, schedule backfill): results/2026-11-27-temporal-workflow-ops-compare.md.
 Start the Sutra e2e stack first, and stop Temporal with `make compare-temporal-down`.

@@ -149,7 +149,7 @@ ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;max-wid
   <div class="arch"><div class="arch-in">
     <div class="col">
       <div class="box app"><b>App code</b>start · signal · cancel · query</div>
-      <div class="box app"><b>Workers</b>Sutra Go SDK, inside each example service</div>
+      <div class="box app"><b>Workers</b>Sutra Go SDK, inside each Go application</div>
       <div class="box app"><b>People</b>Sutra console in the browser</div>
     </div>
     <div class="arrow"></div>
@@ -177,10 +177,10 @@ ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;max-wid
 
 <section>
   <div class="head"><span class="eyebrow">Load balancer</span><h2>Do we use a load balancer?</h2><span class="q">Where is it, and is it ours?</span></div>
-  <p><b>Yes, but we don't run our own.</b> We use the ones GKE already gives us. We only configure them in our Helm chart (<code>deployment/sutra</code>).</p>
+  <p><b>Yes, but we don't run our own.</b> Configure routing and TLS in your environment.</p>
   <div class="grid3">
     <div class="card"><b class="t">Workers and apps → Sutra</b><p>A Kubernetes <b>Service</b> (type ClusterIP). It gives one stable address inside the cluster and spreads connections across the healthy Sutra pods. It is internal only: never on the internet.</p></div>
-    <div class="card"><b class="t">Browser → console</b><p>The cluster's existing <b>Istio gateway</b> routes <code>example.com/sutra-con</code> to the Service. 90 s timeout. On UAT it is internal only.</p></div>
+    <div class="card"><b class="t">Browser → console</b><p>The cluster's existing <b>Istio gateway</b> routes <code>workflow.example.org/sutra-con</code> to the Service. 90 s timeout. On UAT it is internal only.</p></div>
     <div class="card"><b class="t">On a laptop (tests)</b><p>An <b>nginx</b> container plays the load balancer for 2–3 Sutra copies. If one copy is down, nginx sends the call to another.</p></div>
   </div>
   <div class="note"><b>Why this is enough:</b> Sutra pods hold no state, so any call can go to any pod; there are no "sticky sessions". If a pod dies, Kubernetes takes it out of the Service, and the SDK retries the call on another pod (for up to 2 minutes). At least 2 of 3 prod pods are always kept up during node maintenance, and it scales up to 6 pods on CPU.</div>
@@ -331,7 +331,7 @@ SELECT run_id FROM tasks
     <div class="phase doneP"><span class="k">2 · done</span><h3>Full model</h3><p>Select, cancel, children, versioning, limits</p></div>
     <div class="phase doneP"><span class="k">3 · done</span><h3>Operate</h3><p>Cron, console, auth, metrics, archive</p></div>
     <div class="phase nowP"><span class="k">4 · next</span><h3>Prove on GKE</h3><p>Deploy to dev, chaos + load at scale</p></div>
-    <div class="phase"><span class="k">5</span><h3>Adopt</h3><p>import-service: Pipeline → Webhook → Batch, then turn Temporal off</p></div>
+    <div class="phase"><span class="k">5</span><h3>Adopt</h3><p>order-service: Pipeline → Webhook → Batch, then turn Temporal off</p></div>
   </div>
 </section>
 

@@ -13,7 +13,7 @@ import (
 
 // BasePath is where the console lives. It must match `base` in web/vite.config.ts.
 // The console calls the API at BasePath + "/api/v1", so one path prefix
-// (e.g. https://sutra.example.com is enough to reach both.
+// (e.g. https://workflow.example.org/sutra-con/) is enough to reach both.
 const BasePath = "/sutra-con"
 
 //go:embed all:dist

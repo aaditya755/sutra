@@ -3,9 +3,9 @@
 The web UI for Sutra: watch workflow runs, read their timelines, send signals, cancel or
 terminate runs, manage schedules, queue limits, concurrency groups, retention and API keys.
 
-It is built exactly like `../../other-project/other-console`: React 18 + Vite + TypeScript +
+The console uses React 18 + Vite + TypeScript +
 Tailwind v4 + shadcn/ui (new-york, neutral) + Radix + TanStack Query + react-router v7 +
-lucide-react + sonner + react-hook-form + zod, with the same `src/` layout.
+lucide-react + sonner + react-hook-form + zod.
 
 ## Run in dev
 

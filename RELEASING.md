@@ -1,0 +1,10 @@
+# Release checklist
+
+Release manually from a reviewed source snapshot. Keep private data and credentials out of release artifacts.
+
+1. Confirm the canonical Go module and registry with the owner. The candidate uses github.com/debrajrout/sutra and its /sdk submodule. Changing import paths changes Go type identity. Update all imports and go.mod replacements together. Downstream clients must migrate imports and rebuild.
+2. Review the proposed export for hostnames, identifiers, metadata and payloads. Use git archive with the export exclusions in .gitattributes. Run Gitleaks on both the directory and full history with redaction. Review findings privately. Verify attribution, third-party notices, dependency licenses and private reporting contacts.
+3. Update the candidate version in compose.yaml, chart metadata, CI and examples together. Use immutable SemVer tags. The server and SDK are tested as a matched pair. Document breaking changes before each beta. Do not promise mixed-version operation without old-client, old-history and database upgrade tests.
+4. Require passing CI, failure and load suites, review benchmark deltas, scan all three images, render Helm, restore a database copy and replay sanitized histories. Test the published-image flow on a clean host against the five-minute target. Record platform, timings and digests.
+5. Build locally with docker compose --profile demo build. Verify docker run --rm sutra:0.1.0-beta.1 version. Package with helm package deploy/helm/sutra. For each supported architecture build and smoke test separately. Record image digests, generate an SBOM and sign artifacts with approved credentials.
+6. Only after authorization, publish the SDK tag sdk/v0.1.0-beta.1 and server tag v0.1.0-beta.1 from the same reviewed revision. Publish the three matching image tags and chart through the approved registry. Verify a clean external go get and Docker pull. Include checksums, upgrade notes, compatibility limits and known issues. Never overwrite a released tag.

@@ -210,7 +210,7 @@ func SignalWF(ctx sutra.Context, in SignalIn) ([]int, error) {
 	return got, nil
 }
 
-// WebhookIn mirrors import-service's webhook workflow: an init step, then a POST
+// WebhookIn mirrors order-service's webhook workflow: an init step, then a POST
 // that keeps failing and retries (by default forever, like Temporal's unlimited policy).
 type WebhookIn struct {
 	InitialMS int    `json:"initial_ms"`
@@ -397,7 +397,7 @@ func ParallelWF(ctx sutra.Context, in ThreeIn) ([]string, error) {
 	return order, nil
 }
 
-// PauseWF is the import-service pattern: run a long activity, and on a "pause" signal
+// PauseWF is the order-service pattern: run a long activity, and on a "pause" signal
 // cancel it; on "resume" start it again (it continues from its heartbeat progress).
 func PauseWF(ctx sutra.Context, in LongWFIn) (string, error) {
 	pauseCh := sutra.GetSignalChannel(ctx, "pause")

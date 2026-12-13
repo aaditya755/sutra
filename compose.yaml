@@ -1,0 +1,42 @@
+name: sutra-beta
+services:
+  postgres:
+    image: ${SUTRA_POSTGRES_IMAGE:-sutra-postgres:0.1.0-beta.1}
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.postgres
+    environment:
+      POSTGRES_USER: sutra
+      POSTGRES_PASSWORD: local-only
+      POSTGRES_DB: sutra
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sutra -d sutra"]
+      interval: 2s
+      retries: 30
+  server:
+    image: ${SUTRA_IMAGE:-sutra:0.1.0-beta.1}
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { VERSION: 0.1.0-beta.1 }
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:${SUTRA_PORT:-7233}:7233"]
+    environment:
+      SUTRA_DATABASE_URL: postgres://sutra:local-only@postgres:5432/sutra?sslmode=disable
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+  hello:
+    profiles: [demo]
+    image: ${SUTRA_HELLO_IMAGE:-sutra-hello:0.1.0-beta.1}
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      target: hello
+    depends_on:
+      server: {condition: service_healthy}
+    environment:
+      SUTRA_URL: http://server:7233
+      SUTRA_API_KEY: sutra_local_dev_admin_key
+volumes:
+  data: {}

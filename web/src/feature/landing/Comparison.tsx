@@ -5,7 +5,7 @@ const ROWS: [string, string, string][] = [
   ["Database", "Cassandra, MySQL or Postgres. Advanced search needs Elasticsearch/OpenSearch or a supported SQL setup.", "Postgres only. Listing and filtering use Postgres too."],
   ["Cost", "Self-hosted: you run and size the cluster. Temporal Cloud: managed hosting with usage-based pricing.", "Your own servers. A heartbeat or signal is a small Postgres write."],
   ["SDKs & ecosystem", "Mature, many languages (Go, Java, TypeScript, Python, .NET and more), large community.", "Go SDK and an HTTP API. Young, built and supported by our team."],
-  ["Scale", "Proven at very large scale.", "Load-tested for example's workloads - not built for internet scale."],
+  ["Scale", "Proven at very large scale.", "Capacity depends on your PostgreSQL instance and workflow history."],
   ["Best for", "Big, multi-language platforms that need its full feature set.", "Our services: simple to run, one place to look, built for our use cases."],
 ];
 

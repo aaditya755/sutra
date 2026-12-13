@@ -13,11 +13,11 @@ Auth is **on by default**. Every call to `/api/v1` needs a key.
 
 ### Send your key
 
-Put the key in the `Authorization` header:
+Set SUTRA_API_KEY to your scoped key. Put the key in the `Authorization` header:
 
 ```bash
 curl -s http://localhost:7233/api/v1/whoami \
-  -H "Authorization: Bearer sutra_0123456789abcdef0123456789abcdef01234567"
+  -H "Authorization: Bearer $SUTRA_API_KEY"
 ```
 
 ```json

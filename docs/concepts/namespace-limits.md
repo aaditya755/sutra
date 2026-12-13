@@ -117,7 +117,7 @@ Migration `0015_namespace_limits.sql` adds the four columns and creates the two 
 | `sutra_namespace_usage{ns, kind}` | Current use |
 | `sutra_namespace_open_runs_drift{ns}` | Counted open runs minus real open runs, at the last measurement. Should be `0`. |
 
-Alerts in `deployment/sutra/prometheus/sutra-alerts.yml`: `SutraNamespaceLimitRejections`, `SutraNamespaceNearOpenRunsLimit`, `SutraNamespaceNearStorageLimit`, `SutraOpenRunsCounterDrift`. See [Metrics](../reference/metrics.md#namespace-limits).
+Alerts in `deploy/prometheus/sutra-alerts.yml`: `SutraNamespaceLimitRejections`, `SutraNamespaceNearOpenRunsLimit`, `SutraNamespaceNearStorageLimit`, `SutraOpenRunsCounterDrift`. See [Metrics](../reference/metrics.md#namespace-limits).
 
 ## In the console
 

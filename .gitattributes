@@ -1,0 +1,9 @@
+*.sh text eol=lf
+*.go text eol=lf
+*.sql text eol=lf
+/docs/testing/results export-ignore
+/web/screenshots export-ignore
+/docs/beta-readiness.md export-ignore
+/AGENTS.md export-ignore
+/CLAUDE.md export-ignore
+/test/compare/temporal/temporal export-ignore

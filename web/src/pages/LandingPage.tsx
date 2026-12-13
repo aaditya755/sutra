@@ -103,7 +103,8 @@ export default function LandingPage() {
                   </a>
                 </m.div>
               </div>
-              <p className="mt-5 text-xs text-white/40">example's self-hosted workflow engine · one Go binary + Postgres · GCS for big payloads</p>
+              <Link to="/guide" className="mt-5 inline-block text-sm text-thread hover:underline">Quickstart and documentation ?</Link>
+              <p className="mt-5 text-xs text-white/40">A self-hosted workflow engine · one Go binary + Postgres · GCS for big payloads</p>
             </m.div>
 
             <m.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.1, ease }} className="mx-auto w-full max-w-xl lg:max-w-none">

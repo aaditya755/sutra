@@ -1,0 +1,61 @@
+name: Beta checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            sdk/go.sum
+      - run: make test
+      - run: go -C test/compare/temporal test ./...
+      - run: |
+          go version
+          go -C sdk test -run '^$' -bench 'Benchmark(Workflow|Fanout)Replay' -benchmem -cpu 1 -benchtime 1s -count 3 | tee replay.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-benchmarks
+          path: replay.txt
+      - run: |
+          helm lint deploy/helm/sutra
+          helm template beta deploy/helm/sutra > /dev/null
+          docker compose --profile demo build
+          docker run --rm sutra:0.1.0-beta.1 version | grep -Fx 0.1.0-beta.1
+          docker compose up -d --wait
+          docker compose run --rm hello | tee hello.txt
+          grep 'shipped TRK-' hello.txt
+          docker compose down
+        shell: bash
+      - run: make e2e
+      - run: go run ./test/load -scenario L1 -n 500
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration
+          path: test/e2e/last-run.log
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/src:ro" zricethezav/gitleaks:v8.24.2 dir /src --redact
+      - run: docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.65.0 fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 /src
+      - run: |
+          docker compose --profile demo build
+          for image in sutra sutra-hello sutra-postgres; do
+            docker save "$image:0.1.0-beta.1" -o /tmp/server.tar
+            docker run --rm -v /tmp/server.tar:/server.tar:ro aquasec/trivy:0.65.0 image --input /server.tar --severity HIGH,CRITICAL --exit-code 1
+          done

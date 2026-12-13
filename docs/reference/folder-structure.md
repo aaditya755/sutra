@@ -48,7 +48,7 @@ sutra/
 │
 ├── examples/                 Small runnable workflows that show each feature
 │
-├── deploy/                   LOCAL ONLY (dev, e2e, load). Real deploys live in deployment.
+├── deploy/                   Docker, Helm and integration environments.
 │   ├── docker/               Dockerfile for local and test runs
 │   └── compose/              docker-compose files: local dev, e2e, load
 │
@@ -82,24 +82,6 @@ sutra/
 | A failure test | `test/e2e/` |
 | A doc | `docs/concepts`, `docs/guides` or `docs/reference`, and add it to `docs/README.md` |
 
-## Where real deployments live
+## Self-hosting
 
-Everything for dev, UAT and production deploys lives in the **`deployment`** repo (`the deployment repository`), in the same shape as every other example service:
-
-```
-deployment/
-└── sutra/
-    ├── Dockerfile                    Production image
-    ├── pipelines/
-    │   ├── development/CIfile
-    │   ├── uat/CIfile
-    │   └── production/CIfile
-    └── helm-chart/
-        ├── Chart.yaml
-        ├── values.yaml, values-development.yaml, values-uat.yaml, values-production.yaml
-        ├── conf/                     development.env, uat.env, production.env (non-secret settings)
-        └── templates/                deployment, service, hpa, job (migrations), serviceaccount,
-                                      virtualservice / authpolicy (Istio), _helpers.tpl
-```
-
-Follow `deployment/DEPLOYMENTS.md` and copy the shape of `deployment/other-service`. Secrets come from Secret Manager through the CI pipeline, never from files in either repo.
+See [deployment](../guides/self-hosting.md).

@@ -33,6 +33,10 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	if os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "config:", err)
@@ -54,8 +58,6 @@ func main() {
 		if err == nil && missing {
 			os.Exit(1)
 		}
-	case "version":
-		fmt.Println(version)
 	default:
 		usage()
 		os.Exit(2)

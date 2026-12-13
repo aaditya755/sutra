@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	sutra "github.com/debrajrout/sutra/sdk"
@@ -48,7 +49,15 @@ func Ship(ctx context.Context, id string) (string, error) {
 }
 
 func main() {
-	c, err := sutra.NewClient(sutra.ClientOptions{URL: "http://localhost:7233", APIKey: "sutra_local_dev_admin_key"})
+	url := os.Getenv("SUTRA_URL")
+	if url == "" {
+		url = "http://localhost:7233"
+	}
+	key := os.Getenv("SUTRA_API_KEY")
+	if key == "" && url == "http://localhost:7233" {
+		key = "sutra_local_dev_admin_key"
+	}
+	c, err := sutra.NewClient(sutra.ClientOptions{URL: url, APIKey: key})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -59,7 +68,8 @@ func main() {
 	w.Start()
 	defer w.Stop()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	id := fmt.Sprintf("order-%d", time.Now().UnixNano())
 	run, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: id, Queue: "orders"}, "OrderWorkflow", Order{ID: id, Amount: 499})
 	if err != nil {
@@ -67,7 +77,7 @@ func main() {
 	}
 	fmt.Println("started", run.ID, run.RunID)
 	time.Sleep(time.Second)
-	if err := c.SignalWorkflow(ctx, id, "approve", "debaraj"); err != nil {
+	if err := c.SignalWorkflow(ctx, id, "approve", "demo"); err != nil {
 		log.Fatal(err)
 	}
 	var result string

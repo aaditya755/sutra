@@ -1,23 +1,40 @@
-# Local / test image of the sutra server (the production image lives in deployment/sutra).
+# Self-hosted server, console and optional example.
 # Stage 1 builds the console (web/), stage 2 builds the Go binary with the console embedded.
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
-RUN npm run build
+COPY docs/reference/http-api.md /docs/reference/http-api.md
+RUN npm test && npm run build
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.26-alpine AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY sdk/go.mod sdk/go.sum ./sdk/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-COPY --from=web /web/dist ./internal/ui/dist
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sutra ./cmd/sutra
 
-FROM alpine:3.21
+FROM source AS build
+COPY --from=web /web/dist ./internal/ui/dist
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/sutra ./cmd/sutra
+
+FROM source AS example
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -o /out/hello ./examples/hello
+
+FROM alpine:3.21 AS runtime
+RUN apk upgrade --no-cache
+
+FROM runtime AS hello
+COPY --from=example /out/hello /hello
+USER 10001
+ENTRYPOINT ["/hello"]
+
+FROM runtime AS server
+ARG VERSION=dev
+LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.licenses=Apache-2.0
 RUN apk add --no-cache ca-certificates wget && adduser -D -u 10001 sutra
 COPY --from=build /out/sutra /usr/local/bin/sutra
 USER sutra

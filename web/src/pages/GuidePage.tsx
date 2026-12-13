@@ -1,3 +1,4 @@
+import apiReference from "../../../docs/reference/http-api.md?raw";
 import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowRight, BookOpen, HeartPulse, Search, Workflow } from "lucide-react";
 import { Logo } from "../components/brand/Logo";
@@ -5,10 +6,14 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useHashScroll } from "../hooks/useHashScroll";
 
 const topics = [
-  { id: "first-run", label: "First run" },
+  { id: "first-run", label: "Quickstart" },
   { id: "find-runs", label: "Find runs" },
   { id: "investigate", label: "Investigate" },
   { id: "operate", label: "Operate" },
+  { id: "architecture", label: "Architecture and replay" },
+  { id: "api", label: "HTTP API reference" },
+  { id: "deployment", label: "Production deployment" },
+  { id: "troubleshooting", label: "Troubleshooting" },
 ] as const;
 const link = "text-thread underline-offset-4 hover:underline focus-visible:underline";
 
@@ -55,7 +60,7 @@ export default function GuidePage() {
               <h2 className="mt-2 font-display text-2xl font-semibold text-white">Start a workflow</h2>
               <p className="mt-4">Register a workflow and its activities on a Go worker. Start that worker on the same queue you use when starting a run. The <Link to="/#code" className={link}>order example</Link> shows a charge activity, an approval signal and a durable timer.</p>
               <ol className="mt-5 space-y-3 rounded-xl border border-white/10 bg-white/[0.035] p-5 pl-10 marker:font-mono marker:text-thread">
-                <li>From the source repository, run <code className="text-white">make dev</code>, then <code className="text-white">go run ./examples/hello</code>. It starts a worker and run, sends <code className="text-white">approve</code> and prints the result.</li>
+                <li>From the source repository, run <code className="text-white">docker compose up -d --build --wait</code>, then <code className="text-white">docker compose run --build --rm hello</code>. It starts a worker and run, sends <code className="text-white">approve</code> and prints the result.</li>
                 <li>For your own operation, use a stable workflow ID and a queue your worker polls. Set a stable request ID when your application may retry a start call later.</li>
                 <li>Or use <Link to="/console/workflows" className={link}>Workflows → Start workflow</Link>. Enter the registered type, queue and JSON input. Signal with start delivers a signal to an open run or creates one first, atomically.</li>
               </ol>
@@ -84,6 +89,26 @@ export default function GuidePage() {
               <p className="mt-4"><Link to="/console/schedules" className={link}>Schedules</Link> use cron or a fixed interval with a timezone, overlap policy and catch-up window. From a schedule detail, preview and start a backfill for past fire times. Track it there; canceling a backfill stops future starts while runs already started continue.</p>
               <p className="mt-4"><Link to="/console/queues" className={link}>Queues & limits</Link> shows backlog, rate and running limits. Pausing a queue stops new task dispatch. A concurrency group holds extra runs as <code className="text-white">QUEUED</code> until a slot is free.</p>
               <p className="mt-4"><Link to="/console/settings" className={link}>Settings</Link> contains namespace retention and API keys. Keys have roles and namespace scope; the console shows only actions your key can use. <Link to="/console/usage" className={link}>Usage</Link> shows action and storage totals.</p>
+            </section>
+            <section id="architecture" className="scroll-mt-8 border-t border-white/10 pt-7">
+              <h2 className="font-display text-2xl font-semibold text-white">Architecture and replay</h2>
+              <p className="mt-4">Go workers poll queues over HTTP. Each accepted transition commits in PostgreSQL. After a crash, leases expire and another worker can replay the journal. A stale lease cannot complete the task, but an external payment may already have happened. Deduplicate activity effects with a stable business key.</p>
+              <p className="mt-4">Keep workflow commands in the same order. Use SDK timers and signals. Move network calls, randomness and clock reads to activities. Sticky caching is optional and process-local. A miss falls back to replay. Test old histories before replacing workers.</p>
+            </section>
+            <section id="api" className="scroll-mt-8 border-t border-white/10 pt-7">
+              <h2 className="font-display text-2xl font-semibold text-white">HTTP API reference</h2>
+              <p className="mt-4">Use a read key to list runs. Replace KEY and the namespace as needed. Expand the reference for routes, payloads and permissions.</p>
+              <pre className="mt-4 overflow-auto rounded-lg bg-black/30 p-4"><code>curl -H 'Authorization: Bearer KEY' http://localhost:7233/api/v1/namespaces/default/workflows</code></pre><details className="mt-5"><summary className="cursor-pointer text-thread">Complete HTTP reference</summary><pre className="mt-4 whitespace-pre-wrap break-words text-sm">{apiReference}</pre></details>
+            </section>
+            <section id="deployment" className="scroll-mt-8 border-t border-white/10 pt-7">
+              <h2 className="font-display text-2xl font-semibold text-white">Production deployment</h2>
+              <p className="mt-4">Run the server image on a Linux VM or use deploy/helm/sutra with an external PostgreSQL database. Supply SUTRA_DATABASE_URL and SUTRA_BOOTSTRAP_ADMIN_KEY through a secret. Restrict network access, terminate TLS and check /readyz before sending traffic.</p>
+              <p className="mt-4">Back up before startup migrations. Test recovery against a copy first. Run application workers separately. Without a GCS bucket, budget database space for all payloads and retained history. Archival is disabled.</p>
+            </section>
+            <section id="troubleshooting" className="scroll-mt-8 border-t border-white/10 pt-7">
+              <h2 className="font-display text-2xl font-semibold text-white">Troubleshooting</h2>
+              <p className="mt-4">If /readyz fails, inspect docker compose logs server postgres for connection, schema or permission errors. For a 401 check the key. For a 403 check its namespace and role.</p>
+              <p className="mt-4">For a pending run, match the worker queue, namespace and registered names. The demo worker exits after one order. For a blocked replay, restore a compatible worker and inspect history before retrying.</p>
             </section>
             <aside className="rounded-xl border border-thread/25 bg-thread/5 p-6">
               <BookOpen className="h-5 w-5 text-thread" /><h2 className="mt-3 font-display text-lg font-semibold text-white">Need the full reference?</h2>

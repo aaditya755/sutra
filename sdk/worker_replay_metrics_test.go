@@ -73,7 +73,8 @@ func TestObserveWorkflowReplay(t *testing.T) {
 				}
 				return
 			}
-			if len(samples) != 1 || samples[0].Duration <= 0 || samples[0].Failed != tc.wantFailed {
+			// A replay can finish within one clock tick on Windows.
+			if len(samples) != 1 || samples[0].Duration < 0 || samples[0].Failed != tc.wantFailed {
 				t.Fatalf("unexpected replay observation: %+v", samples)
 			}
 		})
