@@ -40,7 +40,8 @@ compose = ["docker", "compose", "-p", project, "-f", "deploy/compose/docker-comp
            "-f", "deploy/compose/docker-compose.e2e.yml", "-f", str(override)]
 os.environ.update(E2E_TRACING="off", E2E_STICKY="on")
 driver = ["docker", "run", "--rm", "--network", project + "_default",
-          "-e", "CGO_ENABLED=0", "-e", "SUTRA_URL=http://lb:7233",
+          # The read-only host checkout can belong to a different UID in CI.
+          "-e", "GOFLAGS=-buildvcs=false", "-e", "CGO_ENABLED=0", "-e", "SUTRA_URL=http://lb:7233",
           "-e", "LEDGER_DB=host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable",
           "-e", "SUTRA_REPLAY_LOAD=1", "-e", "SUTRA_E2E_DIRECT_METRICS=1",
           "-v", f"{root}:/src:ro", "-v", f"{out}:/results",
