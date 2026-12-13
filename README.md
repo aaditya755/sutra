@@ -14,6 +14,29 @@
 
 </div>
 
+Write workflows in Go and follow each step in the built-in console. Here, an order moves from payment through approval and a two-second timer to shipment.
+
+![Sutra timeline for order-1050 showing Charge, approve, timer and Ship completed in four seconds](docs/console-timeline.png)
+
+<details>
+<summary><strong>Tour the console</strong> · Find a run and inspect a payment</summary>
+
+### Find a run
+
+Filter by status, workflow type or queue. In this demo, order-1047 failed, order-1049 is waiting for approval and order-1050 completed.
+
+![Workflows list showing completed, running and failed orders in the orders queue](docs/console-workflows.png)
+
+### Inspect a payment
+
+Open order-1050 and expand **Charge**. The first attempt took 427 ms. Compare the order ID and amount with the receipt the activity returned.
+
+![Expanded Charge activity showing the ten-second attempt timeout, order input and receipt output](docs/console-details.png)
+
+</details>
+
+## What happens when a worker restarts?
+
 An order has been charged and is waiting for approval. You deploy a new worker. **Does the customer get charged again?**
 
 Sutra records the result of the charge in PostgreSQL. When the new worker replays the workflow, it reads the recorded receipt and continues waiting for approval. If the payment went through but the worker crashed *before* saving the receipt, the charge can retry. Use the order ID as an idempotency key with your payment provider.
