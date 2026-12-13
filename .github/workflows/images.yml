@@ -25,5 +25,5 @@ jobs:
             image="$name:0.1.0-beta.1"
             target="ghcr.io/$GITHUB_REPOSITORY_OWNER/$image"
             docker tag "$image" "$target"
-            docker push "$target"
+            docker push --platform linux/amd64 "$target"
           done

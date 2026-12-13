@@ -2,6 +2,7 @@ name: Beta checks
 on:
   push:
     branches: [main]
+    paths-ignore: ['.github/workflows/images.yml']
   pull_request:
   workflow_dispatch:
 permissions:
