@@ -1,22 +1,39 @@
+<div align="center">
+
+<img src="web/public/favicon.svg" width="64" alt="">
+
 # Sutra
+
+**Durable workflows for Go, backed by PostgreSQL.**
 
 [![CI](https://github.com/debrajrout/sutra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debrajrout/sutra/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/debrajrout/sutra/sdk.svg)](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Durable workflows for Go, backed by PostgreSQL.** Run a job that waits for approval, retries a webhook, or resumes after a worker crashes. Sutra stores progress in PostgreSQL and serves its web console from the same binary. Workers run in your Go application.
-
 [Quickstart](#run-your-first-workflow) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md)
 
-> **Public beta** · Use matching server and SDK versions. Validate replay, recovery and capacity with your own workload before putting critical jobs on Sutra. Read the [compatibility policy](docs/guides/upgrades.md).
+</div>
+
+An order has been charged and is waiting for approval. You deploy a new worker. **Does the customer get charged again?**
+
+Sutra records the result of the charge in PostgreSQL. When the new worker replays the workflow, it reads the recorded receipt and continues waiting for approval. If the payment went through but the worker crashed *before* saving the receipt, the charge can retry. Use the order ID as an idempotency key with your payment provider.
+
+![Charge an order, receive approval, wait two seconds, then ship it](docs/order-flow.svg)
+
+Your Go application runs the workers. One Sutra binary serves the API and web console. You can run the whole example locally with Docker.
+
+> [!NOTE]
+> **Public beta** · Keep the server and SDK on matching versions. Test replay, recovery and capacity with your workload before running critical jobs. [Compatibility policy](docs/guides/upgrades.md)
 
 ## Run your first workflow
 
-You need Docker with Compose v2. The example runs the worker for you. It simulates a charge, signals approval, waits on a durable timer and ships the order. No cloud account or Go installation is required.
+Use **Docker Compose v2** with Linux amd64 containers. The demo includes a Go worker, simulates payment and shipping, and sends its own approval signal. You don't need Go or a cloud account.
+
+Using another architecture? [Build from source](#build-from-source). Working offline? [Use the release bundle](#offline-installation).
 
 ### Quickstart with published images
 
-In an empty directory, download the [Compose file](compose.release.yaml). It pins the three Linux amd64 images by digest. Review it before starting the stack.
+In an empty directory, download the [Compose file](compose.release.yaml). Review it before starting the stack. It pins all three images by digest.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/main/compose.release.yaml -o compose.yaml
@@ -24,11 +41,29 @@ docker compose up -d --wait
 docker compose run --rm hello
 ```
 
-Skip to [check the result](#check-the-result). For a disconnected machine use the offline bundle below. On other CPU architectures use the source build.
+### Check the result
 
-### Prebuilt bundle · Linux amd64 containers
+The worker runs one order and exits. Look for a receipt, the approver and a tracking number in the output.
 
-From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.2), download the two archives below and `SHA256SUMS` into one directory. In a Linux shell:
+```text
+started order-... ...
+result: receipt-order-...-499 approved by demo, shipped TRK-order-...
+```
+
+1. Open the [local console](http://localhost:7233/sutra-con/console) and enter `sutra_local_dev_admin_key`. Keep this demo key local.
+2. Select the `default` namespace and search for the printed order ID.
+3. Follow the charge, approval, timer and shipment in the timeline. The [built-in guide](http://localhost:7233/sutra-con/guide) explains each event.
+
+**Run another order** with `docker compose run --rm hello`. **Stop the stack** with `docker compose down`. The named database volume keeps your history.
+
+The server listens on loopback. If port 7233 is busy, set `SUTRA_PORT` before starting Compose and use that port in the console URL. [Troubleshoot startup](docs/guides/troubleshooting.md)
+
+### Offline installation
+
+<details>
+<summary>Load the Linux amd64 images from a release bundle</summary>
+
+From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.2), download the two archives below and `SHA256SUMS` into one directory. In a Linux shell, verify that both archives report `OK` before extracting them.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -39,9 +74,14 @@ docker compose up -d --no-build --pull never --wait
 docker compose run --rm --no-deps --pull never hello
 ```
 
-Check that both archives report `OK` before extracting them. The bundle contains the server, demo worker and PostgreSQL 17. Docker Desktop must be in Linux container mode.
+The bundle contains the server, demo worker and PostgreSQL 17. Docker Desktop must be in Linux container mode.
+
+</details>
 
 ### Build from source
+
+<details>
+<summary>Build the demo from a local checkout with Docker Compose</summary>
 
 ```sh
 git clone https://github.com/debrajrout/sutra.git
@@ -51,20 +91,11 @@ docker compose up -d --wait
 docker compose run --rm hello
 ```
 
-### Check the result
-
-```text
-started order-... ...
-result: receipt-order-...-499 approved by demo, shipped TRK-order-...
-```
-
-Open the [console](http://localhost:7233/sutra-con/console) with the local key `sutra_local_dev_admin_key`. Select the default namespace and search for the printed order ID. The [built-in guide](http://localhost:7233/sutra-con/guide) walks through the timeline. The demo worker exits after one order.
-
-The server binds to loopback. Keep the demo key local. Set `SUTRA_PORT` before starting Compose if 7233 is busy. Run `docker compose down` to stop the stack and preserve the named database volume. [Troubleshoot startup](docs/guides/troubleshooting.md).
+</details>
 
 ## Write a workflow
 
-Install the SDK in a Go 1.26 module:
+Install the SDK in a Go 1.26 module.
 
 ```sh
 go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.2
@@ -79,7 +110,9 @@ if err != nil {
 }
 var approver string
 sutra.GetSignalChannel(ctx, "approve").Receive(ctx, &approver)
-sutra.Sleep(ctx, 2*time.Second)
+sutra.Sleep(ctx, 2*time.Second) // The timer survives worker restarts.
+
+tracking, err := sutra.ExecuteActivity[string](ctx, "Ship", o.ID, opts).Get(ctx)
 ```
 
 Run `go run ./examples/hello` from the checkout against the default local server. See [writing workflows](docs/guides/writing-workflows.md) for timers, cancellation and retries.

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 158" role="img" aria-labelledby="title">
+  <title id="title">Order workflow with two activities, an approval signal and a durable timer</title>
+  <rect width="800" height="158" rx="20" fill="#1B1846"/>
+  <path d="M0 79H800" stroke="#F5B23C" stroke-width="3"/>
+  <g text-anchor="middle" font-family="system-ui, sans-serif">
+    <g transform="translate(100 79)">
+      <text y="-29" font-size="26" font-weight="600" fill="white">Charge</text>
+      <circle r="13" fill="#1B1846" stroke="#F5B23C" stroke-width="3"/>
+      <circle r="6" fill="#F5B23C"/>
+      <text y="49" font-size="20" fill="#D0CDF9">Activity</text>
+    </g>
+    <g transform="translate(300 79)">
+      <text y="-29" font-size="26" font-weight="600" fill="white">Approve</text>
+      <circle r="13" fill="#1B1846" stroke="#F5B23C" stroke-width="3"/>
+      <circle r="6" fill="#F5B23C"/>
+      <text y="49" font-size="20" fill="#D0CDF9">Signal</text>
+    </g>
+    <g transform="translate(500 79)">
+      <text y="-29" font-size="26" font-weight="600" fill="white">Wait 2s</text>
+      <circle r="13" fill="#1B1846" stroke="#F5B23C" stroke-width="3"/>
+      <circle r="6" fill="#F5B23C"/>
+      <text y="49" font-size="20" fill="#D0CDF9">Timer</text>
+    </g>
+    <g transform="translate(700 79)">
+      <text y="-29" font-size="26" font-weight="600" fill="white">Ship</text>
+      <circle r="13" fill="#1B1846" stroke="#F5B23C" stroke-width="3"/>
+      <circle r="6" fill="#F5B23C"/>
+      <text y="49" font-size="20" fill="#D0CDF9">Activity</text>
+    </g>
+  </g>
+</svg>
