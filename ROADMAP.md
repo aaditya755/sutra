@@ -1,7 +1,22 @@
 # Roadmap
 
-- Beta release - review the public export, publish matching SDK and server artifacts, verify a cold quickstart and restore rehearsal.
-- Beta feedback ? track SDK compatibility with replay fixtures, benchmark retained memory and long histories, validate PostgreSQL-only retention budgets.
-- Next ? evaluate portable object storage adapters and additional worker languages against demand. Keep the default runtime to one server plus PostgreSQL.
+These priorities guide discussion. They carry no promised delivery dates.
 
-These are priorities, without delivery commitments.
+## Public beta
+
+- Rehearse upgrades from earlier schemas with open workflows. Keep replay histories and cancellation cases as regression fixtures.
+- Publish comparable latency, throughput and memory measurements with the hardware, workflow depth and worker configuration.
+- Exercise the Helm chart against disposable clusters, including a rolling restart, unavailable database and secret rotation.
+- Measure database growth and recovery time for installations that keep every payload in PostgreSQL.
+
+## Before a stable release
+
+- Define the supported PostgreSQL and Go version matrix and the compatibility window for mixed worker versions.
+- Document migration and deprecation procedures with tested rollback boundaries.
+- Validate backup recovery under sustained load, including external effects and long-lived timers.
+
+## Under consideration
+
+Portable object storage adapters and additional worker languages need concrete use cases and a compatibility plan. The default installation should remain a server and PostgreSQL.
+
+[Propose a change](https://github.com/debrajrout/sutra/issues/new/choose) · [Shipped changes](docs/CHANGELOG.md)

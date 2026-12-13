@@ -9,7 +9,7 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
-| `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=require` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=require`. Use `sslmode=require` or stricter outside local dev. |
+| `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=verify-full` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=verify-full`. Use `sslmode=verify-full` or stricter outside local dev. |
 | `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the primary pool, per server process. Guarded writes and deletion use a separate namespace-lock pool. |
 | `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS` | `8` | Max connections in the separate namespace-lock pool, per server process. It is used by guarded writes and namespace deletion; workflow-task heartbeat renewals use the primary pool without taking a namespace lock. |
 | `SUTRA_STARTUP_DB_WAIT` | `2m` | How long the server keeps retrying the database at start before it exits. Retries wait 1s, 2s, 4s, up to 10s between tries. |
@@ -165,7 +165,7 @@ Workers do not read `SUTRA_*` variables. Their settings are Go options, set in c
 
 ```bash
 SUTRA_HTTP_ADDR=:7233
-SUTRA_DATABASE_URL=postgres://<user>:<password>@<private-ip>:5432/sutra?sslmode=require
+SUTRA_DATABASE_URL=postgres://<user>:<password>@<database-hostname>:5432/sutra?sslmode=verify-full
 SUTRA_DB_MAX_CONNS=40
 SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS=8
 SUTRA_POLL_TIMEOUT=60s
@@ -178,7 +178,7 @@ SUTRA_LOG_LEVEL=info
 
 Do not commit real passwords. Keep them in your secret store.
 
-With the shipped primary-pool value of 40 and the default namespace-lock pool of 8, six production pods use 288 steady connections (240 primary plus 48 lock-pool connections). A rolling update with `maxSurge: 25%` rounds up to two extra pods, for 384 connections at peak (320 primary plus 64 lock-pool connections) before spare capacity and migrations.
+With the example primary-pool value of 40 and the default namespace-lock pool of 8, six production pods use 288 steady connections (240 primary plus 48 lock-pool connections). A rolling update with `maxSurge: 25%` rounds up to two extra pods, for 384 connections at peak (320 primary plus 64 lock-pool connections) before spare capacity and migrations.
 
 ## Notes
 

@@ -1,7 +1,10 @@
 image:
-  repository: sutra
+  repository: ghcr.io/debrajrout/sutra
   tag: ""
   pullPolicy: IfNotPresent
 replicas: 1
 existingSecret: sutra-server
 resources: {}
+nodeSelector:
+  kubernetes.io/os: linux
+  kubernetes.io/arch: amd64

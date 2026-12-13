@@ -1,0 +1,35 @@
+# Sutra v0.1.0-beta.1, local use only.
+name: sutra-beta
+services:
+  postgres:
+    platform: linux/amd64
+    image: ghcr.io/debrajrout/sutra-postgres@sha256:2fa21d36182d4e4ff89bc426e4e820086e96a4c23711ce38599a017e8fd3663c
+    environment:
+      POSTGRES_USER: sutra
+      POSTGRES_PASSWORD: local-only
+      POSTGRES_DB: sutra
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sutra -d sutra"]
+      interval: 2s
+      retries: 30
+  server:
+    platform: linux/amd64
+    image: ghcr.io/debrajrout/sutra@sha256:6565b3c9e8941165468d27dbcdc7881b153ce0dce151040adf717e45420cff2c
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:${SUTRA_PORT:-7233}:7233"]
+    environment:
+      SUTRA_DATABASE_URL: postgres://sutra:local-only@postgres:5432/sutra?sslmode=disable
+      SUTRA_BOOTSTRAP_ADMIN_KEY: sutra_local_dev_admin_key
+  hello:
+    profiles: [demo]
+    platform: linux/amd64
+    image: ghcr.io/debrajrout/sutra-hello@sha256:a9fbe3b8f63262da9d9e778c2f909351b908dea13c46964fb0a33969ad219b00
+    depends_on:
+      server: {condition: service_healthy}
+    environment:
+      SUTRA_URL: http://server:7233
+      SUTRA_API_KEY: sutra_local_dev_admin_key
+volumes:
+  data: {}

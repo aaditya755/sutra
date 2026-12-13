@@ -1,0 +1,31 @@
+name: Documentation
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-docs.py
+      - run: docker compose -f compose.release.yaml --profile demo config -q
+      - run: helm lint deploy/helm/sutra
+  public-quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COMPOSE_FILE: compose.release.yaml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker compose up -d --wait --wait-timeout 120
+      - run: docker compose run --rm hello | grep -F 'shipped TRK-'
+        shell: bash
+      - if: always()
+        run: docker compose down -v

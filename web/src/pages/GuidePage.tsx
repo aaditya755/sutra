@@ -112,7 +112,7 @@ export default function GuidePage() {
             </section>
             <aside className="rounded-xl border border-thread/25 bg-thread/5 p-6">
               <BookOpen className="h-5 w-5 text-thread" /><h2 className="mt-3 font-display text-lg font-semibold text-white">Need the full reference?</h2>
-              <p className="mt-2">The source repository has the runnable <code className="text-white">examples/hello/</code>, SDK and HTTP API references, deployment instructions and an operator guide under <code className="text-white">docs/</code>. Ask your platform team for repository access and the server URL.</p>
+              <p className="mt-2">The source repository has the runnable <code className="text-white">examples/hello/</code>, SDK and HTTP API references, deployment instructions and an operator guide under <code className="text-white">docs/</code>. Browse the <a href="https://github.com/debrajrout/sutra/tree/main/docs" className={link}>documentation index</a> or the <a href="https://github.com/debrajrout/sutra/blob/main/docs/guides/upgrades.md" className={link}>upgrade guide</a>.</p>
             </aside>
           </div>
         </div>

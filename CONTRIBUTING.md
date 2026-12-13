@@ -1,5 +1,39 @@
-# Contributing
+# Contributing to Sutra
 
-Read the [code of conduct](CODE_OF_CONDUCT.md). Discuss API or schema changes in an issue first. Fork, branch and include the failure case, implementation, docs and a changelog entry in your PR. Use synthetic histories and remove secrets. Contributions use the repository Apache-2.0 license.
+Read the [code of conduct](CODE_OF_CONDUCT.md) and [governance model](GOVERNANCE.md). Small fixes can go directly to a pull request. Discuss protocol, schema, scheduling and replay changes in an issue first. Submit security reports [privately](SECURITY.md).
 
-Use Go 1.26 and Docker Compose v2 on Linux for the failure suite. Run make test, then make e2e on an isolated local stack (it interrupts containers), then go run ./test/load -scenario L1 -n 500. Save sanitized results under docs/testing/results. For replay changes run the benchmark command in .github/workflows/ci.yml with the same Go version, CPU and machine before and after. Report allocations, timings and variance. Add numbered migrations and test upgrades from older data. Preserve lease fencing and request idempotency.
+## Set up a checkout
+
+Fork the repository, clone your fork and branch from current main. Use Go 1.26, Docker Compose v2 and Make. Use Linux for the failure tests because they rely on process signals. Node 22 and npm are needed only for local console development outside Docker.
+
+```sh
+git switch -c fix/short-description
+docker compose up -d --build --wait
+go run ./examples/hello
+docker compose down
+```
+
+The root module uses a local replacement for the nested SDK. Run SDK checks from that module. The console lives in [web](web/README.md). Refer to the [source map](docs/reference/folder-structure.md).
+
+## Choose tests for your change
+
+| Change | Verification |
+| --- | --- |
+| Documentation | `python3 scripts/check-docs.py` and exercise changed examples |
+| Worker or SDK | `go -C sdk test -race ./...` and replay affected histories |
+| Server | `go test -race ./internal/...` and the relevant integration cases |
+| Console | In web, run `npm ci`, `npm test` and `npm run build` |
+| Deployment | `docker compose config -q`, `helm lint deploy/helm/sutra` and render a release with `helm template beta deploy/helm/sutra` |
+| Performance | Compare the same workload, CPU count, Go version and input sizes on both revisions |
+
+Use an isolated Docker environment for `make e2e`. It deliberately stops and restarts workers, servers and databases. Stop the quickstart first to free port 7233. With the integration stack healthy, run `go run ./test/load -scenario L1 -n 500`. See [testing](docs/testing/README.md) for additional workloads.
+
+## Review checklist
+
+1. Reproduce the issue and include a regression case. Format changed Go files with gofmt.
+2. Preserve idempotent starts, lease fencing and transactional writes. Add numbered migrations instead of editing applied SQL.
+3. Keep workflow decisions replayable. Explain old-worker behavior, resource usage and rollback for protocol changes.
+4. Update the relevant guide and [changelog](docs/CHANGELOG.md). Provide synthetic examples, redacted evidence and screenshots for visible UI changes.
+5. Run `git diff --check` and inspect the staged files. Exclude credentials, generated binaries, real workflow histories and raw test dumps.
+
+Open a focused PR with the motivation, approach, tests and remaining risks. Contributions are accepted under the [Apache License 2.0](LICENSE).

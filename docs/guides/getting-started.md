@@ -1,184 +1,50 @@
-# Getting started
+# Run and inspect an order
 
-This guide takes about 10 minutes. You will start the local Sutra server, run the hello example, and then start a workflow with plain `curl`.
+Start with Docker Compose v2. Use the [prebuilt bundle](../../README.md#run-your-first-workflow) for Linux amd64 or build from the repository root:
 
-## What you need
-
-- Docker (running)
-- Go 1.26 or newer
-- This repo, checked out
-
-## 1. Start the local server
-
-From the repo folder:
-
-```bash
-make dev
+```sh
+docker compose --profile demo build
+docker compose up -d --wait
+docker compose ps
+curl -fsS http://localhost:7233/readyz
 ```
 
-This starts five containers:
-- **fake-gcs**: test object storage.
-- **postgres**: the database. It is on port 5433 of your machine.
-- **sutra-1** and **sutra-2**: two Sutra server copies.
-- **lb**: a small load balancer on port **7233**. Your code talks to `http://localhost:7233`.
+Expect the server and PostgreSQL to be healthy and the probe to return `ok`. The default stack stores state in a named volume. Keep its known credentials on loopback.
 
-Check that the server is up:
+## 1. Execute a workflow
 
-```bash
-curl http://localhost:7233/healthz
-# ok
+```sh
+docker compose run --rm hello
 ```
 
-To stop everything and delete the data:
+The [example](../../examples/hello/main.go) starts a worker on the orders queue, registers OrderWorkflow, Charge and Ship, then starts a unique order. The worker records a simulated charge. The client sends an approval signal. A durable timer expires before the shipping activity runs. The final line contains `approved by demo, shipped TRK-order-`. Copy the order ID from the first line.
 
-```bash
-make down
-```
+## 2. Inspect the journal
 
-### The console and the local API key
+Open the [console](http://localhost:7233/sutra-con/console). Use `sutra_local_dev_admin_key` and the default namespace. Find the order in Workflows, open its history and compare the activity results with the output.
 
-The console is built into the server. Open it in your browser:
+To inspect the same run from a shell, substitute the printed ID:
 
-```
-http://localhost:7233/sutra-con/
-```
-
-Auth is on by default, so every API call needs a key. The local compose stack starts the server with a super-admin key:
-
-```
-sutra_local_dev_admin_key
-```
-
-Use it for local tests only. It is set by `SUTRA_BOOTSTRAP_ADMIN_KEY` in `deploy/compose/docker-compose.yml`. Sign in to the console with it, or send it as a header:
-
-```bash
+```sh
 export SUTRA_API_KEY=sutra_local_dev_admin_key
-curl -s http://localhost:7233/api/v1/whoami \
-  -H "Authorization: Bearer $SUTRA_API_KEY"
+export ORDER_ID=order-REPLACE_ME
+curl -fsS -H "Authorization: Bearer $SUTRA_API_KEY" \
+  "http://localhost:7233/api/v1/namespaces/default/workflows/$ORDER_ID"
 ```
 
-```json
-{"name": "bootstrap", "namespace": "*", "role": "admin"}
+The status should be COMPLETED. See the [HTTP reference](../reference/http-api.md) for history and pending activity endpoints.
+
+## 3. Check persistence
+
+```sh
+docker compose restart server
+docker compose up -d --wait
 ```
 
-For a real service, make its own key with the API (see [Auth and namespaces](../concepts/auth-and-namespaces.md)).
+Repeat the same GET. The completed order should still exist. Starting the example again creates a different order. The example worker exits after its own run. Keep a long-running worker polling the queue when accepting work from other clients.
 
-## 2. Run the hello example
+## 4. Develop locally
 
-`examples/hello/main.go` has one workflow, `OrderWorkflow`. It:
-1. runs an activity called `Charge`,
-2. waits for an `approve` signal,
-3. sleeps for 2 seconds (a durable timer),
-4. runs an activity called `Ship`,
-5. returns a result string.
+With Go 1.26, run `go run ./examples/hello`. For another endpoint supply both SUTRA_URL and SUTRA_API_KEY. Use a dedicated development namespace and test credentials. Change the simulated Ship activity, run a new order and compare the recorded result. Before changing workflow decisions, learn [how to test replay](replay-testing.md).
 
-Run it:
-
-```bash
-go run ./examples/hello
-```
-
-Expected output (the IDs will differ):
-
-```
-started order-1763373000123456789 2b7c1f0e-...
-result: receipt-order-1763373000123456789-499 approved by debaraj, shipped TRK-order-1763373000123456789
-```
-
-The program does four things:
-
-```go
-// 1. Make a client that points at the server.
-c, err := sutra.NewClient(sutra.ClientOptions{
-    URL:    "http://localhost:7233",
-    APIKey: "sutra_local_dev_admin_key", // local only; a real service gets its own key
-})
-
-// 2. Make a worker for the "orders" queue, and register the code.
-w := sutra.NewWorker(c, "orders", sutra.WorkerOptions{})
-sutra.RegisterWorkflow(w, "OrderWorkflow", OrderWorkflow)
-sutra.RegisterActivity(w, "Charge", Charge)
-sutra.RegisterActivity(w, "Ship", Ship)
-w.Start()
-defer w.Stop()
-
-// 3. Start a run. The ID must be unique among open runs.
-run, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: id, Queue: "orders"}, "OrderWorkflow", Order{...})
-
-// 4. Send the approval signal, then wait for the result.
-c.SignalWorkflow(ctx, id, "approve", "debaraj")
-run.Get(ctx, &result)
-```
-
-The example runs the worker and the client in one program. In real life, the worker and the client are usually different services.
-
-## 3. Start a workflow with curl
-
-You can call the HTTP API from any language. Try it with `curl`. Every call needs the key in an `Authorization` header. The examples below use `$KEY`. Set it once:
-
-```bash
-export KEY=sutra_local_dev_admin_key
-```
-
-Start another run with its own ID:
-
-```bash
-curl -s -H "Authorization: Bearer $KEY" -X POST http://localhost:7233/api/v1/namespaces/default/workflows \
-  -H 'Content-Type: application/json' \
-  -d '{"workflow_id":"order-curl-1","workflow_type":"OrderWorkflow","queue":"orders","input":{"id":"c1","amount":10}}'
-```
-
-Reply:
-
-```json
-{"run_id":"6f1d...","started":true}
-```
-
-The run now waits in the `orders` queue. No worker is running for it yet, so it just waits. Now check its status:
-
-```bash
-curl -s -H "Authorization: Bearer $KEY" http://localhost:7233/api/v1/namespaces/default/workflows/order-curl-1
-```
-
-It shows `"status":"RUNNING"`. The hello example's worker is not running, so nothing moves.
-
-Send the signal:
-
-```bash
-curl -s -H "Authorization: Bearer $KEY" -X POST http://localhost:7233/api/v1/namespaces/default/workflows/order-curl-1/signals \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"approve","payload":"alice"}'
-```
-
-To see the steps so far, read the history:
-
-```bash
-curl -s -H "Authorization: Bearer $KEY" http://localhost:7233/api/v1/namespaces/default/workflows/order-curl-1/history
-```
-
-The run needs a worker on the `orders` queue to move on. The hello program's worker stops when the program ends, so it cannot finish this run. Use a worker-only program that stays up. Its code is the worker part of `examples/hello/main.go`: create the client, make a worker for `orders`, register `OrderWorkflow`, `Charge` and `Ship`, then call `w.Run(sutra.InterruptCh())`. Start it, and the run moves on. Then wait for the result with `?wait=30s` (the server holds the request up to that time):
-
-```bash
-curl -s -H "Authorization: Bearer $KEY" "http://localhost:7233/api/v1/namespaces/default/workflows/order-curl-1?wait=30s"
-```
-
-Notes:
-- The `input` in the curl call is a JSON object. The `OrderWorkflow` in the hello example takes an `Order` with fields `id` and `amount`.
-- Each run needs a unique workflow ID while it is open. Starting the same ID again returns `409 ALREADY_STARTED`.
-- Every route is listed in [HTTP API](../reference/http-api.md).
-
-## 4. Run the tests
-
-```bash
-make test      # unit tests (no Docker needed)
-make e2e       # end-to-end tests in Docker, including failure cases (kill workers, restart servers)
-```
-
-`make e2e` takes a while. It saves its output to `test/e2e/last-run.log`.
-
-## Next
-
-- [Writing workflows](writing-workflows.md): the rules, and patterns for real code
-- [Workflows and the step journal](../concepts/workflows-and-journal.md)
-- [Activities](../concepts/activities.md)
-- [Settings](../reference/settings.md): what you can change on the server
+Stop the server with `docker compose down`. It preserves the volume. The separate `make dev` environment shares the default HTTP port and adds test replicas, nginx and fake storage. See [troubleshooting](troubleshooting.md) for conflicts.

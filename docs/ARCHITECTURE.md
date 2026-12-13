@@ -8,7 +8,7 @@
 Sutra keeps durable execution close to a Go application and its PostgreSQL database.
 
 ### Goals
-- **Reliable.** No lost job, no job run twice by mistake, no stuck job after a crash, a deploy or a DB failover.
+- **Reliable.** Recover committed progress after interruption. Activities can repeat after a lease expires, so external effects need idempotency keys.
 - **Light.** One Go binary plus Postgres (and a GCS bucket for big payloads). No Redis, no Elasticsearch, no Cassandra.
 - **Simple to use.** A Go SDK for workflows and activities.
 - **Shared.** Many projects, each in its own namespace with its own API keys.
@@ -36,7 +36,7 @@ Process orders, wait for approval signals, retry webhooks, and run scheduled imp
    └────────────────────────────────────────────────┼──┘
                                                      │ HTTP/JSON, TLS, API key
                                     ┌────────────────▼─────────────────┐
-                                    │  Sutra server (GKE, 3 replicas)    │
+                                    │  Sutra server (one or more)       │
                                     │  stateless — any replica serves any│
                                     │  request                           │
                                     │  ┌ API        ┌ Matcher (long poll)│
@@ -272,9 +272,9 @@ One Go binary: `sutra server`. Every replica runs every loop below. Loops use `S
 | **Scheduler** | Fires due schedules (section 6). |
 | **Archiver** (leader) | Moves old history to GCS, creates future partitions, drops old ones. |
 | **UI** | Built into the binary: list/search runs, run timeline (steps, attempts, errors, heartbeats), signals, schedules, queues and backlog, concurrency groups, BLOCKED runs. Actions: signal, cancel, terminate, retry a BLOCKED run, pause a queue or schedule. |
-| **/metrics, /healthz** | Prometheus metrics; health checks for GKE. |
+| **/metrics, /healthz** | Prometheus metrics; health checks for orchestrators. |
 
-**Phase 3 loops (as built).** Each server process starts these background loops when it starts. The API does not wait for them.
+**Background loops.** Each server process starts these background loops when it starts. The API does not wait for them.
 
 - **Scheduler**: every `SUTRA_SCHEDULER_INTERVAL` (1s), every replica fires due schedules. Schedule rows are locked with `SKIP LOCKED`, and each fire's workflow ID is fixed by its nominal time, so a fire starts at most one run. See [Schedules](concepts/schedules.md).
 - **Archiver**: every `SUTRA_ARCHIVE_INTERVAL` (10m), one replica does the work. It takes a Postgres advisory lock, so only the leader archives. See [Retention and archive](concepts/retention-and-archive.md).

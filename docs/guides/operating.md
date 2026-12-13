@@ -4,12 +4,12 @@ See [self-hosting](self-hosting.md) for setup.
 
 ## Database connections
 
-Each Sutra pod can use up to 40 primary-pool connections plus 8 namespace-lock connections. A connection is one open line from a pod to the database. The primary pool is `SUTRA_DB_MAX_CONNS`; the lock pool is `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS`.
+The server defaults to 20 primary and 8 namespace-lock connections. The sizing example below assumes a configured primary maximum of 40. A connection is one open line from a pod to the database. The primary pool is `SUTRA_DB_MAX_CONNS`; the lock pool is `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS`.
 
-- Development and UAT run up to 3 pods, so allow 144 connections in steady state and 192 during a rolling update. Cloud SQL `max_connections` must also cover migrations and spare capacity.
-- Production runs up to 6 pods, so 288 steady connections (240 primary + 48 lock-pool). During a rolling update, `maxSurge: 25%` rounds up to 2 extra pods: allow 384 connections (320 primary + 64 lock-pool) before migrations and spare capacity.
+- With three replicas, reserve up to 144 connections in steady state and 192 with one extra replica during a rollout.
+- With six replicas, reserve 288 steady connections. A 25% surge adds two replicas, raising the budget to 384.
 
-If you add pods, check this limit first. Cloud SQL is Google's hosted Postgres.
+Add headroom for migrations, database maintenance and other clients. Check PostgreSQL max_connections before scaling.
 
 ## Daily check: the console
 
