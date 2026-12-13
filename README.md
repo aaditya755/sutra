@@ -14,10 +14,6 @@
 
 You need Docker with Compose v2. The example runs the worker for you. It simulates a charge, signals approval, waits on a durable timer and ships the order. No cloud account or Go installation is required.
 
-The source build targets the [beta.2 candidate](docs/CHANGELOG.md). The published
-images, offline bundle and SDK install commands below use beta.1 until the new
-release is available. When testing from source, use the SDK in this checkout.
-
 ### Quickstart with published images
 
 In an empty directory, download the [Compose file](compose.release.yaml). It pins the three Linux amd64 images by digest. Review it before starting the stack.
@@ -32,13 +28,13 @@ Skip to [check the result](#check-the-result). For a disconnected machine use th
 
 ### Prebuilt bundle · Linux amd64 containers
 
-From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.1), download the two archives below and `SHA256SUMS` into one directory. In a Linux shell:
+From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.2), download the two archives below and `SHA256SUMS` into one directory. In a Linux shell:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf sutra-0.1.0-beta.1.tar.gz
-docker load -i sutra-0.1.0-beta.1-linux-amd64.tar
-cd sutra-0.1.0-beta.1
+tar -xzf sutra-0.1.0-beta.2.tar.gz
+docker load -i sutra-0.1.0-beta.2-linux-amd64.tar
+cd sutra-0.1.0-beta.2
 docker compose up -d --no-build --pull never --wait
 docker compose run --rm --no-deps --pull never hello
 ```
@@ -71,7 +67,7 @@ The server binds to loopback. Keep the demo key local. Set `SUTRA_PORT` before s
 Install the SDK in a Go 1.26 module:
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.1
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.2
 ```
 
 A workflow coordinates steps. Activities perform I/O. This excerpt from the [runnable example](examples/hello/main.go) waits for a recorded activity result and a signal before continuing.

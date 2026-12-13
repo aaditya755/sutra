@@ -2,7 +2,7 @@
 
 This chart creates a Deployment and a ClusterIP Service. Supply an external PostgreSQL database, a reachable server image and an existing Secret. Workers are separate application processes. The chart does not provision a database, TLS endpoint or public ingress.
 
-The candidate chart targets server 0.1.0-beta.2. Until the image is published, override image.tag with 0.1.0-beta.1 or use your own tested registry image. For the older packaged beta.1 chart, explicitly set image.repository to ghcr.io/debrajrout/sutra.
+This chart uses the published 0.1.0-beta.2 server image. For the older packaged beta.1 chart, explicitly set image.repository to ghcr.io/debrajrout/sutra.
 
 ## Prepare a namespace
 

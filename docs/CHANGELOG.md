@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### 0.1.0-beta.2 candidate
+## [0.1.0-beta.2](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.2)
 
 #### Engine and Go SDK
 

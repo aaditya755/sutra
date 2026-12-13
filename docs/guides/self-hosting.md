@@ -3,7 +3,7 @@
 ## Before rollout
 
 - Choose a failure budget and restore target. Benchmark a representative workflow mix, including retries, history growth, large payloads and downtime. Start with synthetic data and an isolated database.
-- Pin the image and configuration. The beta server is available as `ghcr.io/debrajrout/sutra:0.1.0-beta.1` for Linux amd64. For another architecture build from the matching tag.
+- Pin the image and configuration. The beta server is available as `ghcr.io/debrajrout/sutra:0.1.0-beta.2` for Linux amd64. For another architecture build from the matching tag.
 - Restrict the API and console to authorized networks. Require HTTPS, verify database certificates, protect backups and avoid sending workflow payloads to logs.
 - Test the [upgrade and recovery plan](upgrades.md) with the exact application workers that will poll each queue.
 

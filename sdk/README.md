@@ -1,9 +1,9 @@
 # Sutra Go SDK
 
-Go 1.26. Import `github.com/debrajrout/sutra/sdk`. The source tree targets beta.2. Install the published beta.1 in your Go module with the matching beta.1 server.
+Go 1.26. Import `github.com/debrajrout/sutra/sdk`. Use the matching beta.2 server and SDK.
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.1
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.2
 ```
 
 The [complete runnable order](../examples/hello/main.go) uses the root module's local replacement. Start the [quickstart](../README.md), then run `go run ./examples/hello`. For another endpoint set both SUTRA_URL and SUTRA_API_KEY. Give application workers scoped credentials. Keep workers alive to serve new requests.
