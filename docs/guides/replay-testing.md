@@ -7,7 +7,7 @@ Background: [Versioning and BLOCKED runs](../concepts/versioning-and-blocked.md)
 ## The short version
 
 1. Download real histories with the `sutra-history` command.
-2. Commit them to `testdata/histories/`.
+2. Keep them in protected storage. Only commit fixtures to `testdata/histories/` after removing secrets and sensitive data and verifying that the fixtures still replay.
 3. Write one Go test that replays the folder.
 4. Run the test in CI.
 
@@ -55,7 +55,7 @@ From Go, you can do the same with `client.ExportHistory(ctx, workflowID, runID)`
 
 ## 2. Commit the histories
 
-Commit the files in `testdata/histories/`. They are small JSON files, and they are the test's input. Each one has the run's type, status, input, steps, and signals.
+Use `testdata/histories/` for sanitized JSON fixtures. Load sensitive fixtures from protected storage instead. Each one has the run's type, status, input, steps, and signals.
 
 Check first:
 

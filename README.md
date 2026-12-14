@@ -10,7 +10,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/debrajrout/sutra/sdk.svg)](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#run-your-first-workflow) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
+[Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
 </div>
 
@@ -115,6 +115,12 @@ docker compose run --rm hello
 ```
 
 </details>
+
+## Integrate Sutra into your service
+
+Follow the [Go service integration guide](docs/guides/service-integration.md) to run a separate API and worker, send an approval while the worker is offline and verify the result after restart.
+
+[Runnable order service](examples/orders/) · [Feature guide](docs/guides/service-integration.md#feature-guide) · [Safe deployments](docs/guides/service-integration.md#deploy-changes) · [Integration tests](docs/guides/service-integration.md#test-and-troubleshoot)
 
 ## Write a workflow
 

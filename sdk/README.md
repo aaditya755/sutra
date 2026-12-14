@@ -1,5 +1,7 @@
 # Sutra Go SDK
 
+**[Build a Go service with Sutra](../docs/guides/service-integration.md)** · [Feature guide](../docs/guides/service-integration.md#feature-guide) · [Runnable API and worker](../examples/orders/) · [API reference](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
+
 Go 1.26. Import `github.com/debrajrout/sutra/sdk`. Use the matching beta.2 server and SDK.
 
 ```sh
