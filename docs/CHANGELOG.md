@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a [Go service integration guide](guides/service-integration.md) and a [runnable order API and worker](../examples/orders/) with tests for duplicate starts, worker restarts, cancellation and replay.
+
 ## [0.1.0-beta.2](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.2)
 
 #### Engine and Go SDK

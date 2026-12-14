@@ -45,6 +45,8 @@ Repeat the same GET. The completed order should still exist. Starting the exampl
 
 ## 4. Develop locally
 
+Ready to handle real requests? [Run a separate API and worker](service-integration.md) and approve an order while the worker is offline.
+
 With Go 1.26, run `go run ./examples/hello`. For another endpoint supply both SUTRA_URL and SUTRA_API_KEY. Use a dedicated development namespace and test credentials. Change the simulated Ship activity, run a new order and compare the recorded result. Before changing workflow decisions, learn [how to test replay](replay-testing.md).
 
 Stop the server with `docker compose down`. It preserves the volume. The separate `make dev` environment shares the default HTTP port and adds test replicas, nginx and fake storage. See [troubleshooting](troubleshooting.md) for conflicts.

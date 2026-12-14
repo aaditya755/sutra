@@ -41,7 +41,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `POST /api/v1/namespaces/{ns}/workflows` | client |
 | `GET .../workflows`, `GET .../workflows/{wid}`, `GET .../workflows/{wid}/history` | read |
 | `GET .../workflows/{wid}/runs`, `.../children`, `.../signals`, `.../archived` | read |
-| `POST .../workflows/{wid}/signals`, `.../terminate`, `.../cancel` | client |
+| `POST .../workflows/{wid}/signals`, `.../signal-with-start`, `.../terminate`, `.../cancel` | client |
 | `POST .../workflows/{wid}/retry-task` | admin |
 | `GET .../schedules`, `GET .../schedules/{id}` | read |
 | `POST .../schedules`, `PUT .../schedules/{id}`, `DELETE .../schedules/{id}` | client |
@@ -675,9 +675,9 @@ curl -s http://localhost:7233/sutra-con/api/v1/whoami -H "Authorization: Bearer 
 
 `GET /api/v1/namespaces/{ns}/workers` requires namespace read access. It returns a `workers` array grouped by worker identity and queue, with `workflow_tasks` and `activity_tasks` counts. Each count represents currently valid task leases across server replicas. Idle pollers have no lease. Processes configured with the same identity on the same queue appear together.
 
-## Not built yet
+## Inspect waits and messages
 
-Listed in [the architecture](../ARCHITECTURE.md), not built yet: signal with start, a list of timers, and a list of unread signals.
+Read the run history for timer steps and the signals endpoint for received messages. To send a message even if the workflow has not started, use [signal-with-start](../concepts/signal-with-start.md).
 
 ## Diagnostics routes
 
