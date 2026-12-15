@@ -538,7 +538,7 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 		return err
 	}
 	seq := c.Seq
-	child := &store.RunRow{RunID: uuid.New(), NS: parent.NS, WorkflowID: c.Child.WorkflowID, WorkflowType: c.Name,
+	child := &store.RunRow{RunID: store.NewID(), NS: parent.NS, WorkflowID: c.Child.WorkflowID, WorkflowType: c.Name,
 		Queue: queue, Input: c.Input, Tags: c.Child.Tags, ParentRunID: &parent.RunID, ParentSeq: &seq}
 	if c.Child.ParentClosePolicy != "" {
 		p := c.Child.ParentClosePolicy
@@ -558,7 +558,7 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 // continueAsNew closes the run and starts a fresh run with the same workflow ID and a
 // new input. It keeps the concurrency slot, the parent link and unread signals.
 func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.RunRow, input json.RawMessage) error {
-	nextID := uuid.New()
+	nextID := store.NewID()
 	if err := e.closeRun(ctx, tx, run, api.StatusContinuedAsNew, nil, nil, closeOpts{keepSlot: true, skipParent: true,
 		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": len(input)}}); err != nil {
 		return err

@@ -20,7 +20,7 @@ One row per workflow run. A run is one execution of a workflow ID.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `run_id` | uuid, primary key | The run's unique ID |
+| `run_id` | uuid, primary key | A time-ordered UUID (version 7) made by the server. Older runs keep their random (version 4) IDs. Both kinds work everywhere. |
 | `ns` | text | Namespace (for example `default`) |
 | `workflow_id` | text | Your workflow ID |
 | `workflow_type` | text | Name of the workflow function, for example `OrderWorkflow` |
@@ -123,7 +123,6 @@ Indexes:
 | `tasks_due_timers` | `(ready_at) INCLUDE (run_id)` | Only timer rows | Find the next batch of due timers |
 | `tasks_ready` | `(ns, queue, kind, ready_at)` | Only where `lease_token IS NULL` | Finding the next ready task to claim |
 | `tasks_next_expiry` | `LEAST(lease_expires_at, schedule_deadline)` | Only non-null effective deadlines | Reaping queued and running tasks in deadline order |
-| `tasks_leased` | `(lease_expires_at)` | Only where `lease_token IS NOT NULL` | Lease expiry lookups |
 | `tasks_leased_by_queue` | `(ns, queue, kind)` | Only where `lease_token IS NOT NULL` | Counting running activities for queue limits |
 | `tasks_run_id` | `(run_id)` | | Closing runs and checking cascades during archival |
 
@@ -614,3 +613,64 @@ Watch the table health with `sutra_table_tuples{state="dead"}` and `sutra_table_
 `migrations/0022_workflow_cancellations.sql` adds `steps.cancel_task` for workflow-issued activity, timer, and child cancellations. It leaves existing rows unchanged. Legacy children with no scheduling task stay unmarked because a repeated cancellation cannot prove when the first request occurred. Without a recorded task number, replay can miss an omitted cancellation.
 
 Deploy the server with both migrations and drain all old server replicas before upgrading SDK workers. Older SDK clients can still submit workflow-task completions without the new replay checks.
+
+---
+## Schema hardening (migrations 0026–0029)
+
+These changes keep indexes compact, reject bad values, and add two missing timestamps. All are safe for a rolling deploy.
+
+### Time-ordered run IDs
+
+Run, bulk operation and backfill IDs are UUIDv7. The first 48 bits are the creation time in milliseconds. The rest is random. New IDs go to the right edge of every index that starts with `run_id` (`runs`, `steps`, `run_events`, `tasks`, `signals`), instead of random pages.
+
+Measured with 2 million run IDs: the primary-key index was 60 MB with v7 and 75 MB with v4. Pages were 90% full with v7 and 72% full with v4.
+
+No migration is needed. Old IDs stay valid.
+
+**Note.** The leading characters of a v7 ID are a timestamp. Never use a slice of an ID as a random suffix. API key IDs and payload object names stay random v4.
+
+### New timestamps (migration 0026)
+
+| Table | Column | Meaning |
+|---|---|---|
+| `workflow_request_receipts` | `created_at` | When the request first arrived. This makes a future receipt-retention rule possible. Receipts are otherwise kept until the namespace is deleted. |
+| `usage_daily` | `updated_at` | The last flush. A `touch_metadata` trigger sets it, so older servers' upserts also stamp it. |
+
+Old rows keep `NULL`, because their real time is unknown. This is the same rule as migration 0025: never use the migration date.
+
+Other tables did not get new timestamps. `tasks` already has `created_at`, `claimed_at` and `last_attempt_at`. An `updated_at` would add a write to every claim and heartbeat, the busiest path. `steps` has `scheduled_at`, `started_at` and `closed_at`. `signals` and `run_events` are written once, with a time. `bulk_operation_items` uses its operation's times plus `done_at`. `payload_refs` and `namespace_open_runs` are internal bookkeeping. `payload_orphans` has its own times.
+
+### Value checks (migrations 0027 and 0028)
+
+| Constraint | Table | Allowed values |
+|---|---|---|
+| `runs_status_known` | `runs` | `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED`, `CONTINUED_AS_NEW`, `TIMED_OUT` |
+| `archived_runs_status_known` | `archived_runs` | `COMPLETED`, `FAILED`, `CANCELED`, `TERMINATED`, `CONTINUED_AS_NEW`, `TIMED_OUT` |
+| `tasks_kind_known` | `tasks` | `workflow`, `activity`, `timer` |
+| `steps_kind_known` | `steps` | `activity`, `timer`, `local`, `signal`, `child` |
+| `steps_status_known` | `steps` | `SCHEDULED`, `STARTED`, `COMPLETED`, `FAILED`, `CANCELED` |
+
+Migration 0027 adds the checks as `NOT VALID`. New and changed rows are checked right away. The table lock lasts only milliseconds, because existing rows are not scanned.
+
+Migration 0028 runs `VALIDATE` on each check, in its own transaction. This only scans the table. It does not block reads or writes.
+
+If an existing row breaks a rule, 0028 fails with error `23514` and changes nothing. Fix the row, then start the migration again.
+
+**Future rule.** A new status or kind needs a migration that widens the check. Deploy that migration before any server writes the new value.
+
+### Dropped index (migration 0029)
+
+`tasks_leased` had no reader since migration 0006. The lease reaper uses `tasks_next_expiry`, and the workers view uses `tasks_leased_by_queue`. But Postgres still updated `tasks_leased` on every task claim and release. Under load it had 0 scans, while `tasks_ready` had 239,723.
+
+Migration 0029 drops it with `DROP INDEX CONCURRENTLY` in a `-- sutra:no-transaction` file, so writes continue during the drop.
+
+### Tried and not adopted: lz4 compression
+
+We tested lz4 for payload columns on 5,000 JSON payloads of about 13 KB:
+
+| Setting | Write time | Stored size per value | Read time |
+|---|---|---|---|
+| pglz (default) | 637 ms | 3.2 KB | 127 ms |
+| lz4 | 209 ms | 4.6 KB (44% larger) | 115 ms |
+
+lz4 wrote 3 times faster, but stored values were 44% larger. Compact storage matters more, so payload columns keep the default pglz.

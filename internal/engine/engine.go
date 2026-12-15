@@ -235,7 +235,7 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 			if err := checkReusePolicy(ctx, tx, ns, req); err != nil {
 				return err
 			}
-			run := &store.RunRow{RunID: uuid.New(), NS: ns, WorkflowID: req.WorkflowID, WorkflowType: req.WorkflowType,
+			run := &store.RunRow{RunID: store.NewID(), NS: ns, WorkflowID: req.WorkflowID, WorkflowType: req.WorkflowType,
 				Queue: req.Queue, Input: req.Input, Tags: req.Tags, Priority: req.Priority}
 			if req.RequestID != "" {
 				run.RequestID = &req.RequestID

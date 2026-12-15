@@ -167,7 +167,7 @@ func (e *Engine) CreateBackfill(ctx context.Context, ns, scheduleID, createdBy s
 		if err != nil {
 			return err
 		}
-		row := &store.BackfillRow{ID: uuid.New(), NS: ns, ScheduleID: scheduleID, StartAt: req.StartAt, EndAt: req.EndAt,
+		row := &store.BackfillRow{ID: store.NewID(), NS: ns, ScheduleID: scheduleID, StartAt: req.StartAt, EndAt: req.EndAt,
 			MaxConcurrent: req.MaxConcurrent, SkipExisting: *req.SkipExisting, Status: api.BackfillRunning,
 			Total: p.Total, RequestID: req.RequestID, Note: req.Note, CreatedBy: createdBy}
 		b, created, err := tx.InsertBackfill(ctx, row)

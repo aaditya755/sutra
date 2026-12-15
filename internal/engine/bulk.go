@@ -165,7 +165,7 @@ func (e *Engine) CreateBulk(ctx context.Context, ns, by string, req api.CreateBu
 	if req.RequestID == "" {
 		req.RequestID = uuid.NewString()
 	}
-	op = &store.BulkOp{ID: uuid.New(), NS: ns, Action: req.Action, Filter: req.Filter, RunIDs: ids,
+	op = &store.BulkOp{ID: store.NewID(), NS: ns, Action: req.Action, Filter: req.Filter, RunIDs: ids,
 		Reason: req.Reason, Rate: req.Rate, MaxRuns: req.MaxRuns, CreatedBy: by, RequestID: req.RequestID, Status: api.BulkPending}
 	if req.Action == api.BulkActionSignal {
 		if req.Signal == nil || req.Signal.Name == "" || req.Signal.Name == api.CancelSignal {

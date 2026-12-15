@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/google/uuid"
-
 	"github.com/debrajrout/sutra/internal/limits"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
@@ -70,7 +68,7 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 				if err := checkReusePolicy(ctx, tx, ns, api.StartWorkflowRequest{WorkflowID: workflowID, ReusePolicy: req.ReusePolicy}); err != nil {
 					return err
 				}
-				run = &store.RunRow{RunID: uuid.New(), NS: ns, WorkflowID: workflowID, WorkflowType: req.WorkflowType,
+				run = &store.RunRow{RunID: store.NewID(), NS: ns, WorkflowID: workflowID, WorkflowType: req.WorkflowType,
 					Queue: req.Queue, Input: req.Input, Tags: req.Tags, Priority: req.Priority}
 				if req.RequestID != "" {
 					// Keep the live-run marker used by older replicas when it won't

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make run, bulk operation and backfill IDs time-ordered (UUIDv7) to keep run indexes about 20% smaller. Add receipt and usage timestamps, status and kind checks, and drop an unused task index in migrations 0026–0029. Migration 0028 fails if an existing row has an unknown status or kind. See the [database guide](reference/database.md#schema-hardening-migrations-00260029).
+
 - Add stable namespace IDs and metadata timestamps in migrations 0023–0025. Before upgrading, check for unowned usage rows and reserve a maintenance window for index rebuilds. See the [database guide](reference/database.md#namespace-identity-and-metadata).
 
 - Add a [Go service integration guide](guides/service-integration.md) and a [runnable order API and worker](../examples/orders/) with tests for duplicate starts, worker restarts, cancellation and replay.

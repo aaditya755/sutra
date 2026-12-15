@@ -420,7 +420,7 @@ func (e *Engine) startScheduled(ctx context.Context, tx *store.Tx, s *store.Sche
 // reqID makes the start idempotent (the workflow ID for normal fires).
 func (e *Engine) startFromSchedule(ctx context.Context, tx *store.Tx, s *store.ScheduleRow, wid, reqID string, nominal time.Time, backfill *uuid.UUID) (uuid.UUID, error) {
 	a := s.Action
-	run := &store.RunRow{RunID: uuid.New(), NS: s.NS, WorkflowID: wid, WorkflowType: a.WorkflowType, Queue: a.Queue,
+	run := &store.RunRow{RunID: store.NewID(), NS: s.NS, WorkflowID: wid, WorkflowType: a.WorkflowType, Queue: a.Queue,
 		Input: a.Input, Tags: a.Tags, Priority: a.Priority, RequestID: &reqID, ScheduleID: &s.ID,
 		ScheduledFor: &nominal, BackfillID: backfill}
 	if a.ConcurrencyKey != "" {
