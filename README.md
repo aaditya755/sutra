@@ -12,9 +12,9 @@
 
 [Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
-[![5,352,650 workflows completed and 49,697,418 history events counted across trials. All 8,000 workflows in two restart tests finished.](docs/benchmark-beta2.svg)](#performance-and-recovery)
+[![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
 
-**Beta.2 on one laptop** &middot; Cumulative results across separate Docker trials &middot; [See the evidence](#performance-and-recovery)
+**Mac and Windows** &middot; Independent trials on 14–15 December 2026 &middot; [See the evidence](benchmarks/results/2026-12-14-15/report.md)
 
 </div>
 
@@ -173,13 +173,22 @@ Sutra targets Go teams operating a single cluster. It has no built-in cross-regi
 
 ## Performance and recovery
 
-**We restarted the Sutra server in one test and PostgreSQL in another. All 8,000 workflows finished.** The driver found zero lost, stuck or failed workflows in those two tests. It recorded 63 activity retries, so external operations still need idempotency keys.
+Sutra completed **10,605,650 workflows across 1,161 phases** in independent Mac and Windows trials. The tests recorded at least **117,251,164 history events**. These totals span fresh databases and different configurations.
 
-[Try recovery yourself](docs/guides/service-integration.md) by stopping the worker, approving an order while it is offline and starting it again.
+| Recovery test | What happened |
+|---|---|
+| Mac · all four workers stopped | **36/36 drills passed.** All 600 activities per drill reached a second attempt in 3.5 seconds at the median and 4.7 seconds in the slowest drill. |
+| Windows · Sutra and PostgreSQL restarted in separate trials | **8,000/8,000 workflows completed.** The driver reported zero lost, stuck or failed workflows in those two trials. |
 
-### How much work did one laptop handle?
+The Windows restart trials recorded 63 activity retries. Use idempotency keys to prevent repeated external actions. [Try worker recovery yourself](docs/guides/service-integration.md).
 
-Sutra beta.2 completed **5,352,650 workflows across 679 test phases** on a Ryzen 5 5600H laptop. The server, PostgreSQL and load generator shared Docker Desktop's 5.79 GiB of memory. Separate trials used fresh databases.
+The Mac completed 5,253,000 workflows, including 564,000 in nine phases that missed their steady-load checks. Windows completed 5,352,650 workflows. Event counts were available for 992 of the 1,161 phases.
+
+[Combined report and verification steps](benchmarks/results/2026-12-14-15/report.md) &middot; [Mac phase data](benchmarks/results/2026-12-14-15/mac.csv) &middot; [Windows phase data](benchmarks/results/v0.1.0-beta.2/phases.csv)
+
+### Sustained throughput on Windows
+
+Sutra beta.2, PostgreSQL and the load generator shared Docker Desktop's 5.79 GiB of memory on a Ryzen 5 5600H laptop.
 
 | Test | What we measured |
 |---|---|
@@ -189,7 +198,7 @@ Sutra beta.2 completed **5,352,650 workflows across 679 test phases** on a Ryzen
 
 The planned 48-hour run ended early. The totals exclude unfinished batches and three unsuccessful probe phases.
 
-[Full report and charts](benchmarks/results/v0.1.0-beta.2/report.md) &middot; [Phase data](benchmarks/results/v0.1.0-beta.2/phases.csv) &middot; [Reproduce the tests](benchmarks/README.md)
+[Windows report and charts](benchmarks/results/v0.1.0-beta.2/report.md) &middot; [Reproduce the Windows tests](benchmarks/README.md)
 
 ## Operate and contribute
 

@@ -1,6 +1,12 @@
 # Sutra load and recovery benchmarks
 
-[Read the beta.2 report](results/v0.1.0-beta.2/report.md) / [Download phase data](results/v0.1.0-beta.2/phases.csv)
+[Mac and Windows recovery report](results/2026-12-14-15/report.md) · [Mac phase data](results/2026-12-14-15/mac.csv)
+
+Run `python3 benchmarks/combined.py` to verify 10,605,650 completions across 1,161 phases. The report separates recovery outcomes from throughput and lists the limits of each trial.
+
+## Windows beta.2
+
+[Read the Windows beta.2 report](results/v0.1.0-beta.2/report.md) / [Download phase data](results/v0.1.0-beta.2/phases.csv)
 
 Run `python benchmarks/tally.py` to check the published totals without Docker. New benchmark runs write to the ignored `benchmarks/local/` directory so they cannot overwrite the published snapshot.
 
