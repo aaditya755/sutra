@@ -404,6 +404,7 @@ New table `bulk_operations`: one row per bulk cancel, terminate or signal.
 | `run_ids` | uuid[], optional | The explicit run IDs. Null when a filter was used. |
 | `reason` | text | Free text. Default empty. |
 | `signal_name`, `signal_payload` | text, bytea, optional | For `signal`. The payload is inline or a GCS reference. |
+| `signal_bytes` | bigint, optional | Original JSON size for bulk signals, added in migration 0030. Older writers leave it null. |
 | `status` | text | `PENDING`, `RUNNING`, `COMPLETED`, `CANCELED` or `FAILED` |
 | `total` | int | Items in the snapshot |
 | `succeeded`, `skipped`, `failed` | int | Final counts, written when the operation ends |

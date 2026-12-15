@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/safego"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/internal/supervisor"
@@ -172,6 +173,7 @@ func (e *Engine) CreateBulk(ctx context.Context, ns, by string, req api.CreateBu
 			return nil, false, errf(CodeBadRequest, "signal.name is required for a signal operation (and %q is reserved)", api.CancelSignal)
 		}
 		op.SignalName = &req.Signal.Name
+		op.SignalBytes = store.Ptr(len(req.Signal.Payload))
 		// A retried call returns the existing operation before its payload is uploaded
 		// again (which would leave an unused object in GCS).
 		if old, err := e.DB.FindBulkOpByRequestID(ctx, ns, req.RequestID); err == nil {
@@ -452,7 +454,13 @@ func (e *Engine) bulkAct(ctx context.Context, tx *store.Tx, op *store.BulkOp, it
 		err = e.requestCancel(ctx, tx, run, reason)
 	case api.BulkActionSignal:
 		// The request ID makes the signal land once per run even if this is ever retried.
-		err = e.addSignal(ctx, tx, run, *op.SignalName, op.SignalPayload, "bulk:"+op.ID.String())
+		size := -1
+		if op.SignalBytes != nil {
+			size = *op.SignalBytes
+		} else if !payload.IsRef(op.SignalPayload) {
+			size = payload.RawSize(op.SignalPayload)
+		}
+		err = e.addSignal(ctx, tx, run, *op.SignalName, op.SignalPayload, size, "bulk:"+op.ID.String())
 	}
 	if err != nil {
 		return "", "", err

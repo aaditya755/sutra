@@ -108,12 +108,14 @@ What does not change:
 - Where a payload goes (inline or GCS) is still decided on its real size.
 - `SUTRA_PAYLOAD_MAX` applies to the real size.
 - Workers and SDKs see the same JSON as before. The server compresses on write and decompresses on read.
-- History events report real payload sizes.
+- New history events record the original JSON size before compression or upload. Migration 0030 saves this size for deferred bulk signals. Older bulk operations with only a GCS reference omit the unknown size. Existing history is unchanged.
 - Storage numbers (usage storage, history bytes) count stored bytes, so they shrink.
 
 Reading always works, whatever the setting. Turning compression back off is safe. Compressed values stay readable.
 
-Safety: a compressed value carries its decoded size. A value over `SUTRA_PAYLOAD_MAX`, or a damaged one, is an error. It is never wrong data.
+The decoder checks the declared size against `SUTRA_PAYLOAD_MAX` before allocating the output. With no positive limit, compressed reads are capped at 256 MiB and larger writes stay raw.
+
+Upgrade every replica before using compressed payloads over 256 MiB. Older readers cannot decode them. To read an existing oversized compressed value, set a positive limit at least as large as the original JSON. Allow memory for concurrent reads and avoid lowering the limit below the size of stored data.
 
 Measured (Go zstd at its fastest level, compared with Postgres's default pglz, same JSON):
 

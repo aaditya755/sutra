@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/debrajrout/sutra/internal/metrics"
+	"github.com/debrajrout/sutra/internal/payload/codec"
 )
 
 var refPrefix = []byte("\x00sutra-ref:")
@@ -124,7 +125,7 @@ func MakeRef(name string) []byte { return append(append([]byte{}, refPrefix...),
 // encode is the form a payload is written in: zstd when compression is on and it
 // helps (Compress keeps small, incompressible and already encoded values as they are).
 func (s *Store) encode(data []byte) []byte {
-	if s == nil || !s.Compress {
+	if s == nil || !s.Compress || (s.Max <= 0 && len(data) > codec.DefaultDecodeLimit) {
 		return data
 	}
 	return Compress(data)

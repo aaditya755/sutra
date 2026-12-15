@@ -259,3 +259,23 @@ func TestValueChecksValidationDB(t *testing.T) {
 		t.Fatalf("%d of 5 checks validated", valid)
 	}
 }
+
+func TestBulkSignalSizeUpgradeDB(t *testing.T) {
+	db, upgrade := legacyDB(t, "0030")
+	ctx := context.Background()
+	exec(t, db, "INSERT INTO namespaces(name) VALUES ('billing')")
+	const oldInsert = `INSERT INTO bulk_operations (id, ns, action, signal_name, signal_payload, status, total, rate, max_runs, request_id)
+		VALUES ($1, 'billing', 'signal', 'item', $2, 'PENDING', 1, 1, 1, $3)`
+	exec(t, db, oldInsert, NewID(), []byte("123"), "before")
+	upgrade(t)
+	exec(t, db, oldInsert, NewID(), []byte("123"), "during")
+	for _, id := range []string{"before", "during"} {
+		op, err := db.FindBulkOpByRequestID(ctx, "billing", id)
+		if err != nil || op.SignalBytes != nil || string(op.SignalPayload) != "123" {
+			t.Fatalf("%s: %+v, %v", id, op, err)
+		}
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE bulk_operations SET signal_bytes = -1"); err == nil {
+		t.Fatal("negative size accepted")
+	}
+}

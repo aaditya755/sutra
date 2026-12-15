@@ -117,13 +117,23 @@ func TestPZ1_CompressedPayloadsEndToEnd(t *testing.T) {
 				t.Fatalf("export: %v", err)
 			}
 			// History events report payload sizes, not stored sizes.
-			var inputBytes int
-			if err := db.QueryRow(bg, `SELECT (e.details->>'input_bytes')::int FROM run_events e JOIN runs r USING (run_id)
-				WHERE r.workflow_id = $1 AND e.type = 'WorkflowStarted'`, id).Scan(&inputBytes); err != nil {
-				t.Fatal(err)
-			}
-			if tc.inlineIn && inputBytes != len(want) {
-				t.Fatalf("WorkflowStarted input_bytes = %d, want %d", inputBytes, len(want))
+			evs := events(t, id, run.RunID)
+			signalJSON, _ := json.Marshal(tc.sig)
+			resultJSON, _ := json.Marshal(tc.in + tc.sig)
+			for _, check := range []struct {
+				event, field string
+				size         int
+			}{
+				{"WorkflowStarted", "input_bytes", len(want)},
+				{"ActivityScheduled", "input_bytes", len(want)},
+				{"ActivityCompleted", "output_bytes", len(want)},
+				{"SignalReceived", "payload_bytes", len(signalJSON)},
+				{"WorkflowCompleted", "result_bytes", len(resultJSON)},
+			} {
+				got := firstOf(t, evs, check.event).Details[check.field]
+				if got != float64(check.size) {
+					t.Errorf("%s %s = %v, want %d", check.event, check.field, got, check.size)
+				}
 			}
 		})
 	}

@@ -23,6 +23,7 @@ type BulkOp struct {
 	Reason        string
 	SignalName    *string
 	SignalPayload []byte
+	SignalBytes   *int
 	Status        string
 	Total         int
 	Succeeded     int
@@ -61,13 +62,13 @@ func (o *BulkOp) API() api.BulkOperation {
 	return out
 }
 
-const bulkCols = `id, ns, action, filter, run_ids, reason, signal_name, signal_payload, status, total,
+const bulkCols = `id, ns, action, filter, run_ids, reason, signal_name, signal_payload, signal_bytes, status, total,
 	succeeded, skipped, failed, rate, max_runs, created_by, canceled_by, request_id, created_at, started_at, finished_at`
 
 func scanBulkOp(row pgx.Row) (*BulkOp, error) {
 	var o BulkOp
 	var filter []byte
-	if err := row.Scan(&o.ID, &o.NS, &o.Action, &filter, &o.RunIDs, &o.Reason, &o.SignalName, &o.SignalPayload, &o.Status, &o.Total,
+	if err := row.Scan(&o.ID, &o.NS, &o.Action, &filter, &o.RunIDs, &o.Reason, &o.SignalName, &o.SignalPayload, &o.SignalBytes, &o.Status, &o.Total,
 		&o.Succeeded, &o.Skipped, &o.Failed, &o.Rate, &o.MaxRuns, &o.CreatedBy, &o.CanceledBy, &o.RequestID,
 		&o.CreatedAt, &o.StartedAt, &o.FinishedAt); err != nil {
 		return nil, notFound(err)
@@ -197,10 +198,10 @@ func (t *Tx) InsertBulkOp(ctx context.Context, o *BulkOp) error {
 	if o.RunIDs != nil {
 		runIDs = o.RunIDs
 	}
-	return t.tx.QueryRow(ctx, `INSERT INTO bulk_operations (id, ns, action, filter, run_ids, reason, signal_name, signal_payload,
+	return t.tx.QueryRow(ctx, `INSERT INTO bulk_operations (id, ns, action, filter, run_ids, reason, signal_name, signal_payload, signal_bytes,
 			status, total, rate, max_runs, created_by, request_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 0, $9, $10, $11, $12) RETURNING created_at`,
-		o.ID, o.NS, o.Action, filter, runIDs, o.Reason, o.SignalName, o.SignalPayload, o.Rate, o.MaxRuns, o.CreatedBy, o.RequestID).
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING', 0, $10, $11, $12, $13) RETURNING created_at`,
+		o.ID, o.NS, o.Action, filter, runIDs, o.Reason, o.SignalName, o.SignalPayload, o.SignalBytes, o.Rate, o.MaxRuns, o.CreatedBy, o.RequestID).
 		Scan(&o.CreatedAt)
 }
 

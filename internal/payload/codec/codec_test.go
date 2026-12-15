@@ -169,3 +169,11 @@ func BenchmarkDecompress16K(b *testing.B) {
 }
 
 func makeRef(name string) []byte { return append(append([]byte{}, refPrefix...), name...) }
+
+func TestExtraFrameRejected(t *testing.T) {
+	b := Compress(orderJSON(500))
+	double := append(bytes.Clone(b), b[len(zstdPrefix):]...)
+	if _, err := Decompress(double, 2*RawSize(b)); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("unexpected second frame: %v", err)
+	}
+}

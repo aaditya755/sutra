@@ -43,8 +43,8 @@ const (
 // header and prefix (about 20 bytes) eat most of the gain.
 const CompressMin = 256
 
-// decodeCeiling bounds memory for one decode whatever the configured limit.
-const decodeCeiling = 256 << 20
+// DefaultDecodeLimit bounds decoded bytes when no explicit limit is set.
+const DefaultDecodeLimit = 256 << 20
 
 // IsCompressed reports whether b is a zstd-compressed payload.
 func IsCompressed(b []byte) bool { return bytes.HasPrefix(b, zstdPrefix) }
@@ -66,10 +66,10 @@ func codec() (*zstd.Encoder, *zstd.Decoder, error) {
 		if codecErr != nil {
 			return
 		}
-		// MaxMemory is a hard ceiling for any one decode, above the largest allowed
-		// payload; Decompress also checks the frame's declared size against the limit.
+		// Decompress validates the size before allocation. Limit output to that
+		// exact buffer even if the input contains additional frames.
 		decoder, codecErr = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0),
-			zstd.WithDecoderMaxWindow(8<<20), zstd.WithDecoderMaxMemory(decodeCeiling))
+			zstd.WithDecoderMaxWindow(8<<20), zstd.WithDecodeAllCapLimit(true), zstd.WithDecoderMaxMemory(1<<63))
 	})
 	return encoder, decoder, codecErr
 }
@@ -130,7 +130,10 @@ func Decompress(b []byte, limit int) ([]byte, error) {
 	if !hdr.HasFCS {
 		return nil, fmt.Errorf("%w: no content size", ErrCorrupt)
 	}
-	if limit > 0 && hdr.FrameContentSize > uint64(limit) {
+	if limit <= 0 {
+		limit = DefaultDecodeLimit
+	}
+	if hdr.FrameContentSize > uint64(limit) {
 		return nil, fmt.Errorf("%w: decoded size %d is over the limit %d", ErrCorrupt, hdr.FrameContentSize, limit)
 	}
 	out, err := dec.DecodeAll(frame, make([]byte, 0, int(hdr.FrameContentSize)))

@@ -32,7 +32,7 @@ func TestStagedRefsOnlyOnStagedRoute(t *testing.T) {
 		}
 	}
 	// Inline payloads on /complete still work and count nothing as staged.
-	inline := []api.Command{{Kind: api.CmdScheduleActivity, Seq: 1, Name: "A", Input: json.RawMessage(`"x"`)}}
+	inline := []api.Command{{Kind: api.CmdScheduleActivity, Seq: 1, Name: "A", Input: json.RawMessage(`"x"`), InputSize: 999}}
 	if n, err := useStagedRefs("ns", inline, now, false, 1<<20); err != nil || n != 0 || inline[0].InputSize != 3 {
 		t.Fatalf("inline: %d %v %d", n, err, inline[0].InputSize)
 	}

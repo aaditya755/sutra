@@ -445,7 +445,7 @@ func (e *Engine) startFromSchedule(ctx context.Context, tx *store.Tx, s *store.S
 	if err := setTimeouts(ctx, tx, run, a.ExecutionTimeout, a.RunTimeout, nil); err != nil {
 		return uuid.Nil, err
 	}
-	return run.RunID, e.createRun(ctx, tx, run)
+	return run.RunID, e.createRun(ctx, tx, run, len(a.Input))
 }
 
 // scheduleWorkflowID is the workflow ID of the run for one fire time.

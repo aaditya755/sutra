@@ -201,9 +201,8 @@ func useStagedRefs(ns string, cmds []api.Command, now time.Time, allowRefs bool,
 			what string
 		}{{c.InputRef, &c.Input, &c.InputSize, "input"}, {c.OutputRef, &c.Output, &c.OutputSize, "output"}} {
 			if f.ref == "" {
-				if *f.size == 0 {
-					*f.size = len(*f.data)
-				}
+				// Measure JSON before PutAll replaces it with compressed bytes or a reference.
+				*f.size = len(*f.data)
 				continue
 			}
 			if !allowRefs {
@@ -387,7 +386,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if err := tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindLocal, c.Name, c.Output, c.Error, nil, n); err != nil {
 			return err
 		}
-		d := map[string]any{"name": c.Name, "output_bytes": max(c.OutputSize, payload.RawSize(c.Output))}
+		d := map[string]any{"name": c.Name, "output_bytes": c.OutputSize}
 		if c.Error != nil {
 			d["error"] = store.ErrDetail(c.Error)
 		}
@@ -458,11 +457,11 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventTagsUpdated, Details: map[string]any{"keys": keys}})
 		return tx.SetRunTags(ctx, run.RunID, c.Tags)
 	case api.CmdSetState:
-		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventStateUpdated, Details: map[string]any{"bytes": max(c.OutputSize, len(c.Output))}})
+		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventStateUpdated, Details: map[string]any{"bytes": c.OutputSize}})
 		return tx.SetRunState(ctx, run.RunID, c.Output)
 
 	case api.CmdCompleteWorkflow:
-		return e.closeRun(ctx, tx, run, api.StatusCompleted, c.Output, nil, closeOpts{})
+		return e.closeRun(ctx, tx, run, api.StatusCompleted, c.Output, nil, closeOpts{resultBytes: c.OutputSize})
 	case api.CmdFailWorkflow:
 		if c.Error == nil {
 			c.Error = &api.Error{Type: "WorkflowFailed", Message: "workflow failed"}
@@ -474,7 +473,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		}
 		return e.closeRun(ctx, tx, run, api.StatusCanceled, nil, c.Error, closeOpts{})
 	case api.CmdContinueAsNew:
-		return e.continueAsNew(ctx, tx, run, c.Input)
+		return e.continueAsNew(ctx, tx, run, c.Input, c.InputSize)
 
 	default:
 		return errf(CodeBadRequest, "unknown command %q", c.Kind)
@@ -552,15 +551,15 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 	}
 	tx.AddEvent(store.Event{NS: parent.NS, RunID: parent.RunID, Type: api.EventChildWorkflowStarted, Seq: store.Ptr(c.Seq),
 		Details: map[string]any{"child_workflow_id": child.WorkflowID, "child_run_id": child.RunID.String(), "workflow_type": c.Name, "queue": queue}})
-	return e.createRun(ctx, tx, child)
+	return e.createRun(ctx, tx, child, c.InputSize)
 }
 
 // continueAsNew closes the run and starts a fresh run with the same workflow ID and a
 // new input. It keeps the concurrency slot, the parent link and unread signals.
-func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.RunRow, input json.RawMessage) error {
+func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.RunRow, input json.RawMessage, inputBytes int) error {
 	nextID := store.NewID()
 	if err := e.closeRun(ctx, tx, run, api.StatusContinuedAsNew, nil, nil, closeOpts{keepSlot: true, skipParent: true,
-		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": payload.RawSize(input)}}); err != nil {
+		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": inputBytes}}); err != nil {
 		return err
 	}
 	next := &store.RunRow{RunID: nextID, NS: run.NS, WorkflowID: run.WorkflowID, WorkflowType: run.WorkflowType,
@@ -571,7 +570,7 @@ func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.Run
 	if err := tx.InsertRun(ctx, next); err != nil {
 		return err
 	}
-	tx.AddEvent(startedEvent(next))
+	tx.AddEvent(startedEvent(next, inputBytes))
 	tx.Count(next.NS, api.UsageContinueAsNew, 1)
 	if err := tx.MoveUnconsumedSignals(ctx, run.RunID, next.RunID); err != nil {
 		return err
@@ -670,6 +669,7 @@ func (e *Engine) CompleteActivity(ctx context.Context, ns string, taskID int64, 
 	if err != nil {
 		return err
 	}
+	outputBytes := len(req.Output)
 	if req.Output, err = e.put(ctx, ns, req.Output); err != nil {
 		return err
 	}
@@ -684,7 +684,7 @@ func (e *Engine) CompleteActivity(ctx context.Context, ns string, taskID int64, 
 		if err := tx.DeleteTask(ctx, task.ID); err != nil {
 			return err
 		}
-		tx.AddEvent(attemptEvent(run, task, api.EventActivityCompleted, map[string]any{"output_bytes": payload.RawSize(req.Output)}))
+		tx.AddEvent(attemptEvent(run, task, api.EventActivityCompleted, map[string]any{"output_bytes": outputBytes}))
 		metrics.Activities.WithLabelValues("completed").Inc()
 		return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 	})
@@ -831,7 +831,7 @@ func attemptEvent(run *store.RunRow, task *store.TaskRow, typ string, d map[stri
 
 func activityScheduledDetails(c api.Command) map[string]any {
 	o := c.Activity
-	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": max(c.InputSize, payload.RawSize(c.Input))}
+	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": c.InputSize}
 	if o.StartToClose.D() > 0 {
 		d["start_to_close"] = o.StartToClose.D().String()
 	}

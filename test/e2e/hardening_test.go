@@ -153,6 +153,14 @@ func TestHB3_BulkSignalRetryNoExtraPayload(t *testing.T) {
 	if after := gcsCount(t, "payloads/"+ns+"/"); after != before || before < 1 {
 		t.Fatalf("payload objects before %d after %d", before, after)
 	}
+	waitBulk(t, c, first.Operation.ID, 15*time.Second)
+	evs, err := c.AllEvents(bg, "sig-target", r.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := firstOf(t, evs, api.EventSignalReceived).Details["payload_bytes"]; got != float64(len(big)) {
+		t.Fatalf("bulk signal payload_bytes = %v, want %d", got, len(big))
+	}
 }
 
 // Storage is measured in chunks; each pass after the first adds storage byte-hours.

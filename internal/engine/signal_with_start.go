@@ -39,6 +39,7 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 	if err != nil || resp.RunID != "" {
 		return resp, err
 	}
+	inputBytes, signalBytes := len(req.Input), len(req.SignalPayload)
 	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
 		return resp, err
 	}
@@ -85,14 +86,14 @@ func (e *Engine) SignalWithStart(ctx context.Context, ns, workflowID string, req
 				if err := setTimeouts(ctx, tx, run, req.ExecutionTimeout, req.RunTimeout, nil); err != nil {
 					return err
 				}
-				if err := e.createRun(ctx, tx, run); err != nil {
+				if err := e.createRun(ctx, tx, run, inputBytes); err != nil {
 					return err
 				}
 				resp = api.SignalWithStartResponse{RunID: run.RunID.String(), Started: true}
 			default:
 				return err
 			}
-			if err := e.addSignal(ctx, tx, run, req.SignalName, req.SignalPayload, req.RequestID); err != nil {
+			if err := e.addSignal(ctx, tx, run, req.SignalName, req.SignalPayload, signalBytes, req.RequestID); err != nil {
 				return err
 			}
 			if req.RequestID != "" {

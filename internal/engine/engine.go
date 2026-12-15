@@ -80,9 +80,6 @@ func (e *Engine) EnsureNamespace(ctx context.Context, ns string) error {
 	return nil
 }
 
-// rawSize is payload.RawSize, for functions whose parameter is named payload.
-var rawSize = payload.RawSize
-
 // CodePayloadTooLarge is returned when a payload is over the size limit.
 const CodePayloadTooLarge = "PAYLOAD_TOO_LARGE"
 
@@ -215,6 +212,7 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 			e.refundStart(permit)
 		}
 	}()
+	inputBytes := len(req.Input)
 	if req.Input, err = e.put(ctx, ns, req.Input); err != nil {
 		return api.StartWorkflowResponse{}, err
 	}
@@ -258,7 +256,7 @@ func (e *Engine) StartWorkflow(ctx context.Context, ns string, req api.StartWork
 			if err := setTimeouts(ctx, tx, run, req.ExecutionTimeout, req.RunTimeout, nil); err != nil {
 				return err
 			}
-			if err := e.createRun(ctx, tx, run); err != nil {
+			if err := e.createRun(ctx, tx, run, inputBytes); err != nil {
 				return err
 			}
 			resp = api.StartWorkflowResponse{RunID: run.RunID.String(), Started: true}
@@ -331,7 +329,7 @@ func (e *Engine) earlierStart(ctx context.Context, ns, workflowID, requestID str
 
 // createRun inserts a run as RUNNING (with its first workflow task) or as QUEUED
 // when its concurrency group is full.
-func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow) error {
+func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow, inputBytes int) error {
 	run.Status = api.StatusRunning
 	if run.TraceCtx == nil {
 		if tp := tracing.TraceParent(ctx); tp != "" {
@@ -350,7 +348,7 @@ func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow)
 	if err := tx.InsertRun(ctx, run); err != nil {
 		return err
 	}
-	tx.AddEvent(startedEvent(run))
+	tx.AddEvent(startedEvent(run, inputBytes))
 	if run.ParentRunID != nil {
 		tx.Count(run.NS, api.UsageChildWorkflowsStarted, 1)
 	} else {
@@ -363,8 +361,8 @@ func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow)
 }
 
 // startedEvent describes a new run (client start, schedule, child or continue-as-new).
-func startedEvent(run *store.RunRow) store.Event {
-	d := map[string]any{"workflow_type": run.WorkflowType, "queue": run.Queue, "status": run.Status, "input_bytes": payload.RawSize(run.Input)}
+func startedEvent(run *store.RunRow, inputBytes int) store.Event {
+	d := map[string]any{"workflow_type": run.WorkflowType, "queue": run.Queue, "status": run.Status, "input_bytes": inputBytes}
 	if run.ParentRunID != nil {
 		d["parent_run_id"] = run.ParentRunID.String()
 	}
@@ -439,6 +437,7 @@ func (e *Engine) Signal(ctx context.Context, ns, workflowID, expectedRun string,
 		return errf(CodeBadRequest, "a signal name is required (and %q is reserved)", api.CancelSignal)
 	}
 	var err error
+	signalBytes := len(req.Payload)
 	if req.Payload, err = e.put(ctx, ns, req.Payload); err != nil {
 		return err
 	}
@@ -447,11 +446,11 @@ func (e *Engine) Signal(ctx context.Context, ns, workflowID, expectedRun string,
 		if err != nil {
 			return err
 		}
-		return e.addSignal(ctx, tx, run, req.Name, req.Payload, req.RequestID)
+		return e.addSignal(ctx, tx, run, req.Name, req.Payload, signalBytes, req.RequestID)
 	})
 }
 
-func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow, name string, payload []byte, requestID string) error {
+func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow, name string, payload []byte, signalBytes int, requestID string) error {
 	var reqID *string
 	if requestID != "" {
 		reqID = &requestID
@@ -466,7 +465,10 @@ func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow,
 		_ = json.Unmarshal(raw, &reason)
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowCancelRequested, Details: map[string]any{"reason": reason}})
 	} else {
-		d := map[string]any{"name": name, "payload_bytes": rawSize(payload)}
+		d := map[string]any{"name": name}
+		if signalBytes >= 0 { // Older bulk operations may only have a GCS reference.
+			d["payload_bytes"] = signalBytes
+		}
 		if requestID != "" {
 			d["request_id"] = requestID
 		}
@@ -496,7 +498,7 @@ func (e *Engine) requestCancel(ctx context.Context, tx *store.Tx, run *store.Run
 		return e.closeRun(ctx, tx, run, api.StatusCanceled, nil, &api.Error{Type: "Canceled", Message: reason}, closeOpts{})
 	}
 	payload := []byte(fmt.Sprintf("%q", reason))
-	return e.addSignal(ctx, tx, run, api.CancelSignal, payload, "sutra-cancel")
+	return e.addSignal(ctx, tx, run, api.CancelSignal, payload, len(payload), "sutra-cancel")
 }
 
 // Terminate force-closes an open run. Pending activities lose their lease on the next heartbeat.
@@ -566,9 +568,10 @@ func (e *Engine) GetRun(ctx context.Context, ns, workflowID, runID string) (*sto
 // ---- closing runs ----
 
 type closeOpts struct {
-	keepSlot   bool           // continue-as-new: the next run takes over the concurrency slot
-	skipParent bool           // don't report to the parent (continue-as-new, or the parent is closing us)
-	details    map[string]any // extra facts for the close event
+	resultBytes int            // original JSON size before storage
+	keepSlot    bool           // continue-as-new: the next run takes over the concurrency slot
+	skipParent  bool           // don't report to the parent (continue-as-new, or the parent is closing us)
+	details     map[string]any // extra facts for the close event
 }
 
 // closeRun closes a run and applies every consequence in the same transaction:
@@ -582,7 +585,7 @@ func (e *Engine) closeRun(ctx context.Context, tx *store.Tx, run *store.RunRow, 
 	}
 	metrics.RunsClosed.WithLabelValues(status).Inc()
 	run.Status = status
-	closed := map[string]any{"result_bytes": payload.RawSize(result)}
+	closed := map[string]any{"result_bytes": o.resultBytes}
 	if failure != nil {
 		closed["error"] = store.ErrDetail(failure)
 	}

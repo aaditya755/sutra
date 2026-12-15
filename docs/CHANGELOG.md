@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix compressed reads above 256 MiB when the configured payload limit permits them. Record original JSON sizes in new workflow history events, including GCS payloads. Migration 0030 adds a nullable size column for bulk signals. Existing events are unchanged.
+
 - Add optional zstd payload compression (`SUTRA_PAYLOAD_COMPRESSION=zstd`, off by default). JSON payloads are stored 30–40% smaller than with Postgres's default compression, inline and in GCS. Deploy this version everywhere before turning it on. See [payload compression](concepts/payloads-and-gcs.md#compression).
 
 - Make run, bulk operation and backfill IDs time-ordered (UUIDv7) to keep run indexes about 20% smaller. Add receipt and usage timestamps, status and kind checks, and drop an unused task index in migrations 0026–0029. Migration 0028 fails if an existing row has an unknown status or kind. See the [database guide](reference/database.md#schema-hardening-migrations-00260029).
