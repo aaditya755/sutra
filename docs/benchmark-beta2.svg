@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 164" role="img" aria-labelledby="title desc">
+  <title id="title">Sutra beta.2 local Docker benchmarks</title>
+  <desc id="desc">Across separate trials on one laptop, 5,352,650 workflows completed and 49,697,418 history events were counted. All 8,000 workflows in two restart tests completed.</desc>
+  <rect width="960" height="164" rx="18" fill="#1B1846"/>
+  <path d="M32 40H928" stroke="#F5B23C" stroke-width="2" opacity=".55"/>
+  <g stroke="#F5B23C" stroke-width="3" fill="#1B1846">
+    <circle cx="160" cy="40" r="9"/>
+    <circle cx="480" cy="40" r="9"/>
+    <circle cx="800" cy="40" r="9"/>
+  </g>
+  <g fill="#F5B23C">
+    <circle cx="160" cy="40" r="4"/>
+    <circle cx="480" cy="40" r="4"/>
+    <circle cx="800" cy="40" r="4"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle">
+    <g fill="white" font-size="43" font-weight="700">
+      <text x="160" y="98">5,352,650</text>
+      <text x="480" y="98">49,697,418</text>
+      <text x="800" y="98" fill="#FFCB68">8,000 / 8,000</text>
+    </g>
+    <g fill="#E3E0FC" font-size="21">
+      <text x="160" y="133">workflows completed</text>
+      <text x="480" y="133">history events counted</text>
+      <text x="800" y="133">completed in restart tests</text>
+    </g>
+  </g>
+</svg>

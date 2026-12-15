@@ -12,9 +12,13 @@
 
 [Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
+[![5,352,650 workflows completed and 49,697,418 history events counted across trials. All 8,000 workflows in two restart tests finished.](docs/benchmark-beta2.svg)](#performance-and-recovery)
+
+**Beta.2 on one laptop** &middot; Cumulative results across separate Docker trials &middot; [See the evidence](#performance-and-recovery)
+
 </div>
 
-Write workflows in Go and follow each step in the built-in console. Here, an order moves from payment through approval and a two-second timer to shipment.
+Write a workflow in Go. Restart the worker while it waits for approval. Sutra uses the history in PostgreSQL to pick up where it left off. Follow each step in the built-in console.
 
 ![Sutra timeline for order-1050 showing Charge, approve, timer and Ship completed in four seconds](docs/console-timeline.png)
 
@@ -169,16 +173,23 @@ Sutra targets Go teams operating a single cluster. It has no built-in cross-regi
 
 ## Performance and recovery
 
-On one Ryzen 5 laptop running Docker Desktop, Sutra beta.2 completed **5,352,650 workflows** across 679 recorded test phases. The total combines separate runs with fresh databases. For sizing, start with the paced tests.
+**We restarted the Sutra server in one test and PostgreSQL in another. All 8,000 workflows finished.** The driver found zero lost, stuck or failed workflows in those two tests. It recorded 63 activity retries, so external operations still need idempotency keys.
 
-| Test | Result |
+[Try recovery yourself](docs/guides/service-integration.md) by stopping the worker, approving an order while it is offline and starting it again.
+
+### How much work did one laptop handle?
+
+Sutra beta.2 completed **5,352,650 workflows across 679 test phases** on a Ryzen 5 5600H laptop. The server, PostgreSQL and load generator shared Docker Desktop's 5.79 GiB of memory. Separate trials used fresh databases.
+
+| Test | What we measured |
 |---|---|
-| Three activities per workflow | 24 workflows/s in two 30-minute windows, 86,400 completions |
-| 45-second load steps | p99 rose from 86 ms at 30/s to 3.07 s at an offered 40/s, which missed the target |
-| Server and PostgreSQL restarts | 4,000 workflows completed in each trial, with activity retries |
-| Waiting workflows | 100,000 timers parked on one database. The 100/s throughput probe failed |
+| Sustained load | **24 workflows/s** with three activities each. Two 30-minute windows completed 86,400 workflows. |
+| Latency under load | **86 ms p99 at 30/s** in a 45-second step. At an offered 40/s, p99 climbed to 3.07 s and the target was missed. |
+| Waiting workflows | **100,000 timers parked** in one database. The separate 100/s throughput probe missed its target. |
 
-The planned 48-hour run ended early. [Read the results and limitations](benchmarks/results/v0.1.0-beta.2/report.md) or [reproduce the tests](benchmarks/README.md).
+The planned 48-hour run ended early. The totals exclude unfinished batches and three unsuccessful probe phases.
+
+[Full report and charts](benchmarks/results/v0.1.0-beta.2/report.md) &middot; [Phase data](benchmarks/results/v0.1.0-beta.2/phases.csv) &middot; [Reproduce the tests](benchmarks/README.md)
 
 ## Operate and contribute
 

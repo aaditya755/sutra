@@ -71,9 +71,21 @@ L1 runs three activities with four workers. L2 runs a timer and one activity. St
 
 The pilot used 45-second steps. The two 24/s periods ran 30 minutes each with separate workers. The mixed sweep used 120-second steps. The 25/s half-hour trial overlapped other local stress tests and is unsuitable for isolated capacity claims.
 
-## Recovery and limitations
+## What survived a restart?
 
-- Separate server and PostgreSQL restart trials each completed 4,000 workflows. Their p99 times were 59.0 and 45.1 seconds. Activity retries occurred. This does not establish exactly-once external effects.
+The load driver killed and replaced workers during each trial. About 18 seconds into the run, the supervisor also restarted one service. Each trial began with a fresh database.
+
+| Service restarted | Completed / started | Failed | Stuck | Lost | Activity retries | p99 completion |
+|---|---:|---:|---:|---:|---:|---:|
+| Sutra server | 4,000 / 4,000 | 0 | 0 | 0 | 34 | 59.0 s |
+| PostgreSQL | 4,000 / 4,000 | 0 | 0 | 0 | 29 | 45.1 s |
+
+Both [restart records](runs.json) show zero duplicate workflow IDs and zero mismatches in the start, close and activity event checks. The p99 values measure workflow lifetimes, including queueing. They do not measure service downtime.
+
+**Workflow completion and external side effects are different guarantees.** Across these two trials, the workers made 24,063 activity attempts for 24,000 steps. If a worker crashes after calling a provider but before recording the result, a retry can repeat the call. Use a stable idempotency key with the provider. [Try the order recovery demo](../../../docs/guides/service-integration.md).
+
+## Limitations and exclusions
+
 - Parking tests reached 10,000, 50,000 and 100,000 open timers. All three missed the 100/s probe criteria. The 12,000 probe completions and all parked runs are excluded.
 - Included rows have a zero driver exit code and no recorded open, other, duplicate or known missing runs. Paced rate misses count toward completed work only. Interrupted batches without a final report are omitted.
 - The first overnight run stopped during a third window at the Windows memory reserve. Concurrent stacks encountered write contention. Report writes also experienced Windows access errors.
