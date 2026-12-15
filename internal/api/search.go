@@ -12,7 +12,6 @@ import (
 
 	"github.com/debrajrout/sutra/internal/auth"
 	"github.com/debrajrout/sutra/internal/engine"
-	"github.com/debrajrout/sutra/internal/payload"
 	"github.com/debrajrout/sutra/internal/store"
 	"github.com/debrajrout/sutra/sdk/api"
 )
@@ -133,8 +132,9 @@ func (h *Handler) searchWorkflows(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		run := rows[i].API()
 		run.Input, run.Result = nil, nil // keep lists small; use GET /workflows/{wid} for details
-		if payload.IsRef(run.State) {
-			run.State = nil
+		if run.State, err = h.Engine.ListState(r.Context(), run.State); err != nil {
+			h.writeErr(w, err)
+			return
 		}
 		out.Runs = append(out.Runs, run)
 	}

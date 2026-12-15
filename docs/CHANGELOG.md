@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional zstd payload compression (`SUTRA_PAYLOAD_COMPRESSION=zstd`, off by default). JSON payloads are stored 30–40% smaller than with Postgres's default compression, inline and in GCS. Deploy this version everywhere before turning it on. See [payload compression](concepts/payloads-and-gcs.md#compression).
+
 - Make run, bulk operation and backfill IDs time-ordered (UUIDv7) to keep run indexes about 20% smaller. Add receipt and usage timestamps, status and kind checks, and drop an unused task index in migrations 0026–0029. Migration 0028 fails if an existing row has an unknown status or kind. See the [database guide](reference/database.md#schema-hardening-migrations-00260029).
 
 - Add stable namespace IDs and metadata timestamps in migrations 0023–0025. Before upgrading, check for unowned usage rows and reserve a maintenance window for index rebuilds. See the [database guide](reference/database.md#namespace-identity-and-metadata).

@@ -387,7 +387,7 @@ func (e *Engine) applyCommand(ctx context.Context, tx *store.Tx, run *store.RunR
 		if err := tx.InsertClosedStep(ctx, run.RunID, c.Seq, api.KindLocal, c.Name, c.Output, c.Error, nil, n); err != nil {
 			return err
 		}
-		d := map[string]any{"name": c.Name, "output_bytes": max(c.OutputSize, len(c.Output))}
+		d := map[string]any{"name": c.Name, "output_bytes": max(c.OutputSize, payload.RawSize(c.Output))}
 		if c.Error != nil {
 			d["error"] = store.ErrDetail(c.Error)
 		}
@@ -560,7 +560,7 @@ func (e *Engine) startChild(ctx context.Context, tx *store.Tx, parent *store.Run
 func (e *Engine) continueAsNew(ctx context.Context, tx *store.Tx, run *store.RunRow, input json.RawMessage) error {
 	nextID := store.NewID()
 	if err := e.closeRun(ctx, tx, run, api.StatusContinuedAsNew, nil, nil, closeOpts{keepSlot: true, skipParent: true,
-		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": len(input)}}); err != nil {
+		details: map[string]any{"next_run_id": nextID.String(), "input_bytes": payload.RawSize(input)}}); err != nil {
 		return err
 	}
 	next := &store.RunRow{RunID: nextID, NS: run.NS, WorkflowID: run.WorkflowID, WorkflowType: run.WorkflowType,
@@ -684,7 +684,7 @@ func (e *Engine) CompleteActivity(ctx context.Context, ns string, taskID int64, 
 		if err := tx.DeleteTask(ctx, task.ID); err != nil {
 			return err
 		}
-		tx.AddEvent(attemptEvent(run, task, api.EventActivityCompleted, map[string]any{"output_bytes": len(req.Output)}))
+		tx.AddEvent(attemptEvent(run, task, api.EventActivityCompleted, map[string]any{"output_bytes": payload.RawSize(req.Output)}))
 		metrics.Activities.WithLabelValues("completed").Inc()
 		return tx.EnqueueWorkflowTask(ctx, run.NS, run.Queue, run.RunID)
 	})
@@ -831,7 +831,7 @@ func attemptEvent(run *store.RunRow, task *store.TaskRow, typ string, d map[stri
 
 func activityScheduledDetails(c api.Command) map[string]any {
 	o := c.Activity
-	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": max(c.InputSize, len(c.Input))}
+	d := map[string]any{"name": c.Name, "queue": o.Queue, "input_bytes": max(c.InputSize, payload.RawSize(c.Input))}
 	if o.StartToClose.D() > 0 {
 		d["start_to_close"] = o.StartToClose.D().String()
 	}

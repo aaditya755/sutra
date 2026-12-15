@@ -51,6 +51,7 @@ type Config struct {
 	// Scale and observability (docs/concepts/sticky-workers.md, docs/concepts/tracing.md,
 	// docs/concepts/payloads-and-gcs.md).
 	PayloadConcurrency int           // SUTRA_PAYLOAD_CONCURRENCY: GCS uploads/downloads one request runs at once
+	PayloadCompression string        // SUTRA_PAYLOAD_COMPRESSION: off (default) | zstd. Reading compressed payloads always works.
 	BatchNotify        bool          // Coalesce queue wakeups after commit.
 	StickyOn           bool          // SUTRA_STICKY=on: route a run's next task to the worker that cached it
 	StickyTimeout      time.Duration // SUTRA_STICKY_TIMEOUT: how long that task waits for that worker
@@ -116,6 +117,13 @@ func Load() (Config, error) {
 	case "off", "dry-run", "on":
 	default:
 		return c, fmt.Errorf("SUTRA_PAYLOAD_GC must be off, dry-run or on, got %q", c.PayloadGC)
+	}
+	// Off by default: every replica must run a version that reads compressed payloads
+	// before any replica writes them (docs/concepts/payloads-and-gcs.md#compression).
+	switch c.PayloadCompression = env("SUTRA_PAYLOAD_COMPRESSION", "off"); c.PayloadCompression {
+	case "off", "zstd":
+	default:
+		return c, fmt.Errorf("SUTRA_PAYLOAD_COMPRESSION must be off or zstd, got %q", c.PayloadCompression)
 	}
 	if c.PayloadGCPage, err = envInt("SUTRA_PAYLOAD_GC_PAGE", 500); err != nil {
 		return c, err

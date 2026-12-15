@@ -219,12 +219,20 @@ func (e *Engine) GetSchedule(ctx context.Context, ns, id string) (*api.ScheduleD
 		out.UpcomingFires = append(out.UpcomingFires, upcoming(c, from, 4)...)
 	}
 	runs, err := e.DB.ScheduleRuns(ctx, ns, id, 10)
+	if err != nil {
+		return out, err
+	}
 	for i := range runs {
 		r := runs[i].API()
 		r.Input, r.Result = nil, nil
+		// State as in search lists: decoded if inline, left out if it is in GCS
+		// (it used to be returned in stored form, a GCS reference included).
+		if r.State, err = e.ListState(ctx, r.State); err != nil {
+			return out, err
+		}
 		out.RecentRuns = append(out.RecentRuns, r)
 	}
-	return out, err
+	return out, nil
 }
 
 // PauseSchedule pauses or resumes. Resuming does not catch up on fires missed while paused.

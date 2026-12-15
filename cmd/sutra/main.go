@@ -109,6 +109,7 @@ func verifyPayloads(ctx context.Context, cfg config.Config, args []string) (miss
 	if err != nil {
 		return false, err
 	}
+	payloads.Compress = cfg.PayloadCompression == payload.CompressionZstd
 	defer payloads.Close()
 	res, err := payloadgc.Verify(ctx, db, payloads, *ns, *conc, func(r payloadgc.VerifyResult) {
 		if !*asJSON {

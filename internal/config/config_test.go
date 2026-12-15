@@ -45,3 +45,19 @@ func TestBatchNotify(t *testing.T) {
 		}
 	}
 }
+
+// Compression is off unless asked for: every replica must read the zstd form before
+// any replica writes it.
+func TestPayloadCompression(t *testing.T) {
+	t.Setenv("SUTRA_DATABASE_URL", "dbname=sutra")
+	for _, tc := range []struct {
+		v, want string
+		bad     bool
+	}{{"", "off", false}, {"off", "off", false}, {"zstd", "zstd", false}, {"lz4", "", true}, {"ZSTD", "", true}} {
+		t.Setenv("SUTRA_PAYLOAD_COMPRESSION", tc.v)
+		cfg, err := Load()
+		if (err != nil) != tc.bad || (!tc.bad && cfg.PayloadCompression != tc.want) {
+			t.Fatalf("setting %q: got %q err=%v", tc.v, cfg.PayloadCompression, err)
+		}
+	}
+}

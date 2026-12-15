@@ -106,6 +106,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		stopHTTP()
 		return err
 	}
+	payloads.Compress = cfg.PayloadCompression == payload.CompressionZstd
 	defer payloads.Close()
 	if cfg.GCSBucket == "" {
 		log.Warn("SUTRA_GCS_BUCKET is not set: all payloads stay in Postgres (fine for dev, not for production)")

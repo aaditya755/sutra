@@ -118,6 +118,7 @@ These control big fan-outs, sticky workers and tracing. See [Payloads and GCS](.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_PAYLOAD_CONCURRENCY` | `16` (1 to 256) | Most GCS transfers the server runs at once, for one completion's big payloads or one task's payload reads. The first error cancels the rest. |
+| `SUTRA_PAYLOAD_COMPRESSION` | `off` | `off` or `zstd`. `zstd` writes new payloads compressed (inline and in GCS). Reading compressed payloads always works. Turn it on only after every replica runs a version that reads them. Any other value stops the server. See [payload compression](../concepts/payloads-and-gcs.md#compression). |
 | `SUTRA_STAGE_MAX_BYTES` | `1073741824` (1 GiB; `0` = no cap) | Most payload bytes one workflow-task lease may stage for a big fan-out. Over it, staging gets `413`. |
 | `SUTRA_BATCH_NOTIFY` | `off` | Experimental. Use `on` to group task wakeups after commit on busy queues. See [notification batching](#notification-batching). |
 | `SUTRA_STICKY` | `off` | `on` turns on sticky workers. A run's next task goes to the worker that ran its last task. |

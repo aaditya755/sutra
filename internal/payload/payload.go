@@ -32,7 +32,10 @@ type Store struct {
 	InlineMax int    // payloads up to this size stay in Postgres
 	Max       int    // hard limit for any payload
 	Bucket    string // empty: no GCS, everything stays inline (dev only)
-	client    *storage.Client
+	// Compress: write payloads in the zstd form (codec.go), inline and as GCS object
+	// bodies. Reading the zstd form works whether or not this is set.
+	Compress bool
+	client   *storage.Client
 
 	// upload and download are the GCS calls (tests replace them to inject failures).
 	upload   func(ctx context.Context, name string, data []byte) error
@@ -64,6 +67,9 @@ func (s *Store) uploadObject(ctx context.Context, name string, data []byte) erro
 	} else {
 		w := s.client.Bucket(s.Bucket).Object(name).NewWriter(ctx)
 		w.ContentType = "application/json"
+		if IsCompressed(data) {
+			w.ContentType = "application/x-sutra-zstd" // "\x00sutra-zst:" + zstd frame, see codec.go
+		}
 		w.ChunkSize = 0 // one request for small objects
 		if _, err = w.Write(data); err != nil {
 			w.Close()
@@ -115,6 +121,24 @@ func newName(ns string) string {
 // MakeRef is what Postgres stores for a payload kept in object name.
 func MakeRef(name string) []byte { return append(append([]byte{}, refPrefix...), name...) }
 
+// encode is the form a payload is written in: zstd when compression is on and it
+// helps (Compress keeps small, incompressible and already encoded values as they are).
+func (s *Store) encode(data []byte) []byte {
+	if s == nil || !s.Compress {
+		return data
+	}
+	return Compress(data)
+}
+
+// decode turns a downloaded object body or inline value into the payload.
+func (s *Store) decode(b []byte) ([]byte, error) {
+	limit := 0
+	if s != nil && s.Max > 0 {
+		limit = s.Max
+	}
+	return Decompress(b, limit)
+}
+
 // DefaultConcurrency is how many uploads or downloads one batch runs at once when
 // the caller passes 0 (SUTRA_PAYLOAD_CONCURRENCY).
 const DefaultConcurrency = 16
@@ -146,14 +170,11 @@ func (s *Store) PutAll(ctx context.Context, ns string, items []*[]byte, conc int
 			big = append(big, i)
 		}
 	}
-	if len(big) == 0 {
-		return nil
-	}
 	out := make([][]byte, len(items))
 	err := s.forEach(ctx, len(big), conc, func(ctx context.Context, k int) error {
 		i := big[k]
 		name := newName(ns)
-		if err := s.uploadObject(ctx, name, *items[i]); err != nil {
+		if err := s.uploadObject(ctx, name, s.encode(*items[i])); err != nil {
 			return err
 		}
 		out[i] = MakeRef(name)
@@ -165,6 +186,14 @@ func (s *Store) PutAll(ctx context.Context, ns string, items []*[]byte, conc int
 	for _, i := range big {
 		*items[i] = out[i]
 	}
+	// Inline values are encoded only after every upload succeeded (all or nothing).
+	if s.Compress {
+		for _, it := range items {
+			if it != nil && len(*it) > 0 {
+				*it = s.encode(*it)
+			}
+		}
+	}
 	return nil
 }
 
@@ -172,12 +201,27 @@ func (s *Store) PutAll(ctx context.Context, ns string, items []*[]byte, conc int
 // Each *items[i] that is a reference is replaced by the payload. On error nothing is replaced.
 func (s *Store) GetAll(ctx context.Context, items []*[]byte, conc int) error {
 	var refs []int
+	decoded := make([][]byte, len(items))
 	for i, it := range items {
-		if it != nil && IsRef(*it) {
+		if it == nil {
+			continue
+		}
+		if IsRef(*it) {
 			refs = append(refs, i)
+		} else if IsCompressed(*it) {
+			b, err := s.decode(*it)
+			if err != nil {
+				return err
+			}
+			decoded[i] = b
 		}
 	}
 	if len(refs) == 0 {
+		for i, b := range decoded {
+			if b != nil {
+				*items[i] = b
+			}
+		}
 		return nil
 	}
 	if !s.HasBucket() && (s == nil || s.download == nil) {
@@ -187,6 +231,9 @@ func (s *Store) GetAll(ctx context.Context, items []*[]byte, conc int) error {
 	err := s.forEach(ctx, len(refs), conc, func(ctx context.Context, k int) error {
 		i := refs[k]
 		b, err := s.downloadObject(ctx, string((*items[i])[len(refPrefix):]))
+		if err == nil {
+			b, err = s.decode(b)
+		}
 		out[i] = b
 		return err
 	})
@@ -195,6 +242,11 @@ func (s *Store) GetAll(ctx context.Context, items []*[]byte, conc int) error {
 	}
 	for _, i := range refs {
 		*items[i] = out[i]
+	}
+	for i, b := range decoded {
+		if b != nil {
+			*items[i] = b
+		}
 	}
 	return nil
 }
@@ -285,13 +337,13 @@ func (s *Store) Put(ctx context.Context, ns string, data []byte) ([]byte, error)
 		if s != nil && s.Max > 0 && len(data) > s.Max {
 			return nil, ErrTooLarge
 		}
-		return data, nil
+		return s.encode(data), nil
 	}
 	if s.Max > 0 && len(data) > s.Max {
 		return nil, ErrTooLarge
 	}
 	name := newName(ns)
-	if err := s.uploadObject(ctx, name, data); err != nil {
+	if err := s.uploadObject(ctx, name, s.encode(data)); err != nil {
 		return nil, err
 	}
 	return MakeRef(name), nil
@@ -300,12 +352,16 @@ func (s *Store) Put(ctx context.Context, ns string, data []byte) ([]byte, error)
 // Get turns what was stored back into the payload (downloading it if it is a reference).
 func (s *Store) Get(ctx context.Context, stored []byte) ([]byte, error) {
 	if !IsRef(stored) {
-		return stored, nil
+		return s.decode(stored)
 	}
 	if s == nil || (s.client == nil && s.download == nil) {
 		return nil, errors.New("payload is in GCS but no bucket is configured")
 	}
-	return s.downloadObject(ctx, string(stored[len(refPrefix):]))
+	b, err := s.downloadObject(ctx, string(stored[len(refPrefix):]))
+	if err != nil {
+		return nil, err
+	}
+	return s.decode(b)
 }
 
 // HasBucket reports whether a GCS bucket is configured.

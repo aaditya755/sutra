@@ -84,6 +84,60 @@ Otherwise the server replies 400. A ref can be up to 48 hours old, so payload cl
 
 Tested: 2,000 activities of 20 KB each in one task (40 MB, end-to-end test SC1). 2,000 activities of 70 KB each (140 MB, load test L19).
 
+## Compression
+
+Sutra can store payloads compressed with zstd (a fast compression format). Turn it on with `SUTRA_PAYLOAD_COMPRESSION=zstd`. The default is `off`.
+
+Stored forms:
+
+| Form | What is stored |
+|---|---|
+| Raw JSON | The payload as it is. It never starts with a zero byte. |
+| `\x00sutra-ref:` + object name | A reference. The payload is in GCS. |
+| `\x00sutra-zst:` + zstd frame | The payload, compressed. |
+
+Both markers are 11 bytes and start with a zero byte. So JSON is never mistaken for them. The SQL that finds GCS references never matches a compressed value.
+
+What gets compressed:
+- Inline values in Postgres.
+- The body of GCS payload objects (content type `application/x-sutra-zstd`).
+- Only payloads of 256 bytes or more, and only when the result is smaller. Otherwise the payload is stored as it is.
+- Files and random data usually stay raw.
+
+What does not change:
+- Where a payload goes (inline or GCS) is still decided on its real size.
+- `SUTRA_PAYLOAD_MAX` applies to the real size.
+- Workers and SDKs see the same JSON as before. The server compresses on write and decompresses on read.
+- History events report real payload sizes.
+- Storage numbers (usage storage, history bytes) count stored bytes, so they shrink.
+
+Reading always works, whatever the setting. Turning compression back off is safe. Compressed values stay readable.
+
+Safety: a compressed value carries its decoded size. A value over `SUTRA_PAYLOAD_MAX`, or a damaged one, is an error. It is never wrong data.
+
+Measured (Go zstd at its fastest level, compared with Postgres's default pglz, same JSON):
+
+| Payload size | zstd stored size | pglz stored size |
+|---|---|---|
+| 1 KB | 35% | Not compressed (Postgres does not compress values under about 2 KB) |
+| 4 KB | 22-23% | 32-33% |
+| 16 KB | 17-19% | 27-28% |
+| 64 KB | 16-18% | 26-27% |
+| 1 MB | 16-19% | 25-26% |
+
+- Inserts of 4 KB and larger were about 2.5 times faster, because Postgres no longer compresses them.
+- Cost: about 25 µs to compress and 12 µs to decompress a 16 KB payload, on one core.
+
+### Turning it on (rolling deploy)
+
+1. Deploy this version everywhere, with the setting `off`. Every replica can now read compressed values.
+2. Wait until no older replica is running.
+3. Set `SUTRA_PAYLOAD_COMPRESSION=zstd` and restart the replicas one by one. New writes are compressed. Old values stay raw and readable.
+
+Warning: never turn it on while a replica of an older version is still running. That replica would return compressed bytes it cannot read.
+
+Rollback: after turning it on, a rollback to an older version needs two things. Compression must be off first, and the compressed rows must have expired. So plan a rollback as "turn it off", not "downgrade".
+
 ## See also
 
 - [Settings](../reference/settings.md): all the settings above

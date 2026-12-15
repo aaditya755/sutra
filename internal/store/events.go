@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/debrajrout/sutra/internal/payload/codec"
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
@@ -267,7 +268,7 @@ const pendingCols = `r.workflow_id, r.run_id, r.workflow_type, s.seq, s.name, t.
 	t.ready_at, t.lease_token IS NOT NULL, t.lease_owner, t.lease_expires_at, t.attempt_deadline, t.schedule_deadline,
 	t.claimed_at, coalesce(t.last_worker, ''), t.last_attempt_at, s.scheduled_at, s.error, s.options,
 	s.last_heartbeat_at, s.cancel_requested, coalesce(octet_length(s.heartbeat), 0),
-	CASE WHEN octet_length(s.heartbeat) BETWEEN 1 AND 4096 THEN CASE WHEN get_byte(s.heartbeat, 0) <> 0 THEN s.heartbeat END END,
+	CASE WHEN octet_length(s.heartbeat) BETWEEN 1 AND 4096 AND substring(s.heartbeat FOR 11) <> '\x0073757472612d7265663a'::bytea THEN s.heartbeat END,
 	coalesce(q.paused, false), now()`
 
 const pendingFrom = ` FROM tasks t JOIN steps s ON s.run_id = t.run_id AND s.seq = t.seq JOIN runs r ON r.run_id = t.run_id
@@ -291,8 +292,13 @@ func scanPending(rows pgx.Rows) ([]api.PendingActivity, error) {
 		}
 		p.RunID = runID.String()
 		p.LastFailure = decodeErr(errJSON)
-		if len(hb) > 0 && json.Valid(hb) {
-			p.HeartbeatDetails = hb
+		// hb is raw JSON or the zstd form (GCS references are left out by the SQL).
+		// Previews stay small: a compressed value is decoded up to 64 KB.
+		if raw, err := codec.Decompress(hb, 64<<10); err == nil && len(raw) > 0 && json.Valid(raw) {
+			p.HeartbeatDetails = raw
+			p.HeartbeatBytes = len(raw)
+		} else if codec.IsCompressed(hb) {
+			p.HeartbeatBytes = codec.RawSize(hb)
 		}
 		if len(optsJSON) > 0 {
 			var o api.ActivityOptions

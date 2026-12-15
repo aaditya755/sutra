@@ -80,13 +80,16 @@ func (e *Engine) EnsureNamespace(ctx context.Context, ns string) error {
 	return nil
 }
 
+// rawSize is payload.RawSize, for functions whose parameter is named payload.
+var rawSize = payload.RawSize
+
 // CodePayloadTooLarge is returned when a payload is over the size limit.
 const CodePayloadTooLarge = "PAYLOAD_TOO_LARGE"
 
 // put stores a payload inline or in GCS and returns what goes into Postgres.
 func (e *Engine) put(ctx context.Context, ns string, b []byte) ([]byte, error) {
-	if len(b) == 0 || payload.IsRef(b) {
-		return b, nil
+	if len(b) == 0 || payload.IsRef(b) || payload.IsCompressed(b) {
+		return b, nil // already in stored form
 	}
 	out, err := e.Payloads.Put(ctx, ns, b)
 	if errors.Is(err, payload.ErrTooLarge) {
@@ -133,10 +136,19 @@ func (e *Engine) getAll(ctx context.Context, items []*[]byte) error {
 
 // get turns a stored payload back into the real bytes.
 func (e *Engine) get(ctx context.Context, b []byte) ([]byte, error) {
-	if !payload.IsRef(b) {
+	if !payload.IsRef(b) && !payload.IsCompressed(b) {
 		return b, nil
 	}
 	return e.Payloads.Get(ctx, b)
+}
+
+// ListState is a run's state for list views: decoded when it is stored in Postgres
+// (raw or compressed), nil when it is in GCS (lists never download objects).
+func (e *Engine) ListState(ctx context.Context, b []byte) ([]byte, error) {
+	if payload.IsRef(b) {
+		return nil, nil
+	}
+	return e.get(ctx, b)
 }
 
 // Resolve turns one stored payload into the real bytes.
@@ -352,7 +364,7 @@ func (e *Engine) createRun(ctx context.Context, tx *store.Tx, run *store.RunRow)
 
 // startedEvent describes a new run (client start, schedule, child or continue-as-new).
 func startedEvent(run *store.RunRow) store.Event {
-	d := map[string]any{"workflow_type": run.WorkflowType, "queue": run.Queue, "status": run.Status, "input_bytes": len(run.Input)}
+	d := map[string]any{"workflow_type": run.WorkflowType, "queue": run.Queue, "status": run.Status, "input_bytes": payload.RawSize(run.Input)}
 	if run.ParentRunID != nil {
 		d["parent_run_id"] = run.ParentRunID.String()
 	}
@@ -450,10 +462,11 @@ func (e *Engine) addSignal(ctx context.Context, tx *store.Tx, run *store.RunRow,
 	}
 	if name == api.CancelSignal {
 		var reason string
-		_ = json.Unmarshal(payload, &reason)
+		raw, _ := e.get(ctx, payload)
+		_ = json.Unmarshal(raw, &reason)
 		tx.AddEvent(store.Event{NS: run.NS, RunID: run.RunID, Type: api.EventWorkflowCancelRequested, Details: map[string]any{"reason": reason}})
 	} else {
-		d := map[string]any{"name": name, "payload_bytes": len(payload)}
+		d := map[string]any{"name": name, "payload_bytes": rawSize(payload)}
 		if requestID != "" {
 			d["request_id"] = requestID
 		}
@@ -569,7 +582,7 @@ func (e *Engine) closeRun(ctx context.Context, tx *store.Tx, run *store.RunRow, 
 	}
 	metrics.RunsClosed.WithLabelValues(status).Inc()
 	run.Status = status
-	closed := map[string]any{"result_bytes": len(result)}
+	closed := map[string]any{"result_bytes": payload.RawSize(result)}
 	if failure != nil {
 		closed["error"] = store.ErrDetail(failure)
 	}
