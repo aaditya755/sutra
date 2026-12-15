@@ -1,0 +1,9 @@
+services:
+  postgres:
+    mem_limit: 2600m
+    shm_size: 512m
+    command: [postgres, -c, max_connections=200, -c, shared_buffers=768MB, -c, wal_buffers=32MB, -c, max_wal_size=2GB, -c, checkpoint_timeout=15min, -c, track_io_timing=on, -c, synchronous_commit=on, -c, fsync=on, -c, shared_preload_libraries=pg_stat_statements]
+  server:
+    environment:
+      GOMAXPROCS: "12"
+      SUTRA_DB_MAX_CONNS: "${BENCH_POOL:-32}"

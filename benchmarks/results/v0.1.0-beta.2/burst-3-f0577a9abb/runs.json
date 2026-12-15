@@ -1,0 +1,1276 @@
+[
+  {
+    "completed": 2000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 8.2701025,
+    "p95": 10.93847915,
+    "p99": 11.02965346,
+    "p999": 11.058240473,
+    "db": 25.0,
+    "wal": 43.0,
+    "duplicates": 0.0,
+    "name": "b000-0-l1",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T09:55:39+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      2000
+    ],
+    "resources": [
+      [
+        "2026-12-14T09:54:55+05:30",
+        298.24,
+        181.23
+      ]
+    ],
+    "history": [
+      "- runs: 2000 started, 2000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 6000 attempts",
+      "- event history: 24000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 76.1808235,
+    "p95": 91.39816939999999,
+    "p99": 95.34716146000001,
+    "p999": 95.806771189,
+    "db": 83.0,
+    "wal": 147.0,
+    "duplicates": 0.0,
+    "name": "b000-1-l2",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T09:57:29+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T09:55:41+05:30",
+        228.32,
+        248.39
+      ],
+      [
+        "2026-12-14T09:56:13+05:30",
+        4.65,
+        330.73
+      ],
+      [
+        "2026-12-14T09:56:46+05:30",
+        447.57,
+        363.21
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 18.0412085,
+    "p95": 39.265498150000006,
+    "p99": 39.33124436,
+    "p999": 39.381597963000004,
+    "db": 113.0,
+    "wal": 109.0,
+    "duplicates": 0.0,
+    "name": "b000-2-l1",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T09:59:06+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T09:57:31+05:30",
+        269.67,
+        326.98
+      ],
+      [
+        "2026-12-14T09:58:03+05:30",
+        467.83,
+        400.09
+      ],
+      [
+        "2026-12-14T09:58:36+05:30",
+        204.17,
+        423.8
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 14.348461,
+    "p95": 19.9896438,
+    "p99": 20.52047321,
+    "p999": 20.528018072000002,
+    "db": 119.0,
+    "wal": 20.0,
+    "duplicates": 0.0,
+    "name": "b000-3-l5",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T09:59:35+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T09:59:09+05:30",
+        185.29,
+        347.5
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 76.888284,
+    "p95": 86.05133335,
+    "p99": 92.72600455999999,
+    "p999": 94.00366817000001,
+    "db": 157.0,
+    "wal": 175.0,
+    "duplicates": 0.0,
+    "name": "b000-4-l2",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:01:25+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T09:59:38+05:30",
+        170.76,
+        357.97
+      ],
+      [
+        "2026-12-14T10:00:11+05:30",
+        1.2,
+        445.99
+      ],
+      [
+        "2026-12-14T10:00:42+05:30",
+        470.36,
+        471.96
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 81.395331,
+    "p95": 97.60045555,
+    "p99": 99.43534303999999,
+    "p999": 101.088873221,
+    "db": 68.0,
+    "wal": 153.0,
+    "duplicates": 0.0,
+    "name": "b001-0-l2",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:03:27+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:01:39+05:30",
+        13.79,
+        91.95
+      ],
+      [
+        "2026-12-14T10:02:11+05:30",
+        9.89,
+        343.18
+      ],
+      [
+        "2026-12-14T10:02:44+05:30",
+        436.45,
+        429.35
+      ],
+      [
+        "2026-12-14T10:03:16+05:30",
+        841.72,
+        452.88
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 4.386541,
+    "p95": 9.774759399999999,
+    "p99": 9.84134908,
+    "p999": 9.874682966,
+    "db": 99.0,
+    "wal": 119.0,
+    "duplicates": 0.0,
+    "name": "b001-1-l1",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:05:27+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:03:30+05:30",
+        6.97,
+        303.32
+      ],
+      [
+        "2026-12-14T10:04:02+05:30",
+        478.54,
+        414.0
+      ],
+      [
+        "2026-12-14T10:04:34+05:30",
+        210.45,
+        451.01
+      ],
+      [
+        "2026-12-14T10:05:06+05:30",
+        281.29,
+        472.93
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 14.621219499999999,
+    "p95": 20.410171549999998,
+    "p99": 20.789425689999998,
+    "p999": 20.802649147,
+    "db": 106.0,
+    "wal": 19.0,
+    "duplicates": 0.0,
+    "name": "b001-2-l5",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T10:05:55+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T10:05:30+05:30",
+        6.3,
+        329.21
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 88.9615395,
+    "p95": 103.9306891,
+    "p99": 107.45375433,
+    "p999": 107.868866206,
+    "db": 148.0,
+    "wal": 186.0,
+    "duplicates": 0.0,
+    "name": "b001-3-l2",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:07:56+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:05:58+05:30",
+        6.77,
+        336.92
+      ],
+      [
+        "2026-12-14T10:06:31+05:30",
+        6.23,
+        479.6
+      ],
+      [
+        "2026-12-14T10:07:03+05:30",
+        502.31,
+        537.52
+      ],
+      [
+        "2026-12-14T10:07:35+05:30",
+        430.93,
+        549.24
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 80.3526385,
+    "p95": 96.8000378,
+    "p99": 100.05710902000001,
+    "p999": 100.98096309600001,
+    "db": 69.0,
+    "wal": 147.0,
+    "duplicates": 0.0,
+    "name": "b002-0-l2",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:09:58+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:08:10+05:30",
+        539.79,
+        184.97
+      ],
+      [
+        "2026-12-14T10:08:43+05:30",
+        9.87,
+        254.01
+      ],
+      [
+        "2026-12-14T10:09:15+05:30",
+        476.45,
+        297.28
+      ],
+      [
+        "2026-12-14T10:09:48+05:30",
+        697.43,
+        315.24
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 90.835509,
+    "p95": 103.5938094,
+    "p99": 104.1764745,
+    "p999": 104.366114836,
+    "db": 98.0,
+    "wal": 109.0,
+    "duplicates": 0.0,
+    "name": "b002-1-l1",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:12:22+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:10:01+05:30",
+        456.95,
+        293.66
+      ],
+      [
+        "2026-12-14T10:10:34+05:30",
+        239.43,
+        344.0
+      ],
+      [
+        "2026-12-14T10:11:06+05:30",
+        212.38,
+        348.83
+      ],
+      [
+        "2026-12-14T10:11:39+05:30",
+        228.83,
+        355.71
+      ],
+      [
+        "2026-12-14T10:12:11+05:30",
+        269.85,
+        361.02
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 13.719193,
+    "p95": 19.58672975,
+    "p99": 19.93788114,
+    "p999": 19.942336968,
+    "db": 105.0,
+    "wal": 21.0,
+    "duplicates": 0.0,
+    "name": "b002-2-l5",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T10:12:50+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T10:12:24+05:30",
+        128.05,
+        323.72
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 78.52685600000001,
+    "p95": 89.37187485,
+    "p99": 92.62694437,
+    "p999": 94.357139731,
+    "db": 145.0,
+    "wal": 172.0,
+    "duplicates": 0.0,
+    "name": "b002-3-l2",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:14:40+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:12:52+05:30",
+        357.56,
+        345.28
+      ],
+      [
+        "2026-12-14T10:13:24+05:30",
+        1.64,
+        393.24
+      ],
+      [
+        "2026-12-14T10:13:57+05:30",
+        469.49,
+        410.25
+      ],
+      [
+        "2026-12-14T10:14:29+05:30",
+        711.66,
+        423.82
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 79.47195400000001,
+    "p95": 94.19047625,
+    "p99": 96.92447976,
+    "p999": 98.75994442000001,
+    "db": 68.0,
+    "wal": 147.0,
+    "duplicates": 0.0,
+    "name": "b003-0-l2",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:16:43+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:14:55+05:30",
+        486.2,
+        175.56
+      ],
+      [
+        "2026-12-14T10:15:28+05:30",
+        10.17,
+        288.63
+      ],
+      [
+        "2026-12-14T10:16:01+05:30",
+        476.79,
+        341.12
+      ],
+      [
+        "2026-12-14T10:16:32+05:30",
+        795.53,
+        359.95
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 21.076752499999998,
+    "p95": 46.01633205,
+    "p99": 46.13729865,
+    "p999": 46.222038925,
+    "db": 100.0,
+    "wal": 113.0,
+    "duplicates": 0.0,
+    "name": "b003-1-l1",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:18:44+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:16:46+05:30",
+        353.89,
+        289.78
+      ],
+      [
+        "2026-12-14T10:17:19+05:30",
+        494.07,
+        368.58
+      ],
+      [
+        "2026-12-14T10:17:52+05:30",
+        498.63,
+        395.06
+      ],
+      [
+        "2026-12-14T10:18:23+05:30",
+        244.28,
+        403.7
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 16.1718695,
+    "p95": 22.4155397,
+    "p99": 23.1212868,
+    "p999": 23.133984495,
+    "db": 106.0,
+    "wal": 20.0,
+    "duplicates": 0.0,
+    "name": "b003-2-l5",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T10:19:13+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T10:18:47+05:30",
+        98.43,
+        321.8
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 82.88315750000001,
+    "p95": 98.8942334,
+    "p99": 101.30959840999999,
+    "p999": 102.55627678600001,
+    "db": 148.0,
+    "wal": 178.0,
+    "duplicates": 0.0,
+    "name": "b003-3-l2",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:21:04+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:19:16+05:30",
+        269.64,
+        334.42
+      ],
+      [
+        "2026-12-14T10:19:49+05:30",
+        7.34,
+        422.89
+      ],
+      [
+        "2026-12-14T10:20:22+05:30",
+        498.21,
+        436.97
+      ],
+      [
+        "2026-12-14T10:20:54+05:30",
+        759.2,
+        454.11
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 82.494772,
+    "p95": 99.6639172,
+    "p99": 102.49486783,
+    "p999": 103.358048829,
+    "db": 68.0,
+    "wal": 154.0,
+    "duplicates": 0.0,
+    "name": "b004-0-l2",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:23:08+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:21:20+05:30",
+        12.54,
+        92.24
+      ],
+      [
+        "2026-12-14T10:21:52+05:30",
+        10.34,
+        343.7
+      ],
+      [
+        "2026-12-14T10:22:25+05:30",
+        441.88,
+        429.0
+      ],
+      [
+        "2026-12-14T10:22:57+05:30",
+        811.21,
+        451.24
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 4.671291500000001,
+    "p95": 9.90963965,
+    "p99": 10.01373798,
+    "p999": 10.058088403000001,
+    "db": 100.0,
+    "wal": 123.0,
+    "duplicates": 0.0,
+    "name": "b004-1-l1",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:25:18+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:23:11+05:30",
+        7.4,
+        304.3
+      ],
+      [
+        "2026-12-14T10:23:43+05:30",
+        461.33,
+        415.49
+      ],
+      [
+        "2026-12-14T10:24:15+05:30",
+        271.89,
+        464.36
+      ],
+      [
+        "2026-12-14T10:24:47+05:30",
+        202.8,
+        487.17
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 14.8083145,
+    "p95": 20.647251999999998,
+    "p99": 21.094073289999997,
+    "p999": 21.100148812,
+    "db": 103.0,
+    "wal": 20.0,
+    "duplicates": 0.0,
+    "name": "b004-2-l5",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T10:25:47+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T10:25:21+05:30",
+        15.66,
+        346.74
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 88.9242165,
+    "p95": 98.2549607,
+    "p99": 101.57616643,
+    "p999": 103.75776442600001,
+    "db": 145.0,
+    "wal": 183.0,
+    "duplicates": 0.0,
+    "name": "b004-3-l2",
+    "workers": 8,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:27:48+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:25:50+05:30",
+        6.35,
+        342.88
+      ],
+      [
+        "2026-12-14T10:26:22+05:30",
+        926.18,
+        477.39
+      ],
+      [
+        "2026-12-14T10:26:55+05:30",
+        461.93,
+        525.67
+      ],
+      [
+        "2026-12-14T10:27:27+05:30",
+        470.43,
+        539.36
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 78.49185800000001,
+    "p95": 91.74011125,
+    "p99": 93.11169083,
+    "p999": 94.69745173100004,
+    "db": 68.0,
+    "wal": 148.0,
+    "duplicates": 0.0,
+    "name": "b005-0-l2",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:29:50+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:28:02+05:30",
+        496.11,
+        188.85
+      ],
+      [
+        "2026-12-14T10:28:35+05:30",
+        6.68,
+        256.41
+      ],
+      [
+        "2026-12-14T10:29:07+05:30",
+        460.51,
+        297.17
+      ],
+      [
+        "2026-12-14T10:29:40+05:30",
+        709.91,
+        314.94
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 58.797164,
+    "p95": 67.06085979999999,
+    "p99": 67.70164416,
+    "p999": 67.855422343,
+    "db": 98.0,
+    "wal": 109.0,
+    "duplicates": 0.0,
+    "name": "b005-1-l1",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:31:41+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:29:53+05:30",
+        402.98,
+        294.86
+      ],
+      [
+        "2026-12-14T10:30:25+05:30",
+        466.64,
+        347.66
+      ],
+      [
+        "2026-12-14T10:30:58+05:30",
+        230.28,
+        356.53
+      ],
+      [
+        "2026-12-14T10:31:30+05:30",
+        21.14,
+        355.51
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 200.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 14.8788055,
+    "p95": 21.56832605,
+    "p99": 21.93977184,
+    "p999": 21.974544069,
+    "db": 105.0,
+    "wal": 19.0,
+    "duplicates": 0.0,
+    "name": "b005-2-l5",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L5",
+    "finished": "2026-12-14T10:32:09+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [],
+    "resources": [
+      [
+        "2026-12-14T10:31:43+05:30",
+        174.55,
+        326.94
+      ]
+    ],
+    "history": [],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 75.0964365,
+    "p95": 93.7777637,
+    "p99": 95.14487813,
+    "p999": 96.24272976799999,
+    "db": 147.0,
+    "wal": 177.0,
+    "duplicates": 0.0,
+    "name": "b005-3-l2",
+    "workers": 2,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:34:00+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:32:12+05:30",
+        625.86,
+        344.34
+      ],
+      [
+        "2026-12-14T10:32:44+05:30",
+        1.95,
+        389.91
+      ],
+      [
+        "2026-12-14T10:33:17+05:30",
+        468.43,
+        408.98
+      ],
+      [
+        "2026-12-14T10:33:49+05:30",
+        214.17,
+        419.12
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 10000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 80.222347,
+    "p95": 95.13928779999999,
+    "p99": 97.30203574999999,
+    "p999": 99.25805168900001,
+    "db": 68.0,
+    "wal": 147.0,
+    "duplicates": 0.0,
+    "name": "b006-0-l2",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L2",
+    "finished": "2026-12-14T10:36:03+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-timers",
+      10000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:34:15+05:30",
+        372.61,
+        187.69
+      ],
+      [
+        "2026-12-14T10:34:48+05:30",
+        1.26,
+        287.68
+      ],
+      [
+        "2026-12-14T10:35:20+05:30",
+        524.52,
+        339.84
+      ],
+      [
+        "2026-12-14T10:35:53+05:30",
+        778.44,
+        358.51
+      ]
+    ],
+    "history": [
+      "- runs: 10000 started, 10000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 10000 attempts",
+      "- event history: 90000 events (9.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  },
+  {
+    "completed": 5000.0,
+    "open": 0.0,
+    "other": 0.0,
+    "p50": 20.5476615,
+    "p95": 43.0893092,
+    "p99": 43.23215861,
+    "p999": 43.260652224,
+    "db": 100.0,
+    "wal": 111.0,
+    "duplicates": 0.0,
+    "name": "b006-1-l1",
+    "workers": 4,
+    "exit": 0,
+    "steps": [],
+    "scenario": "L1",
+    "finished": "2026-12-14T10:37:54+05:30",
+    "restart": null,
+    "restart_return_s": null,
+    "params": [
+      "-n",
+      5000
+    ],
+    "resources": [
+      [
+        "2026-12-14T10:36:06+05:30",
+        172.9,
+        284.34
+      ],
+      [
+        "2026-12-14T10:36:39+05:30",
+        465.48,
+        385.6
+      ],
+      [
+        "2026-12-14T10:37:12+05:30",
+        214.79,
+        397.32
+      ],
+      [
+        "2026-12-14T10:37:43+05:30",
+        284.15,
+        404.77
+      ]
+    ],
+    "history": [
+      "- runs: 5000 started, 5000 completed, 0 failed, **0 stuck**, **0 lost**",
+      "- activity steps re-run (attempt > 1): 0 of 15000 attempts",
+      "- event history: 60000 events (12.0 per run); runs with wrong start events **0**, wrong close events **0**; activity steps with wrong events **0**"
+    ],
+    "peak_target": 0,
+    "accepted_missing": null
+  }
+]

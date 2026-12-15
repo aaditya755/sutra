@@ -167,6 +167,19 @@ flowchart LR
 
 Sutra targets Go teams operating a single cluster. It has no built-in cross-region replication. Temporal histories and workers require a migration plan. See [moving from Temporal](docs/guides/moving-from-temporal.md).
 
+## Performance and recovery
+
+On one Ryzen 5 laptop running Docker Desktop, Sutra beta.2 completed **5,352,650 workflows** across 679 recorded test phases. The total combines separate runs with fresh databases. For sizing, start with the paced tests.
+
+| Test | Result |
+|---|---|
+| Three activities per workflow | 24 workflows/s in two 30-minute windows, 86,400 completions |
+| 45-second load steps | p99 rose from 86 ms at 30/s to 3.07 s at an offered 40/s, which missed the target |
+| Server and PostgreSQL restarts | 4,000 workflows completed in each trial, with activity retries |
+| Waiting workflows | 100,000 timers parked on one database. The 100/s throughput probe failed |
+
+The planned 48-hour run ended early. [Read the results and limitations](benchmarks/results/v0.1.0-beta.2/report.md) or [reproduce the tests](benchmarks/README.md).
+
 ## Operate and contribute
 
 - **Deploy** with the [Linux or Kubernetes guide](docs/guides/self-hosting.md) and [Helm chart](deploy/helm/sutra). Provide a dedicated database, private credentials and TLS.

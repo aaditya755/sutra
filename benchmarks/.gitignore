@@ -1,0 +1,10 @@
+__pycache__/
+*.tmp
+
+/local/
+/results/**/burst-*/README.md
+/results/**/large-*/README.md
+/results/**/endurance/*.md
+/results/**/burst-1-962169d50f/
+/results/**/burst-2-be499eb00d/
+/results/**/burst-3-e172ff7bd3/

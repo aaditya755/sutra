@@ -1,0 +1,13 @@
+services:
+  postgres:
+    mem_limit: 2100m
+    shm_size: 256m
+    command: [postgres, -c, max_connections=200, -c, shared_buffers=256MB, -c, track_io_timing=on, -c, synchronous_commit=on, -c, shared_preload_libraries=pg_stat_statements]
+    logging: &limits
+      options: {max-size: 12m, max-file: "2"}
+  server:
+    ports: !reset []
+    mem_limit: 1100m
+    environment:
+      GOMEMLIMIT: 780MiB
+    logging: *limits
