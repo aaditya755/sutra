@@ -1,8 +1,8 @@
 # Database (Postgres)
 
-Postgres is the only place Sutra keeps state. Every change happens in one transaction. The schema is in `migrations/0001_init.sql`. Almost all SQL lives in `internal/store/`. The one exception is the `LISTEN` connection in `internal/matcher/`, which wakes waiting workers.
+Postgres is the only place Sutra keeps state. Every change happens in one transaction. The numbered SQL files in `migrations/` define the schema. Almost all SQL lives in `internal/store/`. The one exception is the `LISTEN` connection in `internal/matcher/`, which wakes waiting workers.
 
-Phase 1 made four tables. Phase 2 adds two more (`concurrency_groups` and `queues`) and new columns on `runs`, `steps` and `signals`. Phase 3 adds four more (`namespaces`, `api_keys`, `schedules`, `archived_runs`) and a `schedule_id` column on `runs`. The migration files are `migrations/0001_init.sql`, `migrations/0002_phase2.sql` and `migrations/0003_phase3.sql`. A table named `schema_migrations` is made by the migration runner.
+Phase 1 made four tables. Phase 2 adds two more (`concurrency_groups` and `queues`) and new columns on `runs`, `steps` and `signals`. Phase 3 adds four more (`namespaces`, `api_keys`, `schedules`, `archived_runs`) and a `schedule_id` column on `runs`. Later migrations add namespace identity (`0023`), usage identity (`0024`) and metadata timestamps (`0025`). A table named `schema_migrations` is made by the migration runner.
 
 ## Locking rule
 
@@ -160,12 +160,14 @@ Limits for concurrency groups. A run with a `concurrency_key` counts against its
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint | Namespace ID |
+| `created_at` | timestamptz, optional | Creation time if known |
 | `ns` | text | Namespace |
 | `key` | text | The group key, for example `batch:acme` |
 | `max_running` | int | Max runs of the group in `RUNNING` at once. 0 or more. |
 | `updated_at` | timestamptz | When the limit last changed |
 
-Primary key: `(ns, key)`.
+Primary key: `(namespace_id, key)`. The pair `(ns, key)` remains unique.
 
 ## `queues`
 
@@ -173,6 +175,8 @@ Limits for activity tasks on a queue. A queue with no row has no limits.
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint | Namespace ID |
+| `created_at` | timestamptz, optional | Creation time if known |
 | `ns` | text | Namespace |
 | `name` | text | Queue name |
 | `max_running` | int, optional | Max activity tasks leased at once. Null means no limit. |
@@ -183,7 +187,7 @@ Limits for activity tasks on a queue. A queue with no row has no limits.
 | `paused` | boolean | `true` stops new activity starts on this queue |
 | `updated_at` | timestamptz | When the limits last changed |
 
-Primary key: `(ns, name)`.
+Primary key: `(namespace_id, name)`. The pair `(ns, name)` remains unique.
 
 ## `namespaces`
 
@@ -191,10 +195,11 @@ One row per namespace. Made on first use, or by the migration for namespaces tha
 
 | Column | Type | Meaning |
 |---|---|---|
-| `name` | text, primary key | Namespace name, for example `billing` |
+| `id` | bigint, primary key | Generated identity. Use it for internal joins. |
+| `name` | text, unique | Stable namespace name, for example `billing` |
 | `retention_days` | int | Days a closed run stays in Postgres before it is archived. Default 30. Must be 1 or more. |
 | `created_at` | timestamptz | When it was made |
-| `updated_at` | timestamptz | When retention last changed |
+| `updated_at` | timestamptz | Last configuration or deletion update |
 
 The migration also adds a row named `default`.
 
@@ -204,8 +209,10 @@ API keys. Only a SHA-256 hash of each key is stored. The key itself is shown onc
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint, optional | NULL for global keys only |
+| `updated_at` | timestamptz | Latest known update |
 | `id` | uuid, primary key | Key ID, used to revoke it |
-| `ns` | text | Namespace. `*` means every namespace (super admin). |
+| `ns` | text | Namespace name. A global admin key uses `*`. |
 | `name` | text | A label, for example `invoice-service` |
 | `role` | text | `admin`, `client` or `worker` |
 | `prefix` | text | The first characters of the key, so people can recognise it in lists |
@@ -222,7 +229,8 @@ One row per schedule. The scheduler reads the rows that are due.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `ns`, `id` | text | Primary key together. `id` is the schedule ID. |
+| `ns`, `id` | text | Namespace name and schedule ID. The pair remains unique. |
+| `namespace_id` | bigint | Primary key together with `id`. |
 | `spec` | jsonb | Cron or interval, timezone, jitter, start and end times |
 | `overlap` | text | `SKIP` (default), `BUFFER_ONE`, `ALLOW_ALL`, `CANCEL_OTHER` or `TERMINATE_OTHER` |
 | `catchup_ms` | bigint | Catch-up window in milliseconds. Default 1 hour. |
@@ -287,12 +295,13 @@ Daily usage counts per namespace. Added by `0008_events_usage.sql`. Each server 
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint | Namespace ID |
 | `ns` | text | Namespace |
 | `day` | date | The UTC day the counts belong to |
 | `metric` | text | Metric name, for example `activity_attempts` |
 | `value` | bigint | Count for that day. Default 0. |
 
-Primary key: `(ns, day, metric)`. Rows are deleted when the namespace is deleted.
+Primary key: `(namespace_id, day, metric)` after migration 0024; `(ns, day, metric)` remains a unique compatibility key. Rows are deleted when the namespace is deleted.
 
 ## `namespace_storage`
 
@@ -300,7 +309,8 @@ The latest storage measurement per namespace. Added by `0008_events_usage.sql`. 
 
 | Column | Type | Meaning |
 |---|---|---|
-| `ns` | text, primary key | Namespace |
+| `ns` | text, unique | Namespace name |
+| `namespace_id` | bigint, primary key | Namespace ID |
 | `measured_at` | timestamptz | When this measurement was made |
 | `open_runs` | bigint | Runs that are still open |
 | `closed_runs` | bigint | Closed runs still in Postgres (not archived yet) |
@@ -336,6 +346,8 @@ New table `schedule_backfills`: one row per backfill.
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint | Namespace ID |
+| `updated_at` | timestamptz | Latest known update |
 | `id` | uuid, primary key | The backfill ID |
 | `ns`, `schedule_id` | text | The namespace and schedule |
 | `start_at`, `end_at` | timestamptz | The range. Both included. |
@@ -384,6 +396,8 @@ New table `bulk_operations`: one row per bulk cancel, terminate or signal.
 
 | Column | Type | Meaning |
 |---|---|---|
+| `namespace_id` | bigint | Namespace ID |
+| `updated_at` | timestamptz | Latest known update |
 | `id` | uuid, primary key | The operation ID |
 | `ns` | text | Namespace |
 | `action` | text | `cancel`, `terminate` or `signal` |
@@ -505,6 +519,25 @@ Primary key: `(src, key)`.
 | `scan_started_at` | timestamptz | When the current listing started |
 | `last_full_scan_at` | timestamptz | When a full listing last finished |
 | `updated_at` | timestamptz | Last change |
+
+## Namespace identity and metadata
+
+The SDK still accepts names such as `billing`. Namespace names and IDs are immutable because request hashes, locks and archive paths still use names. Keep using the same name when retrying requests. Execution rows, task leases and event history are unchanged.
+
+Migration 0023 gives queues, concurrency groups, schedules, API keys, bulk operations, schedule backfills and storage measurements a numeric namespace ID. It registers names found only in those tables with default settings. Review these names before upgrading. Global API keys keep a NULL ID. An insert trigger handles older clients that supply only `ns`. A composite foreign key prevents a mismatched ID and name. For example, join `namespace_storage s` to `namespaces n` on `s.namespace_id = n.id`. Old and new writers use the same name-based conflict targets to avoid races during upgrades. Keeping both unique indexes takes extra space.
+
+Migration 0024 applies the same key scheme to daily usage. Usage reporting skips absent or deleting namespaces. Before upgrading, check for metrics without an owner.
+
+```sql
+SELECT DISTINCT u.ns FROM usage_daily u
+WHERE NOT EXISTS (SELECT FROM namespaces n WHERE n.name = u.ns);
+```
+
+If any unowned rows remain after 0023, 0024 rolls back. Earlier migrations stay applied. Verify ownership before restoring a missing namespace or correcting the source data, then rerun the migrator. Do not create a namespace solely to silence this check.
+
+Migration 0025 leaves unknown creation times NULL for existing queues and groups. New records default to database time. For API keys, bulk operations and schedule backfills, the initial update time comes from the latest recorded lifecycle timestamp. Subsequent metadata updates use the database clock. Queue token debits leave the configuration timestamp alone.
+
+**Deployment.** Test a restored backup, check free disk space for rebuilt indexes and WAL, and schedule a maintenance window. Drain writers and run `sutra migrate` before starting the new servers. These migrations hold exclusive locks during backfills and index builds. The lock timeout only bounds the wait to acquire a lock. Large usage tables can take significant time. Verify counts, key scopes, a retried start and a storage reading before resuming traffic. For a binary rollback, keep the migrated schema and use the previous name-based writers. Rehearse a restore separately if you need to revert the schema.
 
 ## `schema_migrations`
 

@@ -33,7 +33,7 @@ func (db *DB) NamespaceLimits(ctx context.Context, ns string) (*LimitsSnapshot, 
 	var storage *int64
 	err := db.Pool.QueryRow(ctx, `SELECT n.max_start_rate, n.start_burst, n.max_open_runs, n.max_storage_bytes,
 		s.active_bytes + s.retained_bytes, s.measured_at
-		FROM namespaces n LEFT JOIN namespace_storage s ON s.ns = n.name WHERE n.name = $1`, ns).Scan(
+		FROM namespaces n LEFT JOIN namespace_storage s ON s.namespace_id = n.id WHERE n.name = $1`, ns).Scan(
 		&s.Limits.MaxStartRate, &s.Limits.StartBurst, &s.Limits.MaxOpenRuns, &s.Limits.MaxStorageBytes, &storage, &s.StorageMeasuredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &s, nil
@@ -167,7 +167,7 @@ func (db *DB) takeStartTokens(ctx context.Context, ns string, want int, again bo
 // StartsRejectedToday reads today's 429 counts by code (usage metrics).
 func (db *DB) StartsRejectedToday(ctx context.Context, ns string) (map[string]int64, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT metric, value FROM usage_daily
-		WHERE ns = $1 AND day = (now() AT TIME ZONE 'UTC')::date AND metric LIKE $2`, ns, api.UsageStartsRejectedPrefix+"%")
+		WHERE namespace_id = (SELECT id FROM namespaces WHERE name = $1) AND day = (now() AT TIME ZONE 'UTC')::date AND metric LIKE $2`, ns, api.UsageStartsRejectedPrefix+"%")
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ type LimitGauge struct {
 func (db *DB) LimitGauges(ctx context.Context) ([]LimitGauge, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT n.name, n.max_start_rate, n.start_burst, n.max_open_runs, n.max_storage_bytes,
 		coalesce((SELECT sum(c.n) FROM namespace_open_runs c WHERE c.ns = n.name), 0)::bigint,
-		(SELECT s.active_bytes + s.retained_bytes FROM namespace_storage s WHERE s.ns = n.name)
+		(SELECT s.active_bytes + s.retained_bytes FROM namespace_storage s WHERE s.namespace_id = n.id)
 		FROM namespaces n WHERE n.deleted_at IS NULL
 		AND (n.max_start_rate IS NOT NULL OR n.max_open_runs IS NOT NULL OR n.max_storage_bytes IS NOT NULL
 			OR EXISTS (SELECT 1 FROM namespace_open_runs c WHERE c.ns = n.name AND c.n <> 0))`)

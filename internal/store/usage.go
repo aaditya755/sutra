@@ -76,6 +76,8 @@ func (u *UsageCounter) Pending() int64 {
 	return n
 }
 
+// Keep the same ON CONFLICT targets as legacy writers. Mixing name and ID
+// arbiters during rollout can race on the other unique index.
 // FlushUsage adds the collected counts to usage_daily in one statement. On failure
 // the counts are kept for the next try. Counts for deleted namespaces are dropped.
 func (db *DB) FlushUsage(ctx context.Context) (int, error) {
@@ -90,9 +92,10 @@ func (db *DB) FlushUsage(ctx context.Context) (int, error) {
 	for k, v := range m {
 		nss, days, metrics, values = append(nss, k.ns), append(days, k.day), append(metrics, k.metric), append(values, v)
 	}
-	_, err := db.Pool.Exec(ctx, `INSERT INTO usage_daily (ns, day, metric, value)
-		SELECT x.ns, x.day::date, x.metric, x.value FROM unnest($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(ns, day, metric, value)
-		WHERE NOT EXISTS (SELECT 1 FROM namespaces n WHERE n.name = x.ns AND (n.deleted_at IS NOT NULL OR n.deleting_at IS NOT NULL))
+	_, err := db.Pool.Exec(ctx, `INSERT INTO usage_daily (ns, day, metric, value, namespace_id)
+		SELECT x.ns, x.day::date, x.metric, x.value, n.id FROM unnest($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(ns, day, metric, value)
+		JOIN namespaces n ON n.name = x.ns
+		WHERE n.deleted_at IS NULL AND n.deleting_at IS NULL
 		ORDER BY 1, 2, 3
 		ON CONFLICT (ns, day, metric) DO UPDATE SET value = usage_daily.value + EXCLUDED.value`, nss, days, metrics, values)
 	if err != nil {
@@ -183,13 +186,14 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 	}
 
 	return db.InTx(ctx, func(t *Tx) error {
-		names, err := t.tx.Query(ctx, `SELECT n.name, s.measured_at, coalesce(s.active_bytes, 0), coalesce(s.retained_bytes, 0), now()
-			FROM namespaces n LEFT JOIN namespace_storage s ON s.ns = n.name
+		names, err := t.tx.Query(ctx, `SELECT n.name, n.id, s.measured_at, coalesce(s.active_bytes, 0), coalesce(s.retained_bytes, 0), now()
+			FROM namespaces n LEFT JOIN namespace_storage s ON s.namespace_id = n.id
 			WHERE n.deleting_at IS NULL AND n.deleted_at IS NULL`)
 		if err != nil {
 			return err
 		}
 		type prev struct {
+			id               int64
 			at               *time.Time
 			active, retained int64
 			now              time.Time
@@ -198,7 +202,7 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 		for names.Next() {
 			var ns string
 			var p prev
-			if err := names.Scan(&ns, &p.at, &p.active, &p.retained, &p.now); err != nil {
+			if err := names.Scan(&ns, &p.id, &p.at, &p.active, &p.retained, &p.now); err != nil {
 				names.Close()
 				return err
 			}
@@ -213,12 +217,12 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 			if a == nil {
 				a = &acc{}
 			}
-			if _, err := t.tx.Exec(ctx, `INSERT INTO namespace_storage (ns, measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events)
-				VALUES ($1, now(), $2, $3, $4, $5, $6)
+			if _, err := t.tx.Exec(ctx, `INSERT INTO namespace_storage (ns, measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events, namespace_id)
+				VALUES ($1, now(), $2, $3, $4, $5, $6, $7)
 				ON CONFLICT (ns) DO UPDATE SET measured_at = EXCLUDED.measured_at, open_runs = EXCLUDED.open_runs,
 					closed_runs = EXCLUDED.closed_runs, active_bytes = EXCLUDED.active_bytes,
 					retained_bytes = EXCLUDED.retained_bytes, events = EXCLUDED.events`,
-				ns, a.openRuns, a.closedRuns, a.active, a.retained, a.events); err != nil {
+				ns, a.openRuns, a.closedRuns, a.active, a.retained, a.events, p.id); err != nil {
 				return err
 			}
 			// Storage over time: the average of the last and this measurement, times the
@@ -238,7 +242,7 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 // ReadUsage reads daily usage for [from, to] (inclusive, UTC dates) and the latest storage numbers.
 func (db *DB) ReadUsage(ctx context.Context, ns string, from, to time.Time) ([]api.UsageDay, *api.StorageUsage, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), metric, value FROM usage_daily
-		WHERE ns = $1 AND day BETWEEN $2::date AND $3::date ORDER BY day, metric`, ns, from.Format(time.DateOnly), to.Format(time.DateOnly))
+		WHERE namespace_id = (SELECT id FROM namespaces WHERE name = $1) AND day BETWEEN $2::date AND $3::date ORDER BY day, metric`, ns, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -274,7 +278,7 @@ func (db *DB) ReadUsage(ctx context.Context, ns string, from, to time.Time) ([]a
 	}
 	var st api.StorageUsage
 	err = db.Pool.QueryRow(ctx, `SELECT measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events
-		FROM namespace_storage WHERE ns = $1`, ns).Scan(&st.MeasuredAt, &st.OpenRuns, &st.ClosedRuns, &st.ActiveBytes, &st.RetainedBytes, &st.Events)
+		FROM namespace_storage WHERE namespace_id = (SELECT id FROM namespaces WHERE name = $1)`, ns).Scan(&st.MeasuredAt, &st.OpenRuns, &st.ClosedRuns, &st.ActiveBytes, &st.RetainedBytes, &st.Events)
 	if err == pgx.ErrNoRows {
 		return days, nil, nil
 	}
