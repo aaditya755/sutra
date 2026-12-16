@@ -334,7 +334,7 @@ Includes: futures and `Select`, signal channels, `Sleep`/`NewTimer`, `ExecuteChi
 | Worker deploy (rolling restart) | SDK stops polling, finishes short tasks, releases long activities | Picked up by new pods in seconds |
 | A server replica dies | Load balancer sends calls to the others; SDK retries | No effect |
 | All server replicas down | Workers keep running current activities, buffer results and retry | Resumes when server is back; nothing lost |
-| Postgres failover (Cloud SQL HA) | ~1 min of errors; server and SDK retry with backoff | Resumes; committed state is safe |
+| Postgres failover (Cloud SQL HA) | Errors until the standby takes over (estimated ~1 min, not yet tested); server and SDK retry with backoff | Resumes; committed state is safe with synchronous replication. See [production database](guides/self-hosting.md#production-database) |
 | Disaster / bad data | Cloud SQL point-in-time restore | Restore to any second |
 | Code change breaks replay | Run goes **BLOCKED** (not FAILED) + alert | Deploy a fix, run resumes |
 | Duplicate start / signal / API call | Workflow ID uniqueness + idempotent APIs | One effect |

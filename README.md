@@ -50,7 +50,7 @@ Sutra records the result of the charge in PostgreSQL. When the new worker replay
 Your Go application runs the workers. One Sutra binary serves the API and web console. You can run the whole example locally with Docker.
 
 > [!NOTE]
-> **Public beta** · Keep the server and SDK on matching versions. Test replay, recovery and capacity with your workload before running critical jobs. [Compatibility policy](docs/guides/upgrades.md)
+> **Public beta** · Keep the server and SDK on matching versions. Test replay, recovery and capacity with your workload before running critical jobs. Use a [highly available PostgreSQL](docs/guides/self-hosting.md#production-database) in production. [Compatibility policy](docs/guides/upgrades.md)
 
 ## Run your first workflow
 
@@ -166,6 +166,7 @@ flowchart LR
 | [Journal replay](docs/concepts/workflows-and-journal.md) | Keep commands deterministic. Use version markers and test existing histories before changing workflow logic. |
 | [Leases and recovery](docs/concepts/queues-workers-leases.md) | An expired task can be reassigned. Late completions are fenced. External effects can repeat, so use idempotency keys. |
 | [Sticky workers](docs/concepts/sticky-workers.md) | Optional in-memory state reduces replay work. Worker loss or eviction can require full replay. |
+| [Database availability](docs/guides/self-hosting.md#production-database) | Workflows stop while PostgreSQL is down. In production, use a highly available PostgreSQL with synchronous replication, backups and a tested failover. |
 | [Storage](docs/concepts/payloads-and-gcs.md) | PostgreSQL-only mode keeps payloads inline and disables archival. Native offload and archival require GCS. |
 | [Namespace limits](docs/concepts/namespace-limits.md) | Bound resource use and monitor backlog, database connections and disk growth. |
 

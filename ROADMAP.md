@@ -13,6 +13,7 @@ These priorities guide discussion. They carry no promised delivery dates.
 
 - Define the supported PostgreSQL and Go version matrix and the compatibility window for mixed worker versions.
 - Document migration and deprecation procedures with tested rollback boundaries.
+- Test promotion of a PostgreSQL standby under load. Check for lost or stuck runs and publish the measured failover time.
 - Validate backup recovery under sustained load, including external effects and long-lived timers.
 
 ## Under consideration

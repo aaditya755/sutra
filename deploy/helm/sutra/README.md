@@ -2,6 +2,8 @@
 
 This chart creates a Deployment and a ClusterIP Service. Supply an external PostgreSQL database, a reachable server image and an existing Secret. Workers are separate application processes. The chart does not provision a database, TLS endpoint or public ingress.
 
+For production, use a highly available PostgreSQL. More server replicas do not protect you from a database failure. See [production database](../../../docs/guides/self-hosting.md#production-database).
+
 This chart uses the published 0.1.0-beta.2 server image. For the older packaged beta.1 chart, explicitly set image.repository to ghcr.io/debrajrout/sutra.
 
 ## Prepare a namespace

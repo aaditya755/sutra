@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the [production database](guides/self-hosting.md#production-database) setup: a highly available PostgreSQL, synchronous replication, backups, connection rules and a failover test.
+
 - Fix compressed reads above 256 MiB when the configured payload limit permits them. Record original JSON sizes in new workflow history events, including GCS payloads. Migration 0030 adds a nullable size column for bulk signals. Existing events are unchanged.
 
 - Add optional zstd payload compression (`SUTRA_PAYLOAD_COMPRESSION=zstd`, off by default). JSON payloads are stored 30–40% smaller than with Postgres's default compression, inline and in GCS. Deploy this version everywhere before turning it on. See [payload compression](concepts/payloads-and-gcs.md#compression).

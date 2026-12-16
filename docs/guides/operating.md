@@ -4,6 +4,8 @@ See [self-hosting](self-hosting.md) for setup.
 
 ## Database connections
 
+In production, run Sutra on a [highly available PostgreSQL](self-hosting.md#production-database).
+
 The server defaults to 20 primary and 8 namespace-lock connections. The sizing example below assumes a configured primary maximum of 40. A connection is one open line from a pod to the database. The primary pool is `SUTRA_DB_MAX_CONNS`; the lock pool is `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS`.
 
 - With three replicas, reserve up to 144 connections in steady state and 192 with one extra replica during a rollout.

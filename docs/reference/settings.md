@@ -9,7 +9,7 @@ The source of truth is `internal/config/config.go`. `.env.example` shows the sam
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_HTTP_ADDR` | `:7233` | Address the HTTP server listens on |
-| `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=verify-full` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=verify-full`. Use `sslmode=verify-full` or stricter outside local dev. |
+| `SUTRA_DATABASE_URL` | none (**required**) | Postgres connection string. The server will not start without it. Both forms work: `postgres://<user>:<password>@<host>:5432/<db>?sslmode=verify-full` or `host=<host> user=<user> password=<password> dbname=<db> sslmode=verify-full`. Use `sslmode=verify-full` or stricter outside local dev. In production, point it at a [highly available PostgreSQL](../guides/self-hosting.md#production-database). |
 | `SUTRA_DB_MAX_CONNS` | `20` | Max connections in the primary pool, per server process. Guarded writes and deletion use a separate namespace-lock pool. |
 | `SUTRA_DB_NAMESPACE_LOCK_MAX_CONNS` | `8` | Max connections in the separate namespace-lock pool, per server process. It is used by guarded writes and namespace deletion; workflow-task heartbeat renewals use the primary pool without taking a namespace lock. |
 | `SUTRA_STARTUP_DB_WAIT` | `2m` | How long the server keeps retrying the database at start before it exits. Retries wait 1s, 2s, 4s, up to 10s between tries. |
