@@ -6,11 +6,13 @@
 
 **Durable workflows for Go, backed by PostgreSQL.**
 
+An open-source, self-hosted workflow engine with retries, timers, signals, schedules and a web console.
+
 [![CI](https://github.com/debrajrout/sutra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debrajrout/sutra/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/debrajrout/sutra/sdk.svg)](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](docs/README.md) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
+[Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](https://debrajrout.github.io/sutra/) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
 [![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
 
@@ -51,6 +53,12 @@ Your Go application runs the workers. One Sutra binary serves the API and web co
 
 > [!NOTE]
 > **Public beta** · Keep the server and SDK on matching versions. Test replay, recovery and capacity with your workload before running critical jobs. Use a [highly available PostgreSQL](docs/guides/self-hosting.md#production-database) in production. [Compatibility policy](docs/guides/upgrades.md)
+
+## When to use Sutra
+
+Use Sutra for Go processes that have several steps and must finish: order fulfillment, payments with refunds, customer onboarding, document processing or anything that waits for an approval.
+
+Choose another tool if you need several SDK languages, a managed cloud service or only a simple job queue. [Compare Sutra with Temporal, DBOS, Hatchet and River](docs/guides/when-to-use-sutra.md).
 
 ## Run your first workflow
 

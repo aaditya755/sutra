@@ -1,9 +1,15 @@
-// Package sutra is the Go SDK for Sutra: start and signal workflows (Client),
-// and run workflow and activity code (Worker).
+// Package sutra is the Go SDK for Sutra, a self-hosted durable workflow engine backed by PostgreSQL.
+//
+// Use a [Client] to start and signal workflows, and a [Worker] to run workflow
+// and activity code. Sutra records each step, so a workflow resumes after a
+// crash, deploy or restart.
 //
 //	import sutra "github.com/debrajrout/sutra/sdk"
 //
-// Guide: docs/guides/getting-started.md and docs/guides/writing-workflows.md.
+// See [Get started] and [Writing workflows].
+//
+// [Get started]: https://debrajrout.github.io/sutra/guides/getting-started/
+// [Writing workflows]: https://debrajrout.github.io/sutra/guides/writing-workflows/
 package sutra
 
 import (

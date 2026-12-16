@@ -7,7 +7,7 @@ Start with a [local order](guides/getting-started.md). For an existing app, foll
 | I want to… | Read in order |
 | --- | --- |
 | Integrate an application | [Service walkthrough](guides/service-integration.md) → [SDK installation](../sdk/README.md) → [Workflow patterns](guides/writing-workflows.md) |
-| Evaluate the engine | [Architecture](ARCHITECTURE.md) → [Design decisions](decisions/) → [Differences from Temporal](guides/moving-from-temporal.md) |
+| Evaluate the engine | [Architecture](ARCHITECTURE.md) → [Design decisions](decisions/) → [When to use Sutra](guides/when-to-use-sutra.md) → [Differences from Temporal](guides/moving-from-temporal.md) |
 | Build a worker | [Hello example](../examples/hello/main.go) → [Queues and leases](concepts/queues-workers-leases.md) → [Activities](concepts/activities.md) → [Timeouts](concepts/timeouts-and-deadlines.md) |
 | Change a live workflow | [Step journal](concepts/workflows-and-journal.md) → [Version markers](concepts/versioning-and-blocked.md) → [Replay tests](guides/replay-testing.md) → [Upgrade procedure](guides/upgrades.md) |
 | Run a service | [Installation](guides/self-hosting.md) → [Helm](../deploy/helm/sutra/README.md) → [Operations](guides/operating.md) → [Restore drill](guides/restore-runbook.md) |

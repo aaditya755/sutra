@@ -1,6 +1,6 @@
 # Moving from Temporal
 
-This page is for teams that know the Temporal Go SDK. It maps each call to its Sutra version. It also lists the differences that will bite you.
+This page is for teams that know the Temporal Go SDK. It maps each call to its Sutra version. It also lists the differences that will bite you. Still deciding? Read [when to use Sutra](when-to-use-sutra.md).
 
 ## The main differences
 

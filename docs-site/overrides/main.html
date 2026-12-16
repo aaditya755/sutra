@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block extrahead %}
+  {% set title = page.meta.title if page and page.meta and page.meta.title else config.site_name %}
+  {% set description = page.meta.description if page and page.meta and page.meta.description else config.site_description %}
+  {% set image = config.site_url ~ "social-preview.png" %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sutra">
+  <meta property="og:title" content="{{ title | e }}">
+  <meta property="og:description" content="{{ description | e }}">
+  {% if page %}<meta property="og:url" content="{{ page.canonical_url }}">{% endif %}
+  <meta property="og:image" content="{{ image }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Sutra: durable workflows for Go, backed by PostgreSQL">
+  <meta name="twitter:card" content="summary_large_image">
+  {% if page and page.is_homepage %}
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Sutra","description":{{ description | tojson }},"url":{{ config.site_url | tojson }},"codeRepository":{{ config.repo_url | tojson }},"programmingLanguage":"Go","license":"https://www.apache.org/licenses/LICENSE-2.0","image":{{ image | tojson }}}
+  </script>
+  {% endif %}
+{% endblock %}

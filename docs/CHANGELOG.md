@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a [documentation website](https://debrajrout.github.io/sutra/) built from these files, and a guide on [when to use Sutra](guides/when-to-use-sutra.md).
+
 - Document the [production database](guides/self-hosting.md#production-database) setup: a highly available PostgreSQL, synchronous replication, backups, connection rules and a failover test.
 
 - Fix compressed reads above 256 MiB when the configured payload limit permits them. Record original JSON sizes in new workflow history events, including GCS payloads. Migration 0030 adds a nullable size column for bulk signals. Existing events are unchanged.

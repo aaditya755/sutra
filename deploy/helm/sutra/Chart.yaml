@@ -1,5 +1,10 @@
 apiVersion: v2
 name: sutra
-description: Durable workflow server and console for external PostgreSQL
+description: Self-hosted durable workflow engine for Go, with a web console. Requires an external PostgreSQL.
+type: application
+home: https://debrajrout.github.io/sutra/
+icon: https://debrajrout.github.io/sutra/sutra-mark.svg
+sources: [https://github.com/debrajrout/sutra]
+keywords: [workflow-engine, durable-execution, workflow-orchestration, golang, postgresql]
 version: 0.1.0-beta.2
 appVersion: "0.1.0-beta.2"

@@ -34,7 +34,11 @@ ENTRYPOINT ["/hello"]
 
 FROM runtime AS server
 ARG VERSION=dev
-LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.licenses=Apache-2.0
+LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.licenses=Apache-2.0 \
+  org.opencontainers.image.title=Sutra \
+  org.opencontainers.image.description="Self-hosted durable workflow engine for Go, backed by PostgreSQL" \
+  org.opencontainers.image.source=https://github.com/debrajrout/sutra \
+  org.opencontainers.image.documentation=https://debrajrout.github.io/sutra/
 RUN apk add --no-cache ca-certificates wget && adduser -D -u 10001 sutra
 COPY --from=build /out/sutra /usr/local/bin/sutra
 USER sutra

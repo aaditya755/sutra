@@ -1,0 +1,21 @@
+:root, [data-md-color-scheme="default"] {
+  --md-primary-fg-color: #1b1846;
+  --md-primary-fg-color--light: #2c2865;
+  --md-primary-fg-color--dark: #121032;
+  --md-primary-bg-color: #fff;
+  --md-accent-fg-color: #8a5300;
+  --md-typeset-a-color: #3d36a0;
+}
+[data-md-color-scheme="slate"] {
+  --md-hue: 244;
+  --md-primary-fg-color: #1b1846;
+  --md-primary-fg-color--dark: #121032;
+  --md-primary-bg-color: #fff;
+  --md-accent-fg-color: #f5b23c;
+  --md-typeset-a-color: #b3adff;
+}
+.md-typeset h1 { color: var(--md-default-fg-color); font-weight: 700; letter-spacing: -0.02em; }
+.md-typeset h2 { font-weight: 650; }
+.md-typeset img { border-radius: 6px; }
+[data-md-color-scheme="slate"] .md-typeset .md-button { border-color: #b3adff; color: #d9d6ff; }
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary { background: #f5b23c; border-color: #f5b23c; color: #1b1846; }
