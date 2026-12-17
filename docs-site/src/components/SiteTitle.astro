@@ -1,0 +1,26 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const here = Astro.url.pathname;
+const links = [
+  ['Learn', '/guides/how-sutra-works/'],
+  ['Tutorial', '/guides/tutorial/'],
+  ['Recipes', '/guides/recipes/'],
+  ['Reference', '/reference/go-sdk/'],
+];
+---
+<div class="brand">
+  <a href={`${base}/`} class="site-title"><img src={`${base}/sutra-mark.svg`} alt="" width="30" height="30" />Sutra</a>
+  <nav aria-label="Site sections">
+    {links.map(([label, to]) => <a href={base + to} aria-current={here === base + to ? 'page' : undefined}>{label}</a>)}
+  </nav>
+</div>
+<style>
+  .brand, .site-title, nav { display: flex; align-items: center; }
+  .brand { gap: 2rem; }
+  .site-title { gap: 0.6rem; font-size: 1.5rem; font-weight: 700; color: var(--sl-color-white); text-decoration: none; line-height: 1; }
+  nav { display: none; gap: 1.4rem; }
+  nav a { color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.95rem; padding-block: 0.3rem; border-bottom: 2px solid transparent; white-space: nowrap; }
+  nav a:hover { color: var(--sl-color-white); }
+  nav a[aria-current='page'] { color: var(--sl-color-white); border-color: var(--saffron); }
+  @media (min-width: 72rem) { nav { display: flex; } }
+</style>

@@ -1,61 +1,266 @@
 {
-"README.md":["Durable workflow engine for Go and PostgreSQL","Sutra is an open-source, self-hosted durable workflow engine for Go. Workflow state lives in PostgreSQL, so work resumes after crashes, deploys and restarts."],
-"guides/getting-started.md":["Get started: run a durable Go workflow with Docker","Start Sutra with Docker Compose, run a durable order workflow in Go and follow its retries, timers and signals in the web console."],
-"guides/service-integration.md":["Add durable workflows to a Go service","Add Sutra to a Go API and worker. Start a workflow, wait for a human approval and keep the order moving across worker restarts."],
-"guides/webhooks.md":["Handle approval webhooks in Go with signal-with-start","Connect an approval webhook to a Go workflow. Test duplicate deliveries locally and use stable request IDs to retry safely."],
-"guides/shipping.md":["Retry a shipping API call safely in Go","Pass an idempotency key from a Go activity to a carrier API and test what happens when the response is lost after label creation."],
-"performance.md":["Workflow benchmarks and recovery tests","Review Sutra throughput, p99 latency and recovery measurements on Mac and Windows, including missed load targets and reproducible test data."],
-"guides/recovery.md":["Test Go workflow recovery after a worker restart","Stop a Sutra worker, send an approval while it is offline and verify the original order completes after restart. Learn when activities can retry."],
-"guides/writing-workflows.md":["Writing durable workflows in Go","Write Sutra workflows in Go: activities, retries, timers, signals, cancellation and the rules that keep workflow code safe to replay."],
-"guides/when-to-use-sutra.md":["Sutra vs Temporal, DBOS, Hatchet and River for Go","When to choose Sutra for durable workflows in Go, and when Temporal, DBOS, Hatchet or River is a better fit. Includes Sutra's current limits."],
-"guides/moving-from-temporal.md":["Moving from Temporal to Sutra: Go SDK mapping","Map Temporal Go SDK calls to Sutra: workflows, activities, signals, timers, child workflows, versioning and retry policies, with the key differences."],
-"guides/self-hosting.md":["Self-host Sutra on Linux or Kubernetes","Run the Sutra workflow engine on a Linux VM or Kubernetes with Helm. Covers highly available PostgreSQL, TLS, backups and upgrades."],
-"guides/operating.md":["Operating Sutra: alerts, health checks and runbook","Run Sutra in production: database connections, health probes, what each alert means, API key rotation and common operator tasks."],
-"guides/upgrades.md":["Upgrade and roll back Sutra safely","Upgrade the Sutra server and Go SDK: what to check first, how migrations run, which versions work together and when a rollback is safe."],
-"guides/replay-testing.md":["Replay testing for Go workflows","Replay exported workflow histories against new Go code in CI and catch incompatible changes before you deploy them."],
-"guides/restore-runbook.md":["Restore runbook: PostgreSQL and payload files","Restore a Sutra PostgreSQL database together with its stored payload files, then verify that every reference still works."],
-"guides/troubleshooting.md":["Troubleshooting Sutra","Fix common Sutra problems: startup failures, queues without workers, blocked workflow runs, replay errors and growing disk usage."],
-"concepts/workflows-and-journal.md":["How durable execution works: the step journal","How Sutra records every workflow step in PostgreSQL and replays the journal to resume a Go workflow after a crash or deploy."],
-"concepts/activities.md":["Activities: retries, heartbeats and idempotency","Run side effects from a Go workflow with Sutra activities: retry policies, timeouts, heartbeats and idempotency keys."],
-"concepts/timers.md":["Durable timers in Go workflows","Make a Go workflow sleep for seconds or months. Sutra timers live in PostgreSQL and survive worker and server restarts."],
-"concepts/signals.md":["Signals: send events to a running workflow","Send approvals and other events to a running Go workflow. Sutra stores each signal in PostgreSQL until the workflow receives it."],
-"concepts/signal-with-start.md":["Signal-with-start: start or signal a workflow","Start a workflow if it is not running and deliver a signal in the same call, without a race between the two."],
-"concepts/select-and-cancel.md":["Select and cancel scopes in Go workflows","Wait for whichever comes first, an activity, timer or signal, and cancel the work you no longer need in a Sutra workflow."],
-"concepts/child-workflows.md":["Child workflows and parent close policies","Split large Go workflows into child workflows, wait for their results and choose what happens to them when the parent closes."],
-"concepts/schedules.md":["Schedules: durable cron jobs for Go workflows","Start Sutra workflows on a cron expression or interval, with timezones, overlap policies, jitter, pauses and backfills."],
-"concepts/timeouts-and-deadlines.md":["Workflow timeouts and deadlines","Limit how long a workflow execution or run can take in Sutra, and learn what happens when the deadline passes."],
-"concepts/cancel-terminate-continue-as-new.md":["Cancel, terminate and continue-as-new","Stop a Go workflow cleanly, end it immediately, or restart a long-running workflow with a fresh history in Sutra."],
-"concepts/versioning-and-blocked.md":["Workflow versioning and blocked runs","Change Go workflow code while runs are open. Use GetVersion and build queues, and recover runs blocked by incompatible code."],
-"concepts/queues-workers-leases.md":["Task queues, workers and leases","How Sutra hands tasks to Go workers through PostgreSQL leases, and how work is recovered when a worker crashes."],
-"concepts/sticky-workers.md":["Sticky workers: less replay for active workflows","Keep active workflows in worker memory so Sutra does not replay the full history for every task. Learn the settings and trade-offs."],
-"concepts/concurrency-and-queue-limits.md":["Concurrency groups, queue limits and rate limits","Limit how many workflows or activities run at once in Sutra, rate-limit a queue and pause it when a dependency is down."],
-"concepts/namespace-limits.md":["Namespace limits and backpressure","Cap start rate, open runs and storage for each Sutra namespace so one project cannot overload a shared PostgreSQL database."],
-"concepts/auth-and-namespaces.md":["API keys, roles and namespaces","Separate projects with Sutra namespaces and give admins, workers and clients their own scoped API keys."],
-"concepts/event-history.md":["Workflow event history","Read the event history of a workflow run: every task, activity attempt, timer and signal, recorded in PostgreSQL."],
-"concepts/tags-search-state.md":["Tags, search and live workflow state","Tag workflow runs, search them without Elasticsearch and publish live state that your API can read at any time."],
-"concepts/search-and-bulk-operations.md":["Search workflows and run bulk operations","Find workflow runs by status, type, time and tags, then cancel, terminate, signal or retry many runs safely."],
-"concepts/health-and-supervision.md":["Health checks and loop supervision","How Sutra restarts failed background loops, and how to use its liveness and readiness endpoints on Kubernetes."],
-"concepts/tracing.md":["OpenTelemetry tracing for Go workflows","Follow one request from your API through Sutra workflows and activities with OpenTelemetry traces."],
-"concepts/usage.md":["Namespace usage and storage reporting","See how many workflows, activity attempts, signals and stored bytes each Sutra namespace uses."],
-"concepts/payloads-and-gcs.md":["Workflow payloads, compression and Cloud Storage","How Sutra stores workflow inputs and results: inline in PostgreSQL, compressed with zstd, or offloaded to Google Cloud Storage."],
-"concepts/payload-cleanup.md":["Restore-safe payload cleanup","Delete unused workflow payload files without breaking a point-in-time database restore. Includes dry-run mode and grace periods."],
-"concepts/retention-and-archive.md":["Workflow retention and archiving","Keep closed workflow runs for a set number of days, then archive them to Cloud Storage as JSON and Parquet."],
-"reference/http-api.md":["HTTP API reference","Every Sutra HTTP endpoint for starting, signaling, searching and managing durable workflows, with request and response examples."],
-"reference/settings.md":["Server and worker settings","All Sutra environment variables and Go worker options, with defaults, limits and production advice."],
-"reference/metrics.md":["Prometheus metrics and alerts","Prometheus metrics exported by Sutra, with alert rules for backlog, timer lag, blocked runs and database health."],
-"reference/database.md":["PostgreSQL schema reference","Every PostgreSQL table, index and migration used by the Sutra workflow engine, and what each one is for."],
-"reference/folder-structure.md":["Source code layout","Find your way around the Sutra repository: server, Go SDK, web console, migrations, tests and deployment files."],
-"ARCHITECTURE.md":["Architecture of a PostgreSQL workflow engine","How Sutra runs durable workflows with one Go server and PostgreSQL: journal replay, leases, timers, signals and failure handling."],
-"CHANGELOG.md":["Changelog","What changed in each Sutra release: workflow engine, Go SDK, web console, migrations and upgrade notes."],
-"decisions/0001-postgres-only-state.md":["Why Sutra keeps all state in PostgreSQL","The design decision behind a PostgreSQL-only workflow engine: no Redis, no message broker, and what that costs."],
-"decisions/0002-http-json-api.md":["Why Sutra uses an HTTP and JSON API","The design decision to use HTTP with JSON and long polling between Sutra servers, workers and clients."],
-"decisions/0003-step-journal-replay.md":["Why Sutra replays a step journal","The design decision to resume Go workflows by replaying recorded steps, and the rules it places on workflow code."],
-"decisions/0004-retention-by-archive-and-delete.md":["Why retention archives and then deletes runs","The design decision to archive closed workflow runs before deleting them from PostgreSQL, instead of using cold tables."],
-"decisions/0005-event-history-in-the-state-transaction.md":["Why event history commits with workflow state","The design decision to write workflow events in the same PostgreSQL transaction as the state change they describe."],
-"decisions/0006-namespace-limits.md":["How namespace limits were designed","The design decision behind Sutra's per-namespace start rate, open run and storage limits with HTTP 429 backpressure."],
-"decisions/0007-restore-safe-payload-cleanup.md":["How restore-safe payload cleanup was designed","The design decision behind deleting unused payload files without breaking PostgreSQL point-in-time recovery."],
-"decisions/0008-staged-payloads-for-big-fan-outs.md":["How staged payloads support large fan-outs","The design decision to upload large activity inputs before a workflow task completes, so one step can start thousands of activities."],
-"decisions/0009-sticky-workers.md":["How sticky workers were designed","The design decision behind routing a workflow's next task to the worker that already holds it in memory."],
-"decisions/0010-opentelemetry-tracing-off-by-default.md":["Why OpenTelemetry tracing is off by default","The design decision to ship OpenTelemetry tracing in Sutra as an opt-in feature."],
-"decisions/0011-replay-checker-compares-inputs.md":["Why the replay checker compares step inputs","The design decision to compare recorded step inputs when replaying Go workflow histories against new code."]
+"guides/webhooks.md": [
+"Handle approval webhooks in Go with signal-with-start",
+"Connect an approval webhook to a Go workflow. Test duplicate deliveries locally and use stable request IDs to retry safely."
+],
+"guides/shipping.md": [
+"Retry a shipping API call safely in Go",
+"Pass an idempotency key from a Go activity to a carrier API and test what happens when the response is lost after label creation."
+],
+"performance.md": [
+"Workflow benchmarks and recovery tests",
+"Review Sutra throughput, p99 latency and recovery measurements on Mac and Windows, including missed load targets and reproducible test data."
+],
+"guides/recovery.md": [
+"Test Go workflow recovery after a worker restart",
+"Stop a Sutra worker, send an approval while it is offline and verify the original order completes after restart. Learn when activities can retry."
+],
+"README.md": [
+"All Sutra documentation pages",
+"Every Sutra guide, concept and reference page in one list: build durable workflows in Go, run them in production and look up settings and API calls."
+],
+"guides/getting-started.md": [
+"Get started: run a durable Go workflow with Docker",
+"Start Sutra with Docker Compose, run a durable order workflow in Go and follow its retries, timers and signals in the web console."
+],
+"guides/service-integration.md": [
+"Add durable workflows to a Go service",
+"Add Sutra to a Go API and worker. Start a workflow, wait for a human approval and keep the order moving across worker restarts."
+],
+"guides/writing-workflows.md": [
+"Writing durable workflows in Go",
+"Write Sutra workflows in Go: activities, retries, timers, signals, cancellation and the rules that keep workflow code safe to replay."
+],
+"guides/when-to-use-sutra.md": [
+"Sutra vs Temporal, DBOS, Hatchet and River for Go",
+"When to choose Sutra for durable workflows in Go, and when Temporal, DBOS, Hatchet or River is a better fit. Includes Sutra's current limits."
+],
+"guides/moving-from-temporal.md": [
+"Moving from Temporal to Sutra: Go SDK mapping",
+"Map Temporal Go SDK calls to Sutra: workflows, activities, signals, timers, child workflows, versioning and retry policies, with the key differences."
+],
+"guides/self-hosting.md": [
+"Self-host Sutra on Linux or Kubernetes",
+"Run the Sutra workflow engine on a Linux VM or Kubernetes with Helm. Covers highly available PostgreSQL, TLS, backups and upgrades."
+],
+"guides/operating.md": [
+"Operating Sutra: alerts, health checks and runbook",
+"Run Sutra in production: database connections, health probes, what each alert means, API key rotation and common operator tasks."
+],
+"guides/upgrades.md": [
+"Upgrade and roll back Sutra safely",
+"Upgrade the Sutra server and Go SDK: what to check first, how migrations run, which versions work together and when a rollback is safe."
+],
+"guides/replay-testing.md": [
+"Replay testing for Go workflows",
+"Replay exported workflow histories against new Go code in CI and catch incompatible changes before you deploy them."
+],
+"guides/restore-runbook.md": [
+"Restore runbook: PostgreSQL and payload files",
+"Restore a Sutra PostgreSQL database together with its stored payload files, then verify that every reference still works."
+],
+"guides/troubleshooting.md": [
+"Troubleshooting Sutra",
+"Fix common Sutra problems: startup failures, queues without workers, blocked workflow runs, replay errors and growing disk usage."
+],
+"concepts/workflows-and-journal.md": [
+"How durable execution works: the step journal",
+"How Sutra records every workflow step in PostgreSQL and replays the journal to resume a Go workflow after a crash or deploy."
+],
+"concepts/activities.md": [
+"Activities: retries, heartbeats and idempotency",
+"Run side effects from a Go workflow with Sutra activities: retry policies, timeouts, heartbeats and idempotency keys."
+],
+"concepts/timers.md": [
+"Durable timers in Go workflows",
+"Make a Go workflow sleep for seconds or months. Sutra timers live in PostgreSQL and survive worker and server restarts."
+],
+"concepts/signals.md": [
+"Signals: send events to a running workflow",
+"Send approvals and other events to a running Go workflow. Sutra stores each signal in PostgreSQL until the workflow receives it."
+],
+"concepts/signal-with-start.md": [
+"Signal-with-start: start or signal a workflow",
+"Start a workflow if it is not running and deliver a signal in the same call, without a race between the two."
+],
+"concepts/select-and-cancel.md": [
+"Select and cancel scopes in Go workflows",
+"Wait for whichever comes first, an activity, timer or signal, and cancel the work you no longer need in a Sutra workflow."
+],
+"concepts/child-workflows.md": [
+"Child workflows and parent close policies",
+"Split large Go workflows into child workflows, wait for their results and choose what happens to them when the parent closes."
+],
+"concepts/schedules.md": [
+"Schedules: durable cron jobs for Go workflows",
+"Start Sutra workflows on a cron expression or interval, with timezones, overlap policies, jitter, pauses and backfills."
+],
+"concepts/timeouts-and-deadlines.md": [
+"Workflow timeouts and deadlines",
+"Limit how long a workflow execution or run can take in Sutra, and learn what happens when the deadline passes."
+],
+"concepts/cancel-terminate-continue-as-new.md": [
+"Cancel, terminate and continue-as-new",
+"Stop a Go workflow cleanly, end it immediately, or restart a long-running workflow with a fresh history in Sutra."
+],
+"concepts/versioning-and-blocked.md": [
+"Workflow versioning and blocked runs",
+"Change Go workflow code while runs are open. Use GetVersion and build queues, and recover runs blocked by incompatible code."
+],
+"concepts/queues-workers-leases.md": [
+"Task queues, workers and leases",
+"How Sutra hands tasks to Go workers through PostgreSQL leases, and how work is recovered when a worker crashes."
+],
+"concepts/sticky-workers.md": [
+"Sticky workers: less replay for active workflows",
+"Keep active workflows in worker memory so Sutra does not replay the full history for every task. Learn the settings and trade-offs."
+],
+"concepts/concurrency-and-queue-limits.md": [
+"Concurrency groups, queue limits and rate limits",
+"Limit how many workflows or activities run at once in Sutra, rate-limit a queue and pause it when a dependency is down."
+],
+"concepts/namespace-limits.md": [
+"Namespace limits and backpressure",
+"Cap start rate, open runs and storage for each Sutra namespace so one project cannot overload a shared PostgreSQL database."
+],
+"concepts/auth-and-namespaces.md": [
+"API keys, roles and namespaces",
+"Separate projects with Sutra namespaces and give admins, workers and clients their own scoped API keys."
+],
+"concepts/event-history.md": [
+"Workflow event history",
+"Read the event history of a workflow run: every task, activity attempt, timer and signal, recorded in PostgreSQL."
+],
+"concepts/tags-search-state.md": [
+"Tags, search and live workflow state",
+"Tag workflow runs, search them without Elasticsearch and publish live state that your API can read at any time."
+],
+"concepts/search-and-bulk-operations.md": [
+"Search workflows and run bulk operations",
+"Find workflow runs by status, type, time and tags, then cancel, terminate, signal or retry many runs safely."
+],
+"concepts/health-and-supervision.md": [
+"Health checks and loop supervision",
+"How Sutra restarts failed background loops, and how to use its liveness and readiness endpoints on Kubernetes."
+],
+"concepts/tracing.md": [
+"OpenTelemetry tracing for Go workflows",
+"Follow one request from your API through Sutra workflows and activities with OpenTelemetry traces."
+],
+"concepts/usage.md": [
+"Namespace usage and storage reporting",
+"See how many workflows, activity attempts, signals and stored bytes each Sutra namespace uses."
+],
+"concepts/payloads-and-gcs.md": [
+"Workflow payloads, compression and Cloud Storage",
+"How Sutra stores workflow inputs and results: inline in PostgreSQL, compressed with zstd, or offloaded to Google Cloud Storage."
+],
+"concepts/payload-cleanup.md": [
+"Restore-safe payload cleanup",
+"Delete unused workflow payload files without breaking a point-in-time database restore. Includes dry-run mode and grace periods."
+],
+"concepts/retention-and-archive.md": [
+"Workflow retention and archiving",
+"Keep closed workflow runs for a set number of days, then archive them to Cloud Storage as JSON and Parquet."
+],
+"reference/http-api.md": [
+"HTTP API reference",
+"Every Sutra HTTP endpoint for starting, signaling, searching and managing durable workflows, with request and response examples."
+],
+"reference/settings.md": [
+"Server and worker settings",
+"All Sutra environment variables and Go worker options, with defaults, limits and production advice."
+],
+"reference/metrics.md": [
+"Prometheus metrics and alerts",
+"Prometheus metrics exported by Sutra, with alert rules for backlog, timer lag, blocked runs and database health."
+],
+"reference/database.md": [
+"PostgreSQL schema reference",
+"Every PostgreSQL table, index and migration used by the Sutra workflow engine, and what each one is for."
+],
+"reference/folder-structure.md": [
+"Source code layout",
+"Find your way around the Sutra repository: server, Go SDK, web console, migrations, tests and deployment files."
+],
+"ARCHITECTURE.md": [
+"Architecture of a PostgreSQL workflow engine",
+"How Sutra runs durable workflows with one Go server and PostgreSQL: journal replay, leases, timers, signals and failure handling."
+],
+"CHANGELOG.md": [
+"Changelog",
+"What changed in each Sutra release: workflow engine, Go SDK, web console, migrations and upgrade notes."
+],
+"decisions/0001-postgres-only-state.md": [
+"Why Sutra keeps all state in PostgreSQL",
+"The design decision behind a PostgreSQL-only workflow engine: no Redis, no message broker, and what that costs."
+],
+"decisions/0002-http-json-api.md": [
+"Why Sutra uses an HTTP and JSON API",
+"The design decision to use HTTP with JSON and long polling between Sutra servers, workers and clients."
+],
+"decisions/0003-step-journal-replay.md": [
+"Why Sutra replays a step journal",
+"The design decision to resume Go workflows by replaying recorded steps, and the rules it places on workflow code."
+],
+"decisions/0004-retention-by-archive-and-delete.md": [
+"Why retention archives and then deletes runs",
+"The design decision to archive closed workflow runs before deleting them from PostgreSQL, instead of using cold tables."
+],
+"decisions/0005-event-history-in-the-state-transaction.md": [
+"Why event history commits with workflow state",
+"The design decision to write workflow events in the same PostgreSQL transaction as the state change they describe."
+],
+"decisions/0006-namespace-limits.md": [
+"How namespace limits were designed",
+"The design decision behind Sutra's per-namespace start rate, open run and storage limits with HTTP 429 backpressure."
+],
+"decisions/0007-restore-safe-payload-cleanup.md": [
+"How restore-safe payload cleanup was designed",
+"The design decision behind deleting unused payload files without breaking PostgreSQL point-in-time recovery."
+],
+"decisions/0008-staged-payloads-for-big-fan-outs.md": [
+"How staged payloads support large fan-outs",
+"The design decision to upload large activity inputs before a workflow task completes, so one step can start thousands of activities."
+],
+"decisions/0009-sticky-workers.md": [
+"How sticky workers were designed",
+"The design decision behind routing a workflow's next task to the worker that already holds it in memory."
+],
+"decisions/0010-opentelemetry-tracing-off-by-default.md": [
+"Why OpenTelemetry tracing is off by default",
+"The design decision to ship OpenTelemetry tracing in Sutra as an opt-in feature."
+],
+"decisions/0011-replay-checker-compares-inputs.md": [
+"Why the replay checker compares step inputs",
+"The design decision to compare recorded step inputs when replaying Go workflow histories against new code."
+],
+"guides/how-sutra-works.md": [
+"How Sutra works: durable workflows explained",
+"See how a durable workflow survives a crash. Kill a worker in an interactive demo, then learn about replay, leases and what Sutra promises."
+],
+"guides/tutorial.md": [
+"Tutorial: a Go workflow that survives a crash",
+"Build an order workflow in Go step by step. Kill the worker, retry a failing carrier, wait for approval and change the code while an order waits."
+],
+"guides/recipes.md": [
+"Durable workflow recipes in Go",
+"Copy Go workflows for common jobs: retries, approvals with a deadline, reminders, undo steps, parallel work, nightly jobs, webhooks and slow AI calls."
+],
+"guides/production-checklist.md": [
+"Production checklist for Sutra",
+"A short checklist before real customers depend on a Sutra workflow: safe activities, PostgreSQL failover, keys, alerts and a one-hour rehearsal."
+],
+"guides/faq.md": [
+"Sutra FAQ: common questions",
+"Short answers about Sutra: how it differs from job queues and cron, double charges, PostgreSQL outages, languages, cost and production readiness."
+],
+"reference/go-sdk.md": [
+"Go SDK overview: every call by task",
+"Look up the Sutra Go SDK by task: start and signal workflows, run activities, timers and child workflows, set up workers and test changes."
+],
+"glossary.md": [
+"Glossary of durable workflow terms",
+"Plain meanings of the words used in the Sutra docs: activity, journal, lease, replay, signal, sticky worker and more, each with a small example."
+]
 }

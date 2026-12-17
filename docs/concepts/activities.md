@@ -69,6 +69,10 @@ With the defaults, the waits are 1s, 2s, 4s, 8s, ... and stop growing at 100s. T
 
 If you pass `RetryPolicy: nil`, you get all the defaults.
 
+Move the sliders to see how a policy behaves.
+
+<!-- demo: retry -->
+
 ## Errors
 
 Return an error to fail an attempt. Use the helpers so the error has a **type**:

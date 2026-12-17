@@ -49,10 +49,12 @@ The [hello workflow](../../examples/hello/main.go) adds a simulated charge befor
 
 ![After a worker stops, the server saves the approval. The next worker replays the recorded charge and proceeds to shipping.](../replay.svg)
 
+<!-- demo: recovery -->
+
 ## What this exercise proves
 
 The signal survived a worker outage. The example uses a simulated carrier, so it cannot establish how a real carrier handles duplicate requests.
 
-If a carrier accepts a shipment and the worker crashes before recording the result, the activity can run again. Pass a stable idempotency key to a carrier that honours it. See [activity retries](../concepts/activities.md) and the [example implementation](../../examples/orders/workflow.go).
+If a carrier accepts a shipment and the worker crashes before recording the result, the activity can run again. Pass a stable idempotency key to a carrier that honours it. Try the [lost response simulation](shipping.md) or see [activity retries](../concepts/activities.md) and the [example implementation](../../examples/orders/workflow.go).
 
 A database outage is a separate failure mode. Before deployment, review the [production database guidance](self-hosting.md#production-database) and run a [restore drill](restore-runbook.md).

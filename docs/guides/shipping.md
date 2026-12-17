@@ -2,6 +2,8 @@
 
 The [order worker](../../examples/orders/workflow.go) simulates a carrier. A real provider can create a shipping label and then time out before the worker receives the tracking ID. The next attempt must identify the same shipment.
 
+<!-- demo: shipping -->
+
 ## Decide what counts as one shipment
 
 For a single activity, use `sutra.GetActivityInfo(ctx).IdempotencyKey` across attempts. If the same shipment can also be requested by a different workflow run, persist a business key such as the tenant, order and parcel ID. A replacement parcel needs its own key.

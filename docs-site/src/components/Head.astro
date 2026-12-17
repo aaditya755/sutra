@@ -1,0 +1,70 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+
+const { entry } = Astro.locals.starlightRoute;
+const site = 'https://debrajrout.github.io/sutra/';
+const home = Boolean(entry.data.hero);
+const about = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareSourceCode',
+  name: 'Sutra',
+  description: entry.data.description,
+  url: site,
+  codeRepository: 'https://github.com/debrajrout/sutra',
+  programmingLanguage: 'Go',
+  runtimePlatform: 'PostgreSQL',
+  license: 'https://www.apache.org/licenses/LICENSE-2.0',
+};
+const article = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: entry.data.title,
+  description: entry.data.description,
+  url: new URL(Astro.url.pathname, site).href,
+  isPartOf: { '@type': 'WebSite', name: 'Sutra', url: site },
+};
+---
+<Default />
+<meta name="theme-color" content="#141130" />
+{entry.id === '404' ? <meta name="robots" content="noindex" /> :
+  <script type="application/ld+json" is:inline set:html={JSON.stringify(home ? about : article)} />}
+<script>import '../demos/index';</script>
+<script>
+  // Diagrams load their library only on pages that have one.
+  const blocks = document.querySelectorAll<HTMLElement>('pre[data-language="mermaid"]');
+  if (blocks.length) {
+    const { default: mermaid } = await import('mermaid');
+    const dark = document.documentElement.dataset.theme !== 'light';
+    mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'neutral', fontFamily: 'Instrument Sans Variable, sans-serif' });
+    let n = 0;
+    for (const pre of blocks) {
+      const text = [...pre.querySelectorAll('.ec-line')].map((l) => l.textContent!.replace(/\n$/, '')).join('\n');
+      const { svg } = await mermaid.render(`diagram-${n++}`, text);
+      const figure = document.createElement('figure');
+      figure.className = 'diagram not-content';
+      figure.innerHTML = svg;
+      pre.closest('.expressive-code')!.replaceWith(figure);
+    }
+  }
+</script>
+<script>
+  // Checklists can be ticked, and this browser remembers them.
+  document.querySelectorAll<HTMLInputElement>('.contains-task-list input').forEach((box) => {
+    const item = box.closest('li')!;
+    const key = `check:${location.pathname}:${item.textContent!.trim().slice(0, 60)}`;
+    const label = document.createElement('label');
+    const gap = box.nextSibling?.textContent?.trim() === '' ? box.nextSibling : '';
+    label.append(box, gap, item.querySelector('strong') ?? '');
+    item.prepend(label);
+    box.disabled = false;
+    if (!box.getAttribute('aria-label') && !label.textContent!.trim()) box.setAttribute('aria-label', item.textContent!.trim());
+    try { box.checked = localStorage.getItem(key) === '1'; } catch {}
+    box.addEventListener('change', () => { try { localStorage.setItem(key, box.checked ? '1' : '0'); } catch {} });
+  });
+  // Code that scrolls sideways must be reachable with the keyboard.
+  const reach = () => document.querySelectorAll<HTMLElement>('pre, .sl-markdown-content table').forEach((el) => {
+    if (el.scrollWidth > el.clientWidth) el.tabIndex = 0;
+  });
+  reach();
+  document.fonts.ready.then(reach);
+</script>

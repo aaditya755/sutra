@@ -6,6 +6,10 @@ A **timer** is a durable wait inside a workflow. You call `sutra.Sleep` and the 
 
 While a workflow sleeps, no worker holds it in memory. The run costs one database row.
 
+Stop the servers and move time forward:
+
+<!-- demo: timer -->
+
 ## How to use it
 
 Sleep for a fixed time:

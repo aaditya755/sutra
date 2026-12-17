@@ -1,0 +1,221 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import recipes from '../../../docs/guides/recipes.md?raw';
+import consoleShot from '../../../docs/console-timeline.png';
+import { orderMarkup } from '../demos/order-markup';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const { title } = Astro.locals.starlightRoute.entry.data.hero!;
+const recipe = (heading: string) => {
+  const part = recipes.split(`\n## ${heading}\n`)[1];
+  const code = part && /```go\n([\s\S]*?)```/.exec(part)?.[1];
+  if (!code) throw new Error(`recipes.md has no code under "${heading}"`);
+  return code.trimEnd().replace(/\t/g, '    ');
+};
+const needs = [
+  ['Retry a call until it works', 'Try five times, and stop at once if the card is declined.'],
+  ['Wait for a person, with a deadline', 'Two days to decide. No answer counts as no.'],
+  ['Wait three days, then remind someone', 'The wait is a row in PostgreSQL, not a sleeping process.'],
+  ['Undo earlier steps when a later one fails', 'The hotel is full, so the flight is canceled.'],
+  ['Do many things at once', 'Ten photos at a time, and every result is saved.'],
+  ['Run something every night', 'A schedule with a timezone and a rule for late runs.'],
+].map(([name, why]) => ({ name, why, code: recipe(name), href: `${base}/guides/recipes/#${name.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-')}` }));
+---
+<div class="landing">
+  <section id="durable-workflows-for-go-backed-by-postgresql" class="hero">
+    <div class="wide">
+      <h1 id="_top" data-page-title>{title}</h1>
+      <div class="intro">
+        <p class="lead">Your Go functions do the work, and Sutra saves every step in PostgreSQL. When a worker dies, the next one carries on from the last saved step.</p>
+        <div id="choose-a-path" class="actions">
+          <a class="primary" href={`${base}/guides/getting-started/`}>Run it in five minutes</a>
+          <a href={`${base}/guides/how-sutra-works/`}>See how it works</a>
+        </div>
+      </div>
+      <p id="what-happens-if-the-worker-stops" class="try">Start a simulated order, then stop its worker to see which steps run again.</p>
+      <sutra-order class="demo" set:html={orderMarkup} />
+    </div>
+  </section>
+
+  <div class="path">
+    <section>
+      <h2 id="what-you-get">Keep the function. Drop the machinery around it.</h2>
+      <p class="lead">Without saved steps, one order ends up spread across your system. Each part below exists only because a program can stop halfway.</p>
+      <div class="trade">
+        <ul class="before">
+          <li>A status column on the orders table</li>
+          <li>A job that looks for stuck orders</li>
+          <li>A table of retries and when to try next</li>
+          <li>A lock so two workers do not ship twice</li>
+          <li>A script for the night it all goes wrong</li>
+        </ul>
+        <p class="after"><b>One Go function.</b> You read it from top to bottom, and it says what happens to an order. You can also <a href={`${base}/guides/replay-testing/`}>test a change</a> against yesterday's real orders before you deploy.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2 id="workflow-patterns">What do you need to do?</h2>
+      <p class="lead">Pick a job and see the whole workflow for it.</p>
+      <div class="needs" data-needs>
+        <div role="tablist" aria-label="Examples" aria-orientation="vertical">
+          {needs.map((n, i) => (
+            <button role="tab" id={`need-${i}`} aria-controls={`code-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>
+              <b>{n.name}</b><span>{n.why}</span>
+            </button>
+          ))}
+        </div>
+        <div class="panels">
+          {needs.map((n, i) => (
+            <div role="tabpanel" id={`code-${i}`} aria-labelledby={`need-${i}`} hidden={i !== 0}>
+              <Code code={n.code} lang="go" />
+              <a href={n.href}>Read this recipe</a>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2 id="data-and-access">One program and a database</h2>
+      <p class="lead">Your workers ask Sutra for work, so they need no open port. Sutra never runs your code, and it never needs the password to your own database.</p>
+      <svg class="map" viewBox="0 0 960 250" role="img" aria-label="Your API starts orders on the Sutra server. Your workers ask the server for work. The server saves every step in PostgreSQL.">
+        <g class="wire"><path id="w1" d="M220 62 C330 62 330 112 400 112" /><path id="w2" d="M220 188 C330 188 330 138 400 138" /><path id="w3" d="M600 125 H740" /></g>
+        <g class="dots" aria-hidden="true">
+          <circle r="6"><animateMotion dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.4;1" calcMode="linear"><mpath href="#w1" /></animateMotion></circle>
+          <circle r="6" class="work"><animateMotion dur="3s" begin=".9s" repeatCount="indefinite" keyPoints="1;0;0;1;1" keyTimes="0;.3;.5;.8;1" calcMode="linear"><mpath href="#w2" /></animateMotion></circle>
+          <circle r="6"><animateMotion dur="3s" begin="1.1s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.3;1" calcMode="linear"><mpath href="#w3" /></animateMotion></circle>
+        </g>
+        <g class="node"><rect x="20" y="26" width="200" height="72" rx="12" /><text x="40" y="57">Your API</text><text x="40" y="80" class="sub">starts and approves orders</text></g>
+        <g class="node"><rect x="20" y="152" width="200" height="72" rx="12" /><text x="40" y="183">Your workers</text><text x="40" y="206" class="sub">run your Go functions</text></g>
+        <g class="node main"><rect x="400" y="80" width="200" height="90" rx="12" /><text x="420" y="118">Sutra server</text><text x="420" y="141" class="sub">API, timers and console</text></g>
+        <g class="node"><rect x="740" y="80" width="200" height="90" rx="12" /><text x="760" y="118">PostgreSQL</text><text x="760" y="141" class="sub">every saved step</text></g>
+      </svg>
+      <button class="still" type="button" data-still>Pause the animation</button>
+    </section>
+
+    <section>
+      <h2 id="follow-an-order-in-the-console">See what every order is doing</h2>
+      <p class="lead">The console comes with the server. Find an order, read each step and see what it is waiting for.</p>
+      <Image src={consoleShot} alt="The Sutra console showing one order's timeline: Charge, approve, timer and Ship" widths={[640, 960, 1280]} sizes="(max-width: 70rem) 92vw, 1060px" class="shot" />
+    </section>
+
+    <section>
+      <h2 id="is-sutra-right-for-you">What it promises, and what it does not</h2>
+      <dl id="before-going-live" class="promises">
+        <div><dt>A saved step is not run again</dt><dd>A new worker reads its result from PostgreSQL.</dd></div>
+        <div><dt>Messages are kept in order</dt><dd>An approval sent while every worker is down is there when they return.</dd></div>
+        <div><dt>A late worker cannot overwrite a result</dt><dd>Its claim has ended, so Sutra refuses the answer.</dd></div>
+        <div class="limit"><dt>A step can run twice</dt><dd>This happens if a worker dies before it can save. Each activity gets a fixed key, so a payment provider can ignore the second request.</dd></div>
+        <div class="limit"><dt>Workflows stop when PostgreSQL stops</dt><dd>Use a <a href={`${base}/guides/self-hosting/#production-database`}>highly available database</a> in production.</dd></div>
+        <div class="limit"><dt>This is a public beta, for Go</dt><dd>Other languages can use the HTTP API. <a href={`${base}/guides/when-to-use-sutra/`}>See when another tool fits better.</a></dd></div>
+      </dl>
+      <p>Try the simulations for <a href={`${base}/guides/recovery/#how-replay-works-in-the-charge-example`}>an offline worker</a> and <a href={`${base}/guides/shipping/`}>a lost shipping response</a>. For a live service, see how to handle <a href={`${base}/guides/webhooks/`}>duplicate approvals</a>.</p>
+      <p>Across 1,161 test phases, Sutra completed 10.6 million workflows. <a href={`${base}/performance/`}>See the benchmarks and missed targets</a>.</p>
+    </section>
+
+    <section id="project" class="start">
+      <h2>Run your first order</h2>
+      <p class="lead">You need Docker. You do not need Go or a cloud account.</p>
+      <Code lang="sh" code={`curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/main/compose.release.yaml -o compose.yaml
+docker compose up -d --wait
+docker compose run --rm hello`} />
+      <p id="reference">See the <a href={`${base}/reference/go-sdk/`}>Go SDK</a> and <a href={`${base}/reference/http-api/`}>HTTP API</a> references.</p>
+      <p><a href={`${base}/guides/tutorial/`}>Build the order app yourself</a> and crash it for real.</p>
+    </section>
+  </div>
+</div>
+
+<script>
+  const box = document.querySelector('[data-needs]')!;
+  const tabs = [...box.querySelectorAll<HTMLElement>('[role=tab]')];
+  const show = (tab: HTMLElement, focus = false) => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')!)!.hidden = !on;
+    }
+    if (focus) tab.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t));
+    t.addEventListener('keydown', (e) => {
+      const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: -1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      show(tabs.at(to % tabs.length)!, true);
+    });
+  });
+
+  const map = document.querySelector<SVGSVGElement>('.map')!;
+  const still = document.querySelector<HTMLButtonElement>('[data-still]')!;
+  let paused = false;
+  const set = (p: boolean) => { paused = p; p ? map.pauseAnimations() : map.unpauseAnimations(); still.textContent = p ? 'Play the animation' : 'Pause the animation'; };
+  still.onclick = () => set(!paused);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) set(true);
+</script>
+
+<style>
+  .landing { margin-block: -1.5rem 0; font-size: 1.05rem; }
+  .landing :global(a) { color: var(--sl-color-text-accent); text-underline-offset: 0.2em; }
+  h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+  h2 { font-size: clamp(1.9rem, 1.3rem + 1.9vw, 2.9rem); font-weight: 650; line-height: 1.1; color: var(--sl-color-white); max-width: 24ch; }
+  .lead { margin-top: 0.9rem; font-size: 1.18rem; line-height: 1.55; color: var(--sl-color-gray-2); max-width: 58ch; }
+
+  .hero { width: 100vw; margin-left: calc(50% - 50vw); background: linear-gradient(#141130, #1a1640); color: var(--on-ink); padding: clamp(2.5rem, 1.5rem + 3vw, 4rem) 1.25rem 3.5rem; overflow: hidden; }
+  .wide { max-width: 70rem; margin: auto; }
+  h1 { font-size: clamp(2.6rem, 1.2rem + 4.6vw, 5.2rem); line-height: 0.98; letter-spacing: -0.028em; font-stretch: 92%; color: #fff; max-width: 19ch; }
+  .intro { display: flex; flex-wrap: wrap; gap: 1.3rem 3rem; align-items: center; justify-content: space-between; margin-top: 1.4rem; }
+  .hero .lead { color: var(--on-ink-2); font-size: clamp(1.1rem, 1rem + 0.3vw, 1.25rem); margin: 0; flex: 1 1 24rem; max-width: 52ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+  .actions a { padding: 0.75rem 1.25rem; border-radius: 9px; border: 1px solid var(--ink-line); color: var(--on-ink); font-weight: 600; text-decoration: none; transition: background 0.15s; }
+  .actions a:hover { background: var(--ink-3); }
+  .actions .primary { background: var(--saffron); border-color: var(--saffron); color: var(--ink); } .actions .primary:hover { background: #ffc75e; }
+  .try { margin-top: 2.2rem; color: var(--on-ink-2); }
+  .hero .demo { margin: 0.9rem 0 0; background: #100d28; box-shadow: 0 30px 80px -30px #0009; }
+
+  /* The thread runs down the page and fills as you read. */
+  .path { position: relative; max-width: 70rem; margin: auto; padding-left: 3rem; }
+  .path::before, .path::after { content: ''; position: absolute; left: 6px; top: 0; bottom: 5rem; width: 2px; background: var(--line); }
+  .path::after { background: var(--saffron); transform-origin: top; }
+  .path section { position: relative; padding-top: clamp(5rem, 4rem + 4vw, 8rem); }
+  .path h2::before { content: ''; position: absolute; left: -3rem; margin-top: 0.42em; width: 14px; height: 14px; border-radius: 50%; background: var(--saffron); box-shadow: 0 0 0 5px var(--sl-color-bg); z-index: 1; }
+  @supports (animation-timeline: view()) {
+    .path { view-timeline: --path block; }
+    .path::after { animation: fill linear both; animation-timeline: --path; animation-range: entry 55% exit 20%; }
+    .path h2::before { animation: bead linear both; animation-timeline: view(); animation-range: cover 22% cover 34%; }
+  }
+  @keyframes fill { from { transform: scaleY(0); } }
+  @keyframes bead { from { background: var(--sl-color-bg); outline: 2px solid var(--sl-color-gray-4); outline-offset: -2px; transform: scale(0.8); } }
+
+  .trade { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: center; margin-top: 2.2rem; }
+  .before { list-style: none; color: var(--sl-color-gray-3); }
+  .before li { padding: 0.7rem 0; border-bottom: 1px solid var(--line); background: linear-gradient(var(--thread-edge), var(--thread-edge)) 0 52% / 0 2px no-repeat; }
+  @supports (animation-timeline: view()) { .before li { animation: strike linear both; animation-timeline: view(); animation-range: cover 34% cover 48%; } }
+  @keyframes strike { to { background-size: 100% 2px; opacity: 0.6; } }
+  .after { font-size: 1.15rem; color: var(--sl-color-gray-2); } .after b { display: block; font: 650 2rem/1.15 var(--display); color: var(--sl-color-white); margin-bottom: 0.6rem; }
+
+  .needs { display: grid; grid-template-columns: 18.5rem minmax(0, 1fr); gap: 1.75rem; margin-top: 2.2rem; }
+  [role='tab'] { display: block; width: 100%; text-align: left; font: inherit; color: var(--sl-color-gray-2); background: none; border: 0; border-left: 3px solid var(--line); padding: 0.7rem 1rem; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+  [role='tab'] b { display: block; font-weight: 600; font-size: 1rem; } [role='tab'] span { display: block; font-size: 0.88rem; color: var(--sl-color-gray-3); }
+  [role='tab']:hover { background: var(--panel); } [role='tab'][aria-selected='true'] { border-color: var(--saffron); background: var(--panel); color: var(--sl-color-white); }
+  .panels { min-height: 33rem; } [role='tabpanel']:not([hidden]) { animation: swap 0.25s; } [role='tabpanel'] > a { display: inline-block; margin-top: 0.8rem; }
+  @keyframes swap { from { opacity: 0; transform: translateY(6px); } }
+
+  .map { display: block; width: 100%; height: auto; margin-top: 2rem; }
+  .map rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; } .map .main rect { fill: #1d1942; stroke: var(--saffron); }
+  .map text { font: 600 17px var(--sl-font), sans-serif; fill: var(--sl-color-white); } .map .sub { font-weight: 400; font-size: 13.5px; fill: var(--sl-color-gray-3); }
+  .map .main text { fill: #fff; } .map .main .sub { fill: var(--on-ink-2); }
+  .map path { fill: none; stroke: var(--sl-color-gray-4); stroke-width: 2; } .map circle { fill: var(--saffron); stroke: var(--thread-edge); } .map .work { fill: var(--sky); stroke: #3d8fce; }
+  .still { margin-top: 0.8rem; font: inherit; font-size: 0.85rem; color: var(--sl-color-gray-3); background: none; border: 0; padding: 0.2rem 0; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+  .shot { display: block; width: 100%; height: auto; margin-top: 2.2rem; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 24px 60px -30px #0008; }
+
+  .promises { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.2rem 2.5rem; margin-top: 2.4rem; }
+  .promises dt { font-weight: 650; font-size: 1.1rem; color: var(--sl-color-white); line-height: 1.3; } .promises dd { margin-top: 0.4rem; color: var(--sl-color-gray-2); font-size: 1rem; }
+  .promises div { border-top: 3px solid var(--saffron); padding-top: 0.9rem; } .promises .limit { border-top-style: dashed; border-color: var(--sl-color-gray-4); }
+  .start > p:last-child { margin-top: 1rem; } .start :global(.expressive-code) { margin-top: 1.8rem; }
+
+  @media (max-width: 60rem) { .trade, .needs { grid-template-columns: minmax(0, 1fr); gap: 1.8rem; } .promises { grid-template-columns: 1fr 1fr; } .panels { min-height: 0; } }
+  @media (max-width: 40rem) { .path { padding-left: 1.8rem; } .path h2::before { left: -1.8rem; } .promises { grid-template-columns: 1fr; } }
+</style>

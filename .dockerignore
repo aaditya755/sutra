@@ -1,5 +1,7 @@
 web/node_modules
 web/dist
+docs-site
+site
 bin
 .git
 test/e2e/last-run.log

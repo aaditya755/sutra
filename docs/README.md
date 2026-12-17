@@ -1,38 +1,59 @@
-# Sutra documentation
+# All pages
 
-Start with a [local order](guides/getting-started.md). For an existing app, follow [Integrate Sutra into a Go service](guides/service-integration.md). Jump to the [feature guide](guides/service-integration.md#feature-guide) or open the [runnable API and worker](../examples/orders/).
+New here? Read [How Sutra works](guides/how-sutra-works.md), then [run it in five minutes](guides/getting-started.md).
 
-## Choose a path
+## Learn it
 
-| I want to… | Read in order |
+- [How Sutra works](guides/how-sutra-works.md): the idea, with demos you can break
+- [Run Sutra in five minutes](guides/getting-started.md): only Docker needed
+- [Tutorial](guides/tutorial.md): build an order app, then kill the worker
+- [When to use Sutra](guides/when-to-use-sutra.md): compared with Temporal, DBOS, Hatchet and River
+- [Benchmarks and recovery](performance.md) with measured load limits and restart times
+- [Common questions](guides/faq.md) and the [glossary](glossary.md)
+
+## Build with it
+
+| I want to… | Read |
 | --- | --- |
-| Integrate an application | [Service walkthrough](guides/service-integration.md) → [SDK installation](../sdk/README.md) → [Workflow patterns](guides/writing-workflows.md) |
-| Evaluate the engine | [Architecture](ARCHITECTURE.md) → [Design decisions](decisions/) → [When to use Sutra](guides/when-to-use-sutra.md) → [Differences from Temporal](guides/moving-from-temporal.md) |
-| Build a worker | [Hello example](../examples/hello/main.go) → [Queues and leases](concepts/queues-workers-leases.md) → [Activities](concepts/activities.md) → [Timeouts](concepts/timeouts-and-deadlines.md) |
-| Change a live workflow | [Step journal](concepts/workflows-and-journal.md) → [Version markers](concepts/versioning-and-blocked.md) → [Replay tests](guides/replay-testing.md) → [Upgrade procedure](guides/upgrades.md) |
-| Run a service | [Installation](guides/self-hosting.md) → [Helm](../deploy/helm/sutra/README.md) → [Operations](guides/operating.md) → [Restore drill](guides/restore-runbook.md) |
-| Investigate a failure | [Troubleshooting](guides/troubleshooting.md) → [Health](concepts/health-and-supervision.md) → [Event history](concepts/event-history.md) → [Tracing](concepts/tracing.md) |
+| Copy a working pattern | [Recipes](guides/recipes.md) |
+| Know the rules of workflow code | [Writing workflows](guides/writing-workflows.md) |
+| Connect my own API and worker | [Add Sutra to a Go service](guides/service-integration.md) |
+| Recover an order after stopping the worker | [Recovery walkthrough](guides/recovery.md) |
+| Handle duplicate approvals | [Approval webhooks](guides/webhooks.md) |
+| Retry a lost carrier response | [Safe shipping retries](guides/shipping.md) |
+| Call an outside service and retry it | [Activities](concepts/activities.md) |
+| Wait minutes, days or months | [Timers](concepts/timers.md) |
+| Wait for a person or an event | [Signals](concepts/signals.md), [signal-with-start](concepts/signal-with-start.md) |
+| Take whichever comes first | [Select and cancel](concepts/select-and-cancel.md) |
+| Run work on a timetable | [Schedules](concepts/schedules.md) |
+| Split a big workflow | [Child workflows](concepts/child-workflows.md) |
+| Stop, clean up or start fresh | [Cancel, terminate and continue-as-new](concepts/cancel-terminate-continue-as-new.md) |
+| Limit how long things may take | [Timeouts and deadlines](concepts/timeouts-and-deadlines.md) |
+| Change code while runs are open | [Versioning](concepts/versioning-and-blocked.md), [replay testing](guides/replay-testing.md) |
+| Move from Temporal | [Moving from Temporal](guides/moving-from-temporal.md) |
 
-[Test recovery after a worker restart](guides/recovery.md) using the sample order service.
+## Watch it
 
-[Approval webhooks](guides/webhooks.md) · [Shipping retries](guides/shipping.md) · [Performance and recovery](performance.md)
+- [Troubleshooting](guides/troubleshooting.md): start here when something is stuck
+- [Event history](concepts/event-history.md): everything that happened to one run
+- [Tags, search and live state](concepts/tags-search-state.md), [search and bulk operations](concepts/search-and-bulk-operations.md)
+- [Health and supervision](concepts/health-and-supervision.md), [tracing](concepts/tracing.md), [usage](concepts/usage.md)
 
-## Workflow patterns
+## Run it in production
 
-- Wait for [timers](concepts/timers.md) or [signals](concepts/signals.md), [start with a signal](concepts/signal-with-start.md), and [select between events](concepts/select-and-cancel.md).
-- Coordinate [child workflows](concepts/child-workflows.md), [schedules](concepts/schedules.md) and [cancellation or continuation](concepts/cancel-terminate-continue-as-new.md).
-- Control [concurrency](concepts/concurrency-and-queue-limits.md), enable [sticky workers](concepts/sticky-workers.md) and inspect [usage](concepts/usage.md).
-- Organize runs with [tags and state](concepts/tags-search-state.md) and [search or bulk operations](concepts/search-and-bulk-operations.md).
+- [Production checklist](guides/production-checklist.md)
+- [Self-hosting](guides/self-hosting.md) and the [Helm chart](../deploy/helm/sutra/README.md)
+- [Operating](guides/operating.md), [upgrades](guides/upgrades.md), [restore runbook](guides/restore-runbook.md)
+- [Keys and namespaces](concepts/auth-and-namespaces.md), [namespace limits](concepts/namespace-limits.md)
+- [Queues, workers and leases](concepts/queues-workers-leases.md), [concurrency limits](concepts/concurrency-and-queue-limits.md), [sticky workers](concepts/sticky-workers.md)
+- [Payloads](concepts/payloads-and-gcs.md), [retention and archive](concepts/retention-and-archive.md), [payload cleanup](concepts/payload-cleanup.md)
 
-## Data and access
+## Look it up
 
-- [Keys and namespaces](concepts/auth-and-namespaces.md) · [Namespace limits](concepts/namespace-limits.md)
-- [Payload storage](concepts/payloads-and-gcs.md) · [Retention](concepts/retention-and-archive.md) · [Safe cleanup](concepts/payload-cleanup.md)
+- [Go SDK](reference/go-sdk.md), [HTTP API](reference/http-api.md), [settings](reference/settings.md)
+- [Metrics and alerts](reference/metrics.md), [database](reference/database.md), [changelog](CHANGELOG.md)
 
-## Reference
+## Understand the design
 
-[HTTP API](reference/http-api.md) · [Settings](reference/settings.md) · [Metrics](reference/metrics.md) · [Database](reference/database.md) · [Source layout](reference/folder-structure.md)
-
-## Project
-
-[Contributing](../CONTRIBUTING.md) · [Testing](testing/README.md) · [Changelog](CHANGELOG.md) · [Support](../SUPPORT.md) · [Security](../SECURITY.md)
+- [Workflows and the journal](concepts/workflows-and-journal.md), [architecture](ARCHITECTURE.md), [source layout](reference/folder-structure.md)
+- [Design decisions](decisions): why Sutra uses only PostgreSQL, plain HTTP and replay

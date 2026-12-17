@@ -1,0 +1,98 @@
+// The order follows the questions people ask, from "what is this" to "how does it work inside".
+const items = (list) => list.map(([label, slug]) => ({ label, slug }));
+export default [
+  { label: 'Start here', items: items([
+    ['How Sutra works', 'guides/how-sutra-works'],
+    ['Run it in five minutes', 'guides/getting-started'],
+    ['Tutorial: build an order app', 'guides/tutorial'],
+    ['When to use Sutra', 'guides/when-to-use-sutra'],
+    ['Benchmarks and recovery', 'performance'],
+    ['Common questions', 'guides/faq'],
+    ['All pages', 'overview'],
+  ]) },
+  { label: 'Build workflows', items: [
+    ...items([
+      ['Writing workflows', 'guides/writing-workflows'],
+      ['Recipes', 'guides/recipes'],
+      ['Add it to a Go service', 'guides/service-integration'],
+      ['Recover a stopped order', 'guides/recovery'],
+      ['Approval webhooks', 'guides/webhooks'],
+      ['Safe shipping retries', 'guides/shipping'],
+      ['Activities and retries', 'concepts/activities'],
+      ['Timers', 'concepts/timers'],
+      ['Signals', 'concepts/signals'],
+      ['Schedules', 'concepts/schedules'],
+    ]),
+    { label: 'Going further', collapsed: true, items: items([
+      ['Signal-with-start', 'concepts/signal-with-start'],
+      ['Select and cancel', 'concepts/select-and-cancel'],
+      ['Child workflows', 'concepts/child-workflows'],
+      ['Timeouts and deadlines', 'concepts/timeouts-and-deadlines'],
+      ['Cancel and continue-as-new', 'concepts/cancel-terminate-continue-as-new'],
+    ]) },
+    { label: 'Change code safely', collapsed: true, items: items([
+      ['Versioning', 'concepts/versioning-and-blocked'],
+      ['Replay testing', 'guides/replay-testing'],
+      ['Moving from Temporal', 'guides/moving-from-temporal'],
+    ]) },
+  ] },
+  { label: 'Watch and debug', collapsed: true, items: items([
+    ['Troubleshooting', 'guides/troubleshooting'],
+    ['Event history', 'concepts/event-history'],
+    ['Tags, search and live state', 'concepts/tags-search-state'],
+    ['Search and bulk operations', 'concepts/search-and-bulk-operations'],
+    ['Health and supervision', 'concepts/health-and-supervision'],
+    ['Tracing', 'concepts/tracing'],
+    ['Usage', 'concepts/usage'],
+  ]) },
+  { label: 'Run in production', collapsed: true, items: [
+    ...items([
+      ['Production checklist', 'guides/production-checklist'],
+      ['Self-hosting', 'guides/self-hosting'],
+      ['Keys and namespaces', 'concepts/auth-and-namespaces'],
+      ['Operating', 'guides/operating'],
+      ['Upgrades', 'guides/upgrades'],
+      ['Restore runbook', 'guides/restore-runbook'],
+    ]),
+    { label: 'Workers and limits', collapsed: true, items: items([
+      ['Queues, workers and leases', 'concepts/queues-workers-leases'],
+      ['Concurrency limits', 'concepts/concurrency-and-queue-limits'],
+      ['Namespace limits', 'concepts/namespace-limits'],
+      ['Sticky workers', 'concepts/sticky-workers'],
+    ]) },
+    { label: 'Storage', collapsed: true, items: items([
+      ['Payloads', 'concepts/payloads-and-gcs'],
+      ['Retention and archive', 'concepts/retention-and-archive'],
+      ['Payload cleanup', 'concepts/payload-cleanup'],
+    ]) },
+  ] },
+  { label: 'Reference', collapsed: true, items: items([
+    ['Go SDK', 'reference/go-sdk'],
+    ['HTTP API', 'reference/http-api'],
+    ['Settings', 'reference/settings'],
+    ['Metrics and alerts', 'reference/metrics'],
+    ['Database', 'reference/database'],
+    ['Glossary', 'glossary'],
+    ['Changelog', 'CHANGELOG'],
+  ]) },
+  { label: 'Under the hood', collapsed: true, items: [
+    ...items([
+      ['Workflows and the journal', 'concepts/workflows-and-journal'],
+      ['Architecture', 'ARCHITECTURE'],
+      ['Source layout', 'reference/folder-structure'],
+    ]),
+    { label: 'Design decisions', collapsed: true, items: items([
+      ['PostgreSQL-only state', 'decisions/0001-postgres-only-state'],
+      ['HTTP and JSON API', 'decisions/0002-http-json-api'],
+      ['Step journal replay', 'decisions/0003-step-journal-replay'],
+      ['Retention by archive', 'decisions/0004-retention-by-archive-and-delete'],
+      ['Transactional event history', 'decisions/0005-event-history-in-the-state-transaction'],
+      ['Namespace limits', 'decisions/0006-namespace-limits'],
+      ['Restore-safe cleanup', 'decisions/0007-restore-safe-payload-cleanup'],
+      ['Staged payloads', 'decisions/0008-staged-payloads-for-big-fan-outs'],
+      ['Sticky workers', 'decisions/0009-sticky-workers'],
+      ['Tracing off by default', 'decisions/0010-opentelemetry-tracing-off-by-default'],
+      ['Replay input checks', 'decisions/0011-replay-checker-compares-inputs'],
+    ]) },
+  ] },
+];

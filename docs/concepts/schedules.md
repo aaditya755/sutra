@@ -99,6 +99,10 @@ Set this with `overlap`. The default is `SKIP`.
 | `CANCEL_OTHER` | Ask the open run to cancel (it cleans up), then start the new one. |
 | `TERMINATE_OTHER` | Stop the open run at once, then start the new one. |
 
+In this example each run takes two and a half hours and the schedule fires every hour. Choose a policy:
+
+<!-- demo: overlap -->
+
 Use `SKIP` for jobs that must not pile up. Use `ALLOW_ALL` only when each run is independent.
 
 ### Trigger now

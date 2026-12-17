@@ -12,7 +12,7 @@ An open-source, self-hosted workflow engine with retries, timers, signals, sched
 [![Go Reference](https://pkg.go.dev/badge/github.com/debrajrout/sutra/sdk.svg)](https://pkg.go.dev/github.com/debrajrout/sutra/sdk)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#run-your-first-workflow) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](https://debrajrout.github.io/sutra/) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
+[Quickstart](#run-your-first-workflow) · [How it works](https://debrajrout.github.io/sutra/guides/how-sutra-works/) · [Tutorial](docs/guides/tutorial.md) · [Recipes](docs/guides/recipes.md) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](https://debrajrout.github.io/sutra/) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
 [![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
 

@@ -17,6 +17,10 @@ Run 2:  step 1 Charge      -> returns saved receipt-42, no charge again
         step 3 Ship         -> runs now
 ```
 
+Step through it:
+
+<!-- demo: replay -->
+
 ## How to use it
 
 Write the workflow and register it on a worker:

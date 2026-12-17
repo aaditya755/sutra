@@ -1,0 +1,6 @@
+---
+import Default from '@astrojs/starlight/components/Hero.astro';
+import Landing from './Landing.astro';
+const { entry } = Astro.locals.starlightRoute;
+---
+{entry.id === '404' ? <Default /> : <Landing />}

@@ -1,0 +1,10 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+<StarlightPage frontmatter={{
+  title: 'Sutra: durable workflow engine for Go and PostgreSQL',
+  description: 'Sutra is an open-source, self-hosted durable workflow engine for Go. Workflow state lives in PostgreSQL, so work resumes after crashes, deploys and restarts.',
+  template: 'splash',
+  hero: { title: 'Go workflows that pick up where they stopped' },
+  head: [{ tag: 'title', content: 'Sutra: durable workflow engine for Go and PostgreSQL' }],
+}} />

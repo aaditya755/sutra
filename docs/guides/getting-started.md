@@ -1,52 +1,86 @@
-# Run and inspect an order
+# Run Sutra in five minutes
 
-Start with Docker Compose v2. Use the [prebuilt bundle](../../README.md#run-your-first-workflow) for Linux amd64 or build from the repository root:
+You will start Sutra, run one order and look at every step it took. You need **Docker with Compose v2**. You do not need Go or a cloud account.
+
+## 1. Start Sutra
+
+In an empty folder:
 
 ```sh
-docker compose --profile demo build
+curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/main/compose.release.yaml -o compose.yaml
 docker compose up -d --wait
-docker compose ps
-curl -fsS http://localhost:7233/readyz
 ```
 
-Expect the server and PostgreSQL to be healthy and the probe to return `ok`. The default stack stores state in a named volume. Keep its known credentials on loopback.
+This starts two containers: the Sutra server and PostgreSQL. Check that the server is ready:
 
-## 1. Execute a workflow
+```sh
+curl http://localhost:7233/readyz
+```
+
+It prints `ok`.
+
+> [!NOTE]
+> The images are built for Linux amd64. On a Mac with Apple silicon they run through Docker's emulation, so the first start is slower. You can also [build from source](../../README.md#build-from-source).
+
+## 2. Run an order
 
 ```sh
 docker compose run --rm hello
 ```
 
-The [example](../../examples/hello/main.go) starts a worker on the orders queue, registers OrderWorkflow, Charge and Ship, then starts a unique order. The worker records a simulated charge. The client sends an approval signal. A durable timer expires before the shipping activity runs. The final line contains `approved by demo, shipped TRK-order-`. Copy the order ID from the first line.
-
-## 2. Inspect the journal
-
-Open the [console](http://localhost:7233/sutra-con/console). Use `sutra_local_dev_admin_key` and the default namespace. Find the order in Workflows, open its history and compare the activity results with the output.
-
-To inspect the same run from a shell, substitute the printed ID:
-
-```sh
-export SUTRA_API_KEY=sutra_local_dev_admin_key
-export ORDER_ID=order-REPLACE_ME
-curl -fsS -H "Authorization: Bearer $SUTRA_API_KEY" \
-  "http://localhost:7233/api/v1/namespaces/default/workflows/$ORDER_ID"
+```text
+started order-1797428754250803048 5b52c02b-f2f1-4fab-bf62-e64de64125aa
+result: receipt-order-1797428754250803048-499 approved by demo, shipped TRK-order-1797428754250803048
 ```
 
-The status should be COMPLETED. See the [HTTP reference](../reference/http-api.md) for history and pending activity endpoints.
+In those few seconds, the [example program](../../examples/hello/main.go) started a worker, "charged" a card, waited for an approval, slept for two seconds and "shipped" the order. Nothing real was charged.
 
-## 3. Check persistence
+Your order has a different number. Copy it from the first line.
+
+## 3. See what happened
+
+Open the [console](http://localhost:7233/sutra-con/console) and sign in with this local key:
+
+```text
+sutra_local_dev_admin_key
+```
+
+Choose the `default` namespace and open your order. Each row is one saved step.
+
+![The console timeline of one order: Charge, approve, timer and Ship](../console-timeline.png)
+
+You can ask for the same order from a terminal:
+
+```sh
+curl -s -H "Authorization: Bearer sutra_local_dev_admin_key" \
+  http://localhost:7233/api/v1/namespaces/default/workflows/order-REPLACE_ME
+```
+
+The answer has `"status":"COMPLETED"`.
+
+## 4. Restart it
 
 ```sh
 docker compose restart server
 docker compose up -d --wait
 ```
 
-Repeat the same GET. The completed order should still exist. Starting the example again creates a different order. The example worker exits after its own run. Keep a long-running worker polling the queue when accepting work from other clients.
+Open the order again. It is still there, because it lives in PostgreSQL and not in the server.
 
-## 4. Develop locally
+## Stop it
 
-Ready to handle real requests? [Run a separate API and worker](service-integration.md) and approve an order while the worker is offline.
+`docker compose down` stops the containers and keeps your data. To delete the data too, run `docker compose down --volumes`.
 
-With Go 1.26, run `go run ./examples/hello`. For another endpoint supply both SUTRA_URL and SUTRA_API_KEY. Use a dedicated development namespace and test credentials. Change the simulated Ship activity, run a new order and compare the recorded result. Before changing workflow decisions, learn [how to test replay](replay-testing.md).
+## If something goes wrong
 
-Stop the server with `docker compose down`. It preserves the volume. The separate `make dev` environment shares the default HTTP port and adds test replicas, nginx and fake storage. See [troubleshooting](troubleshooting.md) for conflicts.
+| What you see | What to do |
+| --- | --- |
+| `port is already allocated` | Choose another port: `SUTRA_PORT=8233 docker compose up -d --wait`. Use that port in the links above. |
+| `--wait` never finishes | Run `docker compose logs server postgres` and read the last lines. |
+| The console rejects the key | Copy the key again without spaces. It works only with this local setup. |
+
+More in [Troubleshooting](troubleshooting.md).
+
+## Next
+
+Keep Sutra running and [build the order app yourself](tutorial.md). You will write the workflow, kill the worker and watch the order survive.

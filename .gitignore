@@ -26,5 +26,10 @@ test/compare/temporal/temporal
 
 # Documentation website
 site/
-.venv/
-docs-site/__pycache__/
+docs-site/node_modules/
+docs-site/.astro/
+# Copied from docs/ by docs-site/sync.mjs
+docs-site/src/content/docs/
+docs-site/public/*.png
+docs-site/public/*.svg
+!docs-site/public/sutra-mark.svg

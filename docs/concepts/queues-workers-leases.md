@@ -79,6 +79,10 @@ This stops a **zombie worker**. Imagine a worker that freezes, loses its lease, 
 
 The SDK handles `LEASE_LOST` for you: it drops the late result and logs a message.
 
+Freeze a worker and watch its late result being refused:
+
+<!-- demo: lease -->
+
 ## The reaper
 
 The **reaper** is a background loop in every server. It runs every `SUTRA_REAPER_INTERVAL` (1 second by default). It finds tasks whose lease has run out, which means the worker died or stalled:

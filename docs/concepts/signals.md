@@ -6,6 +6,10 @@ A **signal** is a message you send to a running workflow. For example, "approved
 
 Each run has its own **mailbox**. Sutra keeps every signal until the workflow receives it. A signal is received **exactly once**.
 
+Send a few messages while the workflow is busy:
+
+<!-- demo: signal -->
+
 ## How to use it
 
 Send a signal from any service:
