@@ -1,7 +1,11 @@
 {
-"README.md":["Sutra: durable workflow engine for Go and PostgreSQL","Sutra is an open-source, self-hosted durable workflow engine for Go. Workflow state lives in PostgreSQL, so work resumes after crashes, deploys and restarts."],
+"README.md":["Durable workflow engine for Go and PostgreSQL","Sutra is an open-source, self-hosted durable workflow engine for Go. Workflow state lives in PostgreSQL, so work resumes after crashes, deploys and restarts."],
 "guides/getting-started.md":["Get started: run a durable Go workflow with Docker","Start Sutra with Docker Compose, run a durable order workflow in Go and follow its retries, timers and signals in the web console."],
 "guides/service-integration.md":["Add durable workflows to a Go service","Add Sutra to a Go API and worker. Start a workflow, wait for a human approval and keep the order moving across worker restarts."],
+"guides/webhooks.md":["Handle approval webhooks in Go with signal-with-start","Connect an approval webhook to a Go workflow. Test duplicate deliveries locally and use stable request IDs to retry safely."],
+"guides/shipping.md":["Retry a shipping API call safely in Go","Pass an idempotency key from a Go activity to a carrier API and test what happens when the response is lost after label creation."],
+"performance.md":["Workflow benchmarks and recovery tests","Review Sutra throughput, p99 latency and recovery measurements on Mac and Windows, including missed load targets and reproducible test data."],
+"guides/recovery.md":["Test Go workflow recovery after a worker restart","Stop a Sutra worker, send an approval while it is offline and verify the original order completes after restart. Learn when activities can retry."],
 "guides/writing-workflows.md":["Writing durable workflows in Go","Write Sutra workflows in Go: activities, retries, timers, signals, cancellation and the rules that keep workflow code safe to replay."],
 "guides/when-to-use-sutra.md":["Sutra vs Temporal, DBOS, Hatchet and River for Go","When to choose Sutra for durable workflows in Go, and when Temporal, DBOS, Hatchet or River is a better fit. Includes Sutra's current limits."],
 "guides/moving-from-temporal.md":["Moving from Temporal to Sutra: Go SDK mapping","Map Temporal Go SDK calls to Sutra: workflows, activities, signals, timers, child workflows, versioning and retry policies, with the key differences."],

@@ -52,6 +52,9 @@ nav:
   - Guides:
       - Get started: guides/getting-started.md
       - Integrate a Go service: guides/service-integration.md
+      - Approval webhooks: guides/webhooks.md
+      - Shipping retries: guides/shipping.md
+      - Test recovery: guides/recovery.md
       - Writing workflows: guides/writing-workflows.md
       - When to use Sutra: guides/when-to-use-sutra.md
       - Moving from Temporal: guides/moving-from-temporal.md
@@ -91,6 +94,7 @@ nav:
           - Payloads: concepts/payloads-and-gcs.md
           - Payload cleanup: concepts/payload-cleanup.md
           - Retention and archive: concepts/retention-and-archive.md
+  - Performance: performance.md
   - Reference:
       - HTTP API: reference/http-api.md
       - Settings: reference/settings.md

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 588" role="img" aria-labelledby="title">
+  <title id="title">Where workflow state lives</title>
+  <rect width="680" height="588" rx="20" fill="#171438"/>
+  <g font-family="system-ui,sans-serif" fill="white">
+    <text x="32" y="48" font-size="26" font-weight="bold">Where workflow state lives</text>
+    <g fill="none" stroke="#ffca69" stroke-width="3">
+      <path d="M52 113V313M52 213H22V413H52V513"/>
+    </g>
+    <g transform="translate(52 113)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Go service</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Start a run or send a signal</text>
+    </g>
+    <g transform="translate(52 213)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Sutra server</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">HTTP API, console and task leases</text>
+    </g>
+    <g transform="translate(52 313)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">PostgreSQL</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Journal, timers, signals and tasks</text>
+    </g>
+    <g transform="translate(52 413)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Go worker</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Poll the server and execute activities</text>
+    </g>
+    <g transform="translate(52 513)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">External provider</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Deduplicate calls by operation key</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 588" role="img" aria-labelledby="title">
+  <title id="title">Recovery after a worker stops</title>
+  <rect width="680" height="588" rx="20" fill="#171438"/>
+  <g font-family="system-ui,sans-serif" fill="white">
+    <text x="32" y="48" font-size="26" font-weight="bold">Recovery after a worker stops</text>
+    <g fill="none" stroke="#ffca69" stroke-width="3">
+      <path d="M52 113V513"/>
+    </g>
+    <g transform="translate(52 113)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Worker A</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Saves a charge receipt via Sutra</text>
+    </g>
+    <g transform="translate(52 213)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Worker A stops</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">The journal remains in PostgreSQL</text>
+    </g>
+    <g transform="translate(52 313)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Approval arrives</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Sutra records the signal and queues work</text>
+    </g>
+    <g transform="translate(52 413)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Worker B</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Replays the workflow using the receipt</text>
+    </g>
+    <g transform="translate(52 513)">
+      <circle r="10" fill="#ffca69"/>
+      <rect x="32" y="-42" width="560" height="84" rx="12" fill="#2d295d"/>
+      <text x="54" y="-5" font-size="23" font-weight="bold">Shipping activity</text>
+      <text x="54" y="24" font-size="20" fill="#dedbff">Runs with a stable idempotency key</text>
+    </g>
+  </g>
+</svg>

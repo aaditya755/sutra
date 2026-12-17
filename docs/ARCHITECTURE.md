@@ -28,6 +28,10 @@ Process orders, wait for approval signals, retry webhooks, and run scheduled imp
 
 ## 3. The big picture
 
+![The service and workers connect to Sutra over HTTP. Sutra persists workflow state in PostgreSQL. Workers call external providers.](deployment.svg)
+
+Workers poll the server over HTTP. Keep database credentials on the server and carrier credentials with the worker. The worker can run separately from the application that accepts requests.
+
 ```
    Go applications (order-service, import-service, ...)
    ┌───────────────────────────────────────────────┐

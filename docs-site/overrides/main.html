@@ -13,7 +13,21 @@
   <meta property="og:image:height" content="640">
   <meta property="og:image:alt" content="Sutra: durable workflows for Go, backed by PostgreSQL">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ title | e }}">
+  <meta name="twitter:description" content="{{ description | e }}">
+  <meta name="twitter:image" content="{{ image }}">
+  <meta name="twitter:image:alt" content="Sutra, durable workflows for Go backed by PostgreSQL">
+  {% if not page %}
+  <meta name="robots" content="noindex">
+  {% elif not page.is_homepage %}
+  <script type="application/ld+json">
+  {{ {"@context": "https://schema.org", "@type": "TechArticle", "headline": title,
+      "description": description, "url": page.canonical_url, "inLanguage": "en",
+      "isPartOf": {"@type": "WebSite", "name": "Sutra", "url": config.site_url}} | tojson }}
+  </script>
+  {% endif %}
   {% if page and page.is_homepage %}
+  <script src="{{ 'lab.js' | url }}" defer></script>
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Sutra","description":{{ description | tojson }},"url":{{ config.site_url | tojson }},"codeRepository":{{ config.repo_url | tojson }},"programmingLanguage":"Go","license":"https://www.apache.org/licenses/LICENSE-2.0","image":{{ image | tojson }}}
   </script>

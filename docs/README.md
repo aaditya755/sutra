@@ -13,6 +13,10 @@ Start with a [local order](guides/getting-started.md). For an existing app, foll
 | Run a service | [Installation](guides/self-hosting.md) → [Helm](../deploy/helm/sutra/README.md) → [Operations](guides/operating.md) → [Restore drill](guides/restore-runbook.md) |
 | Investigate a failure | [Troubleshooting](guides/troubleshooting.md) → [Health](concepts/health-and-supervision.md) → [Event history](concepts/event-history.md) → [Tracing](concepts/tracing.md) |
 
+[Test recovery after a worker restart](guides/recovery.md) using the sample order service.
+
+[Approval webhooks](guides/webhooks.md) · [Shipping retries](guides/shipping.md) · [Performance and recovery](performance.md)
+
 ## Workflow patterns
 
 - Wait for [timers](concepts/timers.md) or [signals](concepts/signals.md), [start with a signal](concepts/signal-with-start.md), and [select between events](concepts/select-and-cancel.md).

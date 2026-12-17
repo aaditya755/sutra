@@ -27,7 +27,7 @@ def on_config(config):
 
 
 def on_files(files, config):
-    for name in ("site.css", "sutra-mark.svg"):
+    for name in ("site.css", "sutra-mark.svg", "lab.js"):
         files.append(File.generated(config, name, content=(SITE / name).read_text(encoding="utf-8")))
     return files
 
@@ -40,7 +40,10 @@ def on_page_markdown(markdown, page, config, files):
     if src == "README.md":
         page.meta["hide"] = ["navigation", "toc"]
         home = (SITE / "home.md").read_text(encoding="utf-8").replace("](../docs/", "](")
-        markdown = home + "\n" + markdown.split("\n", 1)[1]  # one H1 per page
+        _, section, directory = markdown.partition("## Workflow patterns")
+        if not section:
+            raise PluginError("Missing Workflow patterns section in docs/README.md")
+        markdown = home + "\n" + section + directory
 
     def rewrite(match):
         target, mark, anchor = match[2].partition("#")
@@ -82,3 +85,12 @@ def on_page_markdown(markdown, page, config, files):
             out.append("")
         out.append(line)
     return "\n".join(out)
+
+
+def on_post_page(output, page, config):
+    # Keep the repository link static. Material otherwise queries GitHub for
+    # release stats on every visit, including projects with only pre-releases.
+    return output.replace(' data-md-component="source"', '').replace(
+        'data-md-component="search" role="dialog"',
+        'data-md-component="search" role="dialog" aria-label="Search documentation"',
+    )

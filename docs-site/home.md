@@ -1,34 +1,87 @@
-# Durable workflows for Go, backed by PostgreSQL
+<div class="sutra-home" markdown="1">
+<div class="sutra-hero" markdown="1">
+<div markdown="1">
+<span class="sutra-label">SUTRA &nbsp; / &nbsp; GO + POSTGRESQL</span>
 
-Sutra is an open-source, self-hosted **durable workflow engine**. You write a workflow as ordinary Go code. Sutra saves each step in PostgreSQL, so the workflow continues from its last saved step after a crash, deploy or restart.
+# Durable workflows for Go { #durable-workflows-for-go-backed-by-postgresql }
 
-[Run your first workflow](../docs/guides/getting-started.md){ .md-button .md-button--primary } [Add it to a Go service](../docs/guides/service-integration.md){ .md-button }
+Sutra is an open-source workflow engine you host yourself. Write each step in Go. PostgreSQL keeps the history so work can resume after a crash or deploy.
 
-```go
-receipt, err := sutra.ExecuteActivity[string](../docs/ctx, "Charge", o, opts).Get(ctx)
-if err != nil {
+[Run your first workflow](../docs/guides/getting-started.md){ .md-button .md-button--primary }
+[Explore the Go example](../docs/guides/service-integration.md){ .md-button }
+
+</div>
+<div class="sutra-trace">
+<div><span>Order #1050</span><strong>Completed</strong></div>
+<ol>
+<li>Charge customer<small>Receipt saved</small></li>
+<li>Wait for approval<small>Signal received</small></li>
+<li>Pause for two seconds<small>Timer fired</small></li>
+<li>Ship order<small>Tracking ID returned</small></li>
+</ol>
+</div>
+</div>
+
+<span id="what-you-get"></span>
+<span id="is-sutra-right-for-you"></span>
+
+## Choose a path
+
+<div class="sutra-paths" markdown="1">
+
+- **[Build a workflow](../docs/guides/writing-workflows.md)**
+  Put API calls in activities, handle retries and wait for signals.
+- **[Test recovery](../docs/guides/recovery.md)**
+  Stop a worker mid-order and check exactly what ran after it restarted.
+- **[Self-host Sutra](../docs/guides/self-hosting.md)**
+  Plan PostgreSQL availability, deploy the server and test failover.
+- **[Evaluate the trade-offs](../docs/guides/when-to-use-sutra.md)**
+  Compare Sutra with Temporal, DBOS, Hatchet and River.
+- **[Debug a run](../docs/guides/troubleshooting.md)**
+  Trace a delayed job through its queue, worker and event history.
+- **[Explore the HTTP API](../docs/reference/http-api.md)**
+  Start a workflow, send an approval and query the result.
+
+</div>
+
+[Performance and recovery](../docs/performance.md) · [System architecture](../docs/ARCHITECTURE.md) · [Approval webhooks](../docs/guides/webhooks.md) · [Shipping retries](../docs/guides/shipping.md)
+
+## What happens if the worker stops?
+
+<div class="sutra-lab" data-sutra-lab hidden>
+<label for="scenario">Try a failure in this browser simulation</label>
+<select id="scenario">
+<option value="approval">Worker stops before approval</option>
+<option value="retry">Carrier response goes missing</option>
+</select>
+<div role="status" aria-atomic="true"></div>
+<button type="button" class="md-button md-button--primary">Start</button>
+</div>
+
+Suppose an order is waiting for approval. The charge receipt is already in the journal. A replacement worker replays the Go function, reads the saved receipt and resumes the wait. Approval can arrive while the worker is offline.
+
+~~~go
+// Inside a workflow, wait for an approval and a durable timer.
+var approver string
+sutra.GetSignalChannel(ctx, "approve").Receive(ctx, &approver)
+if err := sutra.Sleep(ctx, 2*time.Second); err != nil {
     return "", err
 }
-var approver string
-sutra.GetSignalChannel(ctx, "approve").Receive(ctx, &approver) // Waits for hours or days.
-sutra.Sleep(ctx, 2*time.Second)                                // Survives worker restarts.
+~~~
 
-tracking, err := sutra.ExecuteActivity[string](../docs/ctx, "Ship", o.ID, opts).Get(ctx)
-```
+[Read the complete order example](../examples/hello/main.go) or [learn how replay works](../docs/concepts/workflows-and-journal.md).
 
-## What you get
+!!! warning "Protect external calls"
+    A provider can accept a charge before the worker saves its receipt. Use an [idempotency key](../docs/concepts/activities.md) so retries cannot charge the customer twice.
 
-- **[Retries and timeouts](../docs/concepts/activities.md)** for calls to payment providers, APIs and other services.
-- **[Durable timers](../docs/concepts/timers.md) and [cron schedules](../docs/concepts/schedules.md)** stored in PostgreSQL.
-- **[Signals](../docs/concepts/signals.md)** for approvals and other events that arrive while a workflow waits.
-- **[Child workflows](../docs/concepts/child-workflows.md), [versioning](../docs/concepts/versioning-and-blocked.md) and [replay tests](../docs/guides/replay-testing.md)** for workflows that grow and change.
-- **A built-in web console** to search runs, follow each step and retry failures.
+## Follow an order in the console
 
-You run one Go binary and PostgreSQL. Cloud Storage is optional, for large payloads and archives.
+Open a run to see which step finished, how long it took and what it returned. In the demo below, order #1050 moved from charge to shipment in four seconds.
 
-![Sutra console timeline showing an order workflow: charge, approval, timer and shipping](../docs/console-timeline.png)
+![Sutra console showing the charge, approval, two-second timer and shipment for order 1050](../docs/console-timeline.png){ loading=lazy }
 
-## Is Sutra right for you?
+## Before going live
 
-Sutra suits Go teams that want durable workflows on a PostgreSQL database they already know how to run. It is a **public beta** with a Go SDK and an HTTP API. If you need several languages or a managed cloud service, another tool will fit better. [Compare Sutra with Temporal, DBOS, Hatchet and River](../docs/guides/when-to-use-sutra.md).
+Sutra is a **public beta**. Match the server and Go SDK versions, [test replay](../docs/guides/replay-testing.md) and [practice restoring PostgreSQL](../docs/guides/restore-runbook.md). The [Mac and Windows benchmark report](../benchmarks/results/2026-12-14-15/report.md) covers recovery drills, load limits and missed targets.
 
+</div>

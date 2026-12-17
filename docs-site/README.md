@@ -5,7 +5,8 @@ The site at <https://debrajrout.github.io/sutra/> is built from [docs](../docs/R
 | File | Purpose |
 | --- | --- |
 | `pages.json` | Search title and description for each page. The build fails if a page has none. |
-| `home.md` | Introduction shown above `docs/README.md` on the home page |
+| `home.md` | Home page followed by the directory from Workflow patterns onward |
+| `lab.js` | Two browser-only failure simulations on the home page |
 | `hooks.py` | Adapts GitHub Markdown and points links outside `docs/` to GitHub |
 | `social-preview.html` | Source of `docs/social-preview.png` (1280 × 640) |
 

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 310" role="img" aria-labelledby="title">
+<title id="title">Median batch throughput in workflows per second, 12 logical CPUs</title>
+<rect width="880" height="310" rx="16" fill="#102037"/>
+<g font-family="system-ui,sans-serif" fill="#f2f6ff" font-size="18">
+<text x="32" y="42" font-size="23" font-weight="bold">Median workflows per second</text>
+<text x="32" y="72" fill="#b8c9df">12 logical CPUs / standard cycles 106-120 vs. large cycles 0-39</text>
+<text x="32" y="119">Three activities / 5k</text><rect x="265" y="99" width="265" height="26" rx="4" fill="#64e0c2"/><text x="543" y="119" font-weight="bold">53</text>
+<text x="32" y="159">Three activities / 10k</text><rect x="265" y="139" width="195" height="26" rx="4" fill="#adadff"/><text x="473" y="159" font-weight="bold">39</text>
+<text x="32" y="223">Timer / 10k</text><rect x="265" y="203" width="520" height="26" rx="4" fill="#64e0c2"/><text x="798" y="223" font-weight="bold">104</text>
+<text x="32" y="263">Timer / 20k</text><rect x="265" y="243" width="445" height="26" rx="4" fill="#adadff"/><text x="723" y="263" font-weight="bold">89</text>
+</g></svg>
