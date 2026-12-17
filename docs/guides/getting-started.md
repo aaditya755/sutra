@@ -52,7 +52,8 @@ Choose the `default` namespace and open your order. Each row is one saved step.
 You can ask for the same order from a terminal:
 
 ```sh
-curl -s -H "Authorization: Bearer sutra_local_dev_admin_key" \
+SUTRA_API_KEY=sutra_local_dev_admin_key  # Local demo only
+curl -s -H "Authorization: Bearer $SUTRA_API_KEY" \
   http://localhost:7233/api/v1/namespaces/default/workflows/order-REPLACE_ME
 ```
 
