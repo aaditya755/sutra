@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-beta.3 (2026-12-18)
 
 - Synchronize Go worker startup, health checks and shutdown so a stopped worker cannot start new pollers. Release the interrupt signal subscription after the first signal.
 - Deny unknown roles and namespace permissions. Check custom role names before upgrading.

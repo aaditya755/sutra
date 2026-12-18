@@ -1,9 +1,9 @@
-# Sutra v0.1.0-beta.2, local use only.
+# Sutra v0.1.0-beta.3, local use only.
 name: sutra-beta
 services:
   postgres:
     platform: linux/amd64
-    image: ghcr.io/debrajrout/sutra-postgres@sha256:061d5b152cb4c055714b1a5507c9d59714051b71f575bd76d8c204fafd98dfa2
+    image: ghcr.io/debrajrout/sutra-postgres@sha256:7edc5dbfc59d1a85a7c8de4aff7a158a0f02fee07472ceac14869ee7e85fff4f
     environment:
       POSTGRES_USER: sutra
       POSTGRES_PASSWORD: local-only
@@ -15,7 +15,7 @@ services:
       retries: 30
   server:
     platform: linux/amd64
-    image: ghcr.io/debrajrout/sutra@sha256:11b5a8036aebf29101ad3316470d18fe1e397d5ade51aaff083e211b76eb7d02
+    image: ghcr.io/debrajrout/sutra@sha256:01224ddc9ad8754280737821e37728af5777f52c412488e47c1539cf3e7a8184
     depends_on:
       postgres: {condition: service_healthy}
     ports: ["127.0.0.1:${SUTRA_PORT:-7233}:7233"]
@@ -25,7 +25,7 @@ services:
   hello:
     profiles: [demo]
     platform: linux/amd64
-    image: ghcr.io/debrajrout/sutra-hello@sha256:010c9f47b73627edf684327863dcbbe86c4fb8ad0973ea7b1ed1b73cbfb20c65
+    image: ghcr.io/debrajrout/sutra-hello@sha256:b7364a4f6aeb0fbad85038b523d7d79e2c281d8e9edd5f78b6564688b47685b3
     depends_on:
       server: {condition: service_healthy}
     environment:
