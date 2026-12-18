@@ -712,6 +712,10 @@ func GetVersion(ctx Context, changeID string, minSupported, maxSupported int) in
 
 // SetTags adds or changes the run's search tags (see Client.ListWorkflows).
 func SetTags(ctx Context, tags map[string]any) {
+	// The task already carries committed tags. Only live writes may change them.
+	if ctx.env.historical() {
+		return
+	}
 	for k, v := range tags {
 		ctx.env.tags[k] = v
 	}
@@ -724,7 +728,10 @@ func SetState(ctx Context, v any) {
 	if err != nil {
 		panic(fmt.Errorf("sutra: encode state: %w", err))
 	}
-	ctx.env.state = b
+	// Keep JSON validation during replay without replacing committed state.
+	if !ctx.env.historical() {
+		ctx.env.state = b
+	}
 }
 
 // finalCommands adds tag/state updates when they changed during this task.

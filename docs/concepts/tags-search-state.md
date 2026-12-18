@@ -81,6 +81,7 @@ The last value wins. Keep it small: a status and a count, not the whole data set
 
 - Tags are for search, not for storing data. Keep them few and short.
 - Search matches exact values only. There is no "starts with" or range search.
+- A replacement worker reads the last committed tags and state. Replaying a previous task does not republish its progress. For example, renaming a label in a new build leaves a waiting order unchanged until a live task updates it.
 - State is one value per run, and each new `SetState` replaces the old one.
 - `ListWorkflows` returns up to 1000 runs. Use `Limit` to keep it small.
 - Tags and state are not signals. Do not wait on them from another service. Use a signal instead.

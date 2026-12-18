@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -665,5 +666,57 @@ func TestReplayErrorMatchesBlockedTaskError(t *testing.T) {
 	var re *ReplayError
 	if !errors.As(err, &re) || !strings.HasSuffix(failure.Message, re.Message) {
 		t.Fatalf("worker says %q, replayer says %v", failure.Message, err)
+	}
+}
+
+// A replacement worker may run a build with different progress labels.
+// Replaying an already committed task must not republish those labels.
+func TestReplayPreservesCommittedProgress(t *testing.T) {
+	build := func(label string) workflowDef {
+		return def(func(ctx Context, _ int) (string, error) {
+			SetTags(ctx, map[string]any{"stage": label})
+			SetState(ctx, label)
+			var approved bool
+			GetSignalChannel(ctx, "approval").Receive(ctx, &approved)
+			SetTags(ctx, map[string]any{"stage": "shipping"})
+			SetState(ctx, "shipping")
+			return "done", nil
+		})
+	}
+	s := newSim(t, "order", build("waiting"), 0)
+	s.task()
+	s.def = build("awaiting approval")
+	// An unrelated signal schedules a new task but leaves approval pending.
+	s.signal("other", true)
+	for _, c := range s.task() {
+		if c.Kind == api.CmdSetTags || c.Kind == api.CmdSetState {
+			t.Errorf("replay republished historical progress: %s", c.Kind)
+		}
+	}
+	if s.doc.Run.Tags["stage"] != "waiting" || string(s.doc.Run.State) != `"waiting"` {
+		t.Error("replay changed the last committed progress")
+	}
+	s.signal("approval", true)
+	// Lose the first worker after it processes approval but before commit.
+	// A new worker must reproduce the same commands from durable data alone.
+	n := s.doc.Run.TaskCount + 1
+	attempt := func(number int) *api.CompleteWorkflowTaskRequest {
+		t.Helper()
+		doc := s.history()
+		req, failure := replay(s.def, &api.WorkflowTask{
+			TaskNumber: n, Attempt: number, Run: doc.Run, Steps: doc.Steps, Signals: doc.Signals,
+		})
+		if failure != nil {
+			t.Fatalf("attempt %d: %v", number, failure)
+		}
+		return req
+	}
+	first, retry := attempt(1), attempt(2)
+	if !reflect.DeepEqual(first, retry) {
+		t.Fatalf("retry changed completion: first=%+v retry=%+v", first, retry)
+	}
+	s.apply(retry, n)
+	if s.doc.Run.Tags["stage"] != "shipping" || string(s.doc.Run.State) != `"shipping"` {
+		t.Error("live progress was not published")
 	}
 }

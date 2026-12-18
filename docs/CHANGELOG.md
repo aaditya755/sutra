@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve committed tags and state when a replacement Go worker replays earlier tasks. Changes to progress labels now take effect when a live task publishes them.
+
 - During migration retries, rebuild an invalid concurrent index only on the intended table. Preserve same-named indexes in other PostgreSQL schemas.
 
 - Update `golang.org/x/net` to v0.64.0 to fix CVE-2026-97044 and CVE-2026-97047.
