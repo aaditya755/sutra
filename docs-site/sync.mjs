@@ -1,7 +1,7 @@
 // Copy ../docs into Starlight's content folder. The files in docs/ stay plain
 // Markdown that reads well on GitHub; everything the website needs is added here.
 import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync, statSync, readdirSync, cpSync } from 'node:fs';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? (dir === DOCS && SKIP.has(e.name) ? [] : walk(join(dir, e.name))) : [join(dir, e.name)]);
 }
-const files = walk(DOCS).map((f) => relative(DOCS, f));
+const files = walk(DOCS).map((f) => relative(DOCS, f).split(sep).join('/'));
 const pages = files.filter((f) => f.endsWith('.md'));
 const missing = pages.filter((p) => !PAGES[p]).concat(Object.keys(PAGES).filter((p) => !pages.includes(p)));
 if (missing.length) throw new Error(`docs-site/pages.json and docs/ disagree about: ${missing.join(', ')}`);
@@ -40,7 +40,7 @@ function link(src, target) {
 
 function convert(src) {
   const [title, description] = PAGES[src];
-  const lines = readFileSync(join(DOCS, src), 'utf8').split('\n');
+  const lines = readFileSync(join(DOCS, src), 'utf8').split(/\r?\n/);
   const h1 = lines.findIndex((l) => l.startsWith('# '));
   if (h1 < 0) throw new Error(`${src}: no H1`);
   const heading = lines[h1].slice(2).trim();

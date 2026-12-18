@@ -8,7 +8,7 @@ import { orderMarkup } from '../demos/order-markup';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const { title } = Astro.locals.starlightRoute.entry.data.hero!;
 const recipe = (heading: string) => {
-  const part = recipes.split(`\n## ${heading}\n`)[1];
+  const part = recipes.replaceAll('\r\n', '\n').split(`\n## ${heading}\n`)[1];
   const code = part && /```go\n([\s\S]*?)```/.exec(part)?.[1];
   if (!code) throw new Error(`recipes.md has no code under "${heading}"`);
   return code.trimEnd().replace(/\t/g, '    ');

@@ -1,6 +1,6 @@
 // Check the built site: one H1, unique titles and descriptions, canonical URLs, sitemap, local files.
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 const SITE = resolve(import.meta.dirname, '../site');
 const ORIGIN = 'https://debrajrout.github.io';
@@ -10,7 +10,7 @@ const seen = new Map();
 // The old site had /sitemap.xml. Keep that address for search engines that already know it.
 copyFileSync(join(SITE, 'sitemap-0.xml'), join(SITE, 'sitemap.xml'));
 const sitemap = readdirSync(SITE).filter((f) => /^sitemap-\d+\.xml$/.test(f)).map((f) => readFileSync(join(SITE, f), 'utf8')).join('');
-const pages = readdirSync(SITE, { recursive: true }).filter((f) => f.endsWith('.html') && f !== '404.html');
+const pages = readdirSync(SITE, { recursive: true }).map((f) => f.split(sep).join('/')).filter((f) => f.endsWith('.html') && f !== '404.html');
 const decode = (s) => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? "'");
 
 for (const name of pages) {
