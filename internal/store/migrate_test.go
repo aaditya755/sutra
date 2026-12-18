@@ -12,7 +12,7 @@ func TestSplitStatements(t *testing.T) {
 	if len(got) != 3 || !strings.HasSuffix(got[1], "WHERE y IS NOT NULL;") || got[2] != "DROP INDEX CONCURRENTLY IF EXISTS c;" {
 		t.Fatalf("got %q", got)
 	}
-	if m := concurrentIndex.FindStringSubmatch(got[1]); m == nil || m[1] != "b" {
+	if m := concurrentIndex.FindStringSubmatch(got[1]); m == nil || m[1] != "b" || m[2] != "t" {
 		t.Fatalf("index name: %v", m)
 	}
 }
@@ -32,6 +32,9 @@ func TestNoTransactionMigrationsAreRerunnable(t *testing.T) {
 			u := strings.ToUpper(s)
 			ok := strings.HasPrefix(u, "CREATE INDEX CONCURRENTLY IF NOT EXISTS") || strings.HasPrefix(u, "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS") ||
 				strings.HasPrefix(u, "DROP INDEX CONCURRENTLY IF EXISTS")
+			if strings.HasPrefix(u, "CREATE ") && !concurrentIndex.MatchString(s) {
+				t.Errorf("%s: index recovery cannot parse %s", e.Name(), s)
+			}
 			if !ok {
 				t.Errorf("%s: statement is not rerunnable outside a transaction: %s", e.Name(), s)
 			}

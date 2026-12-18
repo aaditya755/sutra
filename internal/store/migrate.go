@@ -172,20 +172,26 @@ func lockRetryable(err error) bool {
 // if the process stops half way, the next start runs the whole file again.
 const noTransaction = "-- sutra:no-transaction"
 
-var concurrentIndex = regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+(\w+)`)
+var concurrentIndex = regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+([\w.]+)\s*\(`)
 
 func applyWithoutTransaction(ctx context.Context, conn *pgxpool.Conn, name, body string) error {
 	for _, stmt := range splitStatements(body) {
 		// An interrupted concurrent build leaves an INVALID index that IF NOT EXISTS
 		// would keep forever. Drop it so the build runs again.
 		if m := concurrentIndex.FindStringSubmatch(stmt); m != nil {
-			var invalid bool
-			if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-				WHERE c.relname = $1 AND NOT i.indisvalid)`, m[1]).Scan(&invalid); err != nil {
+			// CREATE INDEX puts the index in the table's schema. The first
+			// matching index on search_path may belong to another table.
+			var schema, index string
+			err := conn.QueryRow(ctx, `SELECT n.nspname, c.relname
+				FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE i.indrelid = to_regclass($2) AND c.relname = $1 AND NOT i.indisvalid`,
+				strings.ToLower(m[1]), m[2]).Scan(&schema, &index)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("migration %s: %w", name, err)
 			}
-			if invalid {
-				if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+pgx.Identifier{m[1]}.Sanitize()); err != nil {
+			if err == nil {
+				if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+pgx.Identifier{schema, index}.Sanitize()); err != nil {
 					return fmt.Errorf("migration %s: drop invalid index %s: %w", name, m[1], err)
 				}
 			}

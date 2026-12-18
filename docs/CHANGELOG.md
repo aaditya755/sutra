@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- During migration retries, rebuild an invalid concurrent index only on the intended table. Preserve same-named indexes in other PostgreSQL schemas.
+
 - Update `golang.org/x/net` to v0.64.0 to fix CVE-2026-97044 and CVE-2026-97047.
 
 - Add a [documentation website](https://debrajrout.github.io/sutra/) built from these files, and a guide on [when to use Sutra](guides/when-to-use-sutra.md).

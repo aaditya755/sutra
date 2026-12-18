@@ -145,3 +145,50 @@ func TestMigrationLockGivesUpAfterAttemptsDB(t *testing.T) {
 		t.Fatal("a failed migration left changes behind")
 	}
 }
+
+// A failed concurrent build leaves an invalid index. A different schema may
+// already have a healthy index with the same name, earlier on search_path.
+func TestMigrationIndexRecoveryDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	ctx := context.Background()
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	run := func(sql string) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE SCHEMA mig_other")
+	defer run("DROP SCHEMA mig_other CASCADE")
+	run("CREATE TABLE mig_other.unrelated (id int)")
+	run("CREATE INDEX mig_shared ON mig_other.unrelated (id)")
+	run("CREATE TABLE public.mig_target (id int)")
+	defer run("DROP TABLE public.mig_target")
+	run("SET search_path TO mig_other, public")
+	defer run("RESET search_path")
+	run("INSERT INTO mig_target VALUES (1), (1)")
+	const stmt = "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS mig_shared ON mig_target (id);"
+	var pgErr *pgconn.PgError
+	if _, err := conn.Exec(ctx, stmt); !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("expected unique violation during index creation, got %v", err)
+	}
+	run("TRUNCATE mig_target")
+	for range 2 {
+		if err := applyWithoutTransaction(ctx, conn, "test.sql", stmt); err != nil {
+			t.Fatal(err)
+		}
+		var valid int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_index
+		WHERE indexrelid IN (to_regclass('mig_other.mig_shared'), to_regclass('public.mig_shared'))
+		AND indisvalid`).Scan(&valid); err != nil {
+			t.Fatal(err)
+		}
+		if valid != 2 {
+			t.Fatalf("expected both indexes to be valid after retry, got %d", valid)
+		}
+	}
+}
