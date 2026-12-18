@@ -89,9 +89,14 @@ func waitHealth(t *testing.T, what string, timeout time.Duration, fn func(code i
 	return healthResp{}
 }
 
+// Match the Compose project used by faultCompose, including isolated test stacks.
+func composeContainer(service string) string {
+	return getenv("COMPOSE_PROJECT_NAME", "sutra") + "-" + service + "-1"
+}
+
 func faultContainerState(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", "sutra-sutra-fault-1").Output()
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", composeContainer("sutra-fault")).Output()
 	if err != nil {
 		return "gone"
 	}
@@ -175,7 +180,7 @@ func TestSV3_CrashLoopUnhealthyThenExit(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Logf("unhealthy after %v, exited after %v", unhealthyAt.Round(time.Second), time.Since(start).Round(time.Second))
-	out, _ := exec.Command("docker", "logs", "sutra-sutra-fault-1").CombinedOutput()
+	out, _ := exec.Command("docker", "logs", composeContainer("sutra-fault")).CombinedOutput()
 	if !strings.Contains(string(out), `stayed unhealthy`) {
 		t.Fatal("exit reason not logged")
 	}
@@ -333,7 +338,7 @@ func TestSV8_HungLoopFatalExitStillExits(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Logf("exited %v after start", time.Since(start).Round(time.Second))
-	out, _ := exec.Command("docker", "logs", "sutra-sutra-fault-1").CombinedOutput()
+	out, _ := exec.Command("docker", "logs", composeContainer("sutra-fault")).CombinedOutput()
 	if !strings.Contains(string(out), "stayed unhealthy") {
 		t.Fatal("exit reason not logged")
 	}
@@ -346,7 +351,7 @@ func TestSV9_ShutdownWithHungLoop(t *testing.T) {
 	waitHealth(t, "ready", 60*time.Second, func(code int, h healthResp) bool { return code == 200 || code == 503 })
 	time.Sleep(2 * time.Second)
 	t0 := time.Now()
-	cmd := exec.Command("docker", "stop", "-t", "30", "sutra-sutra-fault-1")
+	cmd := exec.Command("docker", "stop", "-t", "30", composeContainer("sutra-fault"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker stop: %v %s", err, out)
 	}
@@ -356,7 +361,7 @@ func TestSV9_ShutdownWithHungLoop(t *testing.T) {
 	if st == "exited 137" || took > 25*time.Second {
 		t.Fatalf("server did not shut down by itself (killed after %v): %s", took, st)
 	}
-	out, _ := exec.Command("docker", "logs", "sutra-sutra-fault-1").CombinedOutput()
+	out, _ := exec.Command("docker", "logs", composeContainer("sutra-fault")).CombinedOutput()
 	if strings.Contains(string(out), "final usage flush failed") {
 		t.Fatal("final usage flush failed")
 	}
@@ -398,7 +403,7 @@ func TestSV10_DatabaseFrozenLivenessStaysUp(t *testing.T) {
 		// The replicas are probed directly, like a kubelet does: through nginx, requests
 		// hanging on the frozen database make nginx mark them down (a proxy effect).
 		for _, r := range []string{"sutra-1", "sutra-2"} {
-			out, err := exec.Command("docker", "exec", "sutra-lb-1", "curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}",
+			out, err := exec.Command("docker", "exec", composeContainer("lb"), "curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}",
 				"http://"+r+":7233/healthz").Output()
 			if err != nil || string(out) != "200" {
 				t.Fatalf("%s /healthz %q during the freeze (after %v): %v", r, out, freeze-time.Until(end), err)
