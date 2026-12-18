@@ -1,0 +1,32 @@
+name: Sign reviewed release checksums
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  attestations: write
+  id-token: write
+jobs:
+  sign:
+    if: github.repository == 'debrajrout/sutra' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Load the reviewed manifest for this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ed655b6cf788f81372ea5aa4fe1124c8b0d6e4ad518cf4d1bb2ac0e7459d6760
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/releases/v0.1.0-beta.3.sha256?ref=$GITHUB_SHA" > SHA256SUMS
+          echo "$MANIFEST  SHA256SUMS" | sha256sum -c -
+          cp SHA256SUMS subjects.txt
+          sha256sum SHA256SUMS >> subjects.txt
+      # This signs the reviewed hashes. The binaries were built locally.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: subjects.txt
+          create-storage-record: false
+          predicate-type: https://github.com/debrajrout/sutra/release-checksums/v1
+          predicate: >-
+            {"tag":"v0.1.0-beta.3","source":"42ae101aa7cc452cb5009e602b3f19a54eb42cfc","build":"local"}
