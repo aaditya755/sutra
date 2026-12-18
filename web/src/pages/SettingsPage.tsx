@@ -1,5 +1,6 @@
 import { PageContainer } from "../components/ui/PageContainer";
 import { PageHeader } from "../components/ui/PageHeader";
+import { Roles, SecurityEvents } from "../feature/settings/Access";
 import { ApiKeysCard } from "../feature/settings/components/ApiKeysCard";
 import { RetentionCard } from "../feature/settings/components/RetentionCard";
 import { LimitsCard } from "../feature/settings/components/LimitsCard";
@@ -28,7 +29,9 @@ function SettingsPage() {
       {!current?.deleting && <>
         <RetentionCard />
         {ns !== "*" && <LimitsCard key={ns} />}
+        {ns !== "*" && <Roles key={"roles-"+ns} ns={ns} />}
         <ApiKeysCard key={ns} />
+        <SecurityEvents key={"events-"+ns} ns={ns} />
       </>}
       {who?.namespace === "*" && who.role === "admin" && current && ns !== "default" && ns !== "*" && (
         <DeleteNamespaceCard key={ns} namespace={current} />

@@ -1,3 +1,4 @@
+import { Monitor } from "../settings/Access";
 import { useEffect, type ReactNode } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { Loader2, ShieldAlert, WifiOff } from "lucide-react";
@@ -53,6 +54,7 @@ export function RequireAuth() {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
+  if (auth.who.role === "viewer" || auth.who.role.startsWith("custom:")) return <Monitor who={auth.who} />;
   const needed = pageAccess(location.pathname);
   if (needed && !allows(auth.who, needed)) {
     return (

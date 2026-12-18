@@ -86,7 +86,7 @@ export function ApiKeysCard() {
                   {k.namespace === "*" && <span className="ml-1.5 text-[11px] text-muted-foreground">(all namespaces)</span>}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={ROLE_VARIANT[k.role] ?? "neutral"}>{k.role}</Badge>
+                  <Badge variant={ROLE_VARIANT[k.role as keyof typeof ROLE_VARIANT] ?? "neutral"}>{k.role}</Badge>
                 </TableCell>
                 <TableCell className="font-mono text-xs">{k.prefix}…</TableCell>
                 <TableCell className="text-xs">

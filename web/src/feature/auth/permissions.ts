@@ -22,6 +22,7 @@ const ROLE_ACTIONS: Record<Role, readonly Action[]> = {
   client: ["workflows.start", "workflows.signal", "workflows.operate", "schedules.manage"],
   worker: [],
   reader: [],
+  viewer: [],
 };
 
 export function allows(who: WhoAmI | null, action: Action): boolean {

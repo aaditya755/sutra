@@ -30,8 +30,9 @@ export const OPEN_STATUSES: RunStatus[] = ["RUNNING", "QUEUED"];
 export type StepKind = "activity" | "timer" | "local" | "signal" | "child";
 export type StepStatus = "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED" | "CANCELED";
 
-export type Role = "admin" | "client" | "worker" | "reader";
-export const ROLES: Role[] = ["admin", "client", "worker", "reader"];
+export interface AccessRole {name:`custom:${string}`; permissions:string[]; queues:string[]; workflow_types:string[]}
+export type Role = "viewer" | `custom:${string}` | "admin" | "client" | "worker" | "reader";
+export const ROLES: Role[] = ["admin", "client", "worker", "reader", "viewer"];
 
 export type ReusePolicy = "ALLOW_DUPLICATE" | "ALLOW_DUPLICATE_FAILED_ONLY" | "REJECT_DUPLICATE";
 
@@ -300,6 +301,7 @@ export interface CreateAPIKeyResponse {
 }
 
 export interface WhoAmI {
+  policy?: AccessRole;
   name: string;
   /** "*" means the key works in every namespace. */
   namespace: string;

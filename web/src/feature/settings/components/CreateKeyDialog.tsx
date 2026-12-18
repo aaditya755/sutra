@@ -7,17 +7,23 @@ import { FormField } from "@/components/ui/Field";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import type { APIKey, Role } from "@/types/sutra.types";
+import { useRoles } from "../Access";
+import { useNamespace } from "../../namespace/namespaceStore";
 import { useCreateApiKey } from "../hooks";
 
 const ROLE_OPTIONS: { value: Role; label: string; help: string }[] = [
   { value: "client", label: "Client", help: "Start, signal and read workflows; manage schedules. For apps and services." },
   { value: "worker", label: "Worker", help: "Poll for tasks and report results. For worker processes." },
+  { value: "viewer", label: "Viewer", help: "View recent counts by queue, workflow type and status only." },
   { value: "reader", label: "Reader", help: "Read workflow contents and export history. Cannot change workflows or manage keys." },
   { value: "admin", label: "Admin", help: "Everything in this namespace, including limits, settings and keys." },
 ];
 
 export function CreateKeyDialog({ open, onOpenChange, source }: { source: APIKey | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateApiKey();
+  const ns = useNamespace();
+  const roles = useRoles(ns);
+  const options = [...ROLE_OPTIONS.filter(r=>ns!=="*" || r.value==="admin"), ...(roles.data?.roles ?? []).map(r=>({value:r.name,label:r.name,help:r.permissions.join(", ")}))];
   const [expiry, setExpiry] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("client");
@@ -27,7 +33,7 @@ export function CreateKeyDialog({ open, onOpenChange, source }: { source: APIKey
   useEffect(() => {
     if (open) {
       setName(source?.name ?? "");
-      setRole(source?.role ?? "client");
+      setRole(source?.role ?? (ns==="*" ? "admin" : "client"));
       setExpiry("");
       setSecret(null);
       setCopied(false);
@@ -96,8 +102,8 @@ export function CreateKeyDialog({ open, onOpenChange, source }: { source: APIKey
               <FormField id="key-name" label="Name" required hint="Who or what uses it, for example billing-worker.">
                 <Input id="key-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
               </FormField>
-              <FormField id="key-role" label="Role" hint={ROLE_OPTIONS.find((r) => r.value === role)?.help}>
-                <SelectField id="key-role" value={role} onChange={setRole} options={ROLE_OPTIONS.map((r) => ({ value: r.value, label: r.label }))} />
+              <FormField id="key-role" label="Role" hint={options.find((r) => r.value === role)?.help}>
+                <SelectField id="key-role" value={role} onChange={setRole} options={options.map((r) => ({ value: r.value, label: r.label }))} />
               </FormField>
               </>}
               <FormField id="key-expiry" label="Expires" required={!!source} hint={source ? "Choose a future local time." : "Local time. Leave blank only for a key with no expiry."}>
