@@ -6,5 +6,5 @@ home: https://debrajrout.github.io/sutra/
 icon: https://debrajrout.github.io/sutra/sutra-mark.svg
 sources: [https://github.com/debrajrout/sutra]
 keywords: [workflow-engine, durable-execution, workflow-orchestration, golang, postgresql]
-version: 0.1.0-beta.2
-appVersion: "0.1.0-beta.2"
+version: 0.1.0-beta.3
+appVersion: "0.1.0-beta.3"

@@ -49,8 +49,10 @@ driver = ["docker", "run", "--rm", "--network", project + "_default",
           "-w", "/src", "golang:1.27.5-bookworm"]
 
 
-def run(args, log=None):
-    proc = sp.run(args, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, encoding="utf8", errors="replace")
+def run(args, log=None, *, separate_stderr=False):
+    # Docker platform warnings belong on stderr, outside machine-readable output.
+    stderr = None if separate_stderr else sp.STDOUT
+    proc = sp.run(args, stdout=sp.PIPE, stderr=stderr, text=True, encoding="utf8", errors="replace")
     if log:
         (out / log).write_text(proc.stdout, encoding="utf8")
     if proc.returncode or log:
@@ -183,7 +185,7 @@ def restore():
     result = run(["docker", "run", "--rm", "--network", project + "_default",
                   "-e", "SUTRA_DATABASE_URL=postgres://sutra:sutra@postgres/restored?sslmode=disable",
                   "-e", "SUTRA_GCS_BUCKET=sutra-e2e", "-e", "STORAGE_EMULATOR_HOST=fake-gcs:4443",
-                  args.image, "verify-payloads", "-json"], "restore.json")
+                  args.image, "verify-payloads", "-json"], "restore.json", separate_stderr=True)
     report = json.loads(result)
     if report["Errors"] or report["Missing"] or report["Refs"] < 1:
         raise RuntimeError("restored payload check was incomplete")

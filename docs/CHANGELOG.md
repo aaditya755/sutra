@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Synchronize Go worker startup, health checks and shutdown so a stopped worker cannot start new pollers. Release the interrupt signal subscription after the first signal.
+- Deny unknown roles and namespace permissions. Check custom role names before upgrading.
+- Refresh the Alpine packages in the PostgreSQL 17 demo image. The release bundle targets Linux amd64.
+
 - Reject workflow and activity completion or failure requests that use a lease for the wrong task type. The original task remains available to its worker.
 
 - Preserve committed tags and state when a replacement Go worker replays earlier tasks. Changes to progress labels now take effect when a live task publishes them.

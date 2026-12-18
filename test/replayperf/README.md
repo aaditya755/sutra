@@ -8,11 +8,13 @@ and never mounts the Docker socket into the test container.
 
 ```sh
 docker compose --profile demo build
-python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --workflows 2000 --rounds 5 --batch-notify --validate --outages
-python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --workflows 500 --upgrade-from sutra:0.1.0-beta.1 --validate --outages
+python test/replayperf/stack.py --image sutra:0.1.0-beta.3 --load-only --workflows 2000 --rounds 5 --batch-notify --validate --outages
+previous=ghcr.io/debrajrout/sutra@sha256:11b5a8036aebf29101ad3316470d18fe1e397d5ade51aaff083e211b76eb7d02
+docker pull "$previous"
+python test/replayperf/stack.py --image sutra:0.1.0-beta.3 --load-only --workflows 500 --upgrade-from "$previous" --batch-notify --validate --outages
 ```
 
-The second command requires a local beta.1 server image. It runs the current
+The upgrade check uses the published Linux amd64 beta.2 digest to avoid testing a locally rebuilt tag. It runs the current
 load driver against the previous server, fingerprints completed event rows,
 replaces both replicas and checks the same rows before starting new work.
 This covers a stopped-server upgrade. It does not certify mixed-version
@@ -49,8 +51,8 @@ Run these commands sequentially on an idle host with the same local server build
 Each starts with a fresh database and issues 2,500 workflows per round.
 
 ```sh
-python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --batch-notify --workflows 2500 --rounds 3
-python test/replayperf/stack.py --image sutra:0.1.0-beta.2 --load-only --batch-notify --workflows 2500 --rounds 3 --standard-storage
+python test/replayperf/stack.py --image sutra:0.1.0-beta.3 --load-only --batch-notify --workflows 2500 --rounds 3
+python test/replayperf/stack.py --image sutra:0.1.0-beta.3 --load-only --batch-notify --workflows 2500 --rounds 3 --standard-storage
 ```
 
 At commit `42a011b`, all 12 rounds completed with 30,000 closed workflows and
@@ -227,3 +229,18 @@ The candidate passed TestCompactSignalPoll and SK1 through SK4. Sticky owner cra
 1. Compare large journals and short controls and run SDK tests with cgo disabled.
 2. Before release, measure mixed workloads including large nested user payloads, sticky hits, eviction and replacement workers against PostgreSQL. Compare signal-to-commit p99, worker memory and replay mismatches with the previous SDK.
 3. Keep Rust experimental unless a broader prototype beats optimized Go on representative end-to-end workloads and passes the same recovery and compatibility checks.
+
+
+## Worker shutdown check
+
+From the repository root, run
+
+```sh
+go -C sdk test -race -tags=soak -run '^TestWorkerLifecycleSoak$' -count=3 -timeout=2m -v
+```
+
+Each run starts and stops 5,000 workers against a local HTTP test server.
+Each worker must start two activity polls, cancel both and stop within the
+test deadlines. Every 500 cycles the test logs the number of goroutines and
+the allocated heap after garbage collection. These process-wide samples help
+spot trends. They do not measure the memory of a running Sutra server.

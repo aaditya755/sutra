@@ -4,7 +4,7 @@ This chart creates a Deployment and a ClusterIP Service. Supply an external Post
 
 For production, use a highly available PostgreSQL. More server replicas do not protect you from a database failure. See [production database](../../../docs/guides/self-hosting.md#production-database).
 
-This chart uses the published 0.1.0-beta.2 server image. For the older packaged beta.1 chart, explicitly set image.repository to ghcr.io/debrajrout/sutra.
+This chart targets the 0.1.0-beta.3 candidate. Until it is published, set image.repository and image.tag to your tested build. For the older packaged beta.1 chart, explicitly set image.repository to ghcr.io/debrajrout/sutra.
 
 ## Prepare a namespace
 

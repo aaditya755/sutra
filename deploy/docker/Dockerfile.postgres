@@ -1,4 +1,4 @@
 # The local named volume is owned by postgres. Start without a root handoff.
-FROM postgres:17-alpine
-RUN rm /usr/local/bin/gosu
+FROM postgres:17-alpine3.25
+RUN apk upgrade --no-cache && rm /usr/local/bin/gosu
 USER postgres
