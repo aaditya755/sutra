@@ -290,10 +290,11 @@ func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID
 		FROM c WHERE t.id = c.cid
 		RETURNING ` + taskCols + `, coalesce(c.prev, '')`
 	if stickyID != "" {
+		filter, extra := taskFilter(ctx, "$6", "$7")
 		task, err := scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks
 			WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND sticky_worker = $5 AND lease_token IS NULL
-			AND sticky_ready_at <= now() ORDER BY sticky_ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim,
-			ns, queue, worker, lease.Milliseconds(), stickyID))
+			AND sticky_ready_at <= now() `+filter+` ORDER BY sticky_ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim,
+			append([]any{ns, queue, worker, lease.Milliseconds(), stickyID}, extra...)...))
 		if err == nil {
 			task.StickyClaim = true
 			return task, nil
@@ -301,9 +302,10 @@ func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID
 			return nil, err
 		}
 	}
+	filter, extra := taskFilter(ctx, "$5", "$6")
 	return scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks
 		WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND lease_token IS NULL AND ready_at <= now()
-		ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim, ns, queue, worker, lease.Milliseconds()))
+		`+filter+` ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim, append([]any{ns, queue, worker, lease.Milliseconds()}, extra...)...))
 }
 
 func scanClaimed(row pgx.Row) (*TaskRow, error) {
@@ -350,9 +352,9 @@ func (db *DB) ClaimActivityTask(ctx context.Context, ns, queue, worker string) (
 		var id int64
 		var runID uuid.UUID
 		var seq int
+		filter, extra := taskFilter(ctx, "$3", "$4")
 		err = t.tx.QueryRow(ctx, `SELECT id, run_id, seq FROM tasks WHERE ns = $1 AND queue = $2 AND kind = 'activity'
-			AND lease_token IS NULL AND ready_at <= now() AND (schedule_deadline IS NULL OR schedule_deadline > now()) ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
-			ns, queue).Scan(&id, &runID, &seq)
+			AND lease_token IS NULL AND ready_at <= now() AND (schedule_deadline IS NULL OR schedule_deadline > now()) `+filter+` ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED`, append([]any{ns, queue}, extra...)...).Scan(&id, &runID, &seq)
 		if err != nil {
 			return notFound(err)
 		}

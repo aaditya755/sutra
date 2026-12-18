@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -45,7 +46,7 @@ type Handler struct {
 }
 
 // Routes registers every API route on mux. Each route names the role it needs
-// ("read" = any valid key for the namespace); see internal/auth.
+// ("read" includes payloads and excludes viewers and custom roles); see internal/auth.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	r := func(pattern, need string, fn http.HandlerFunc) { mux.Handle(pattern, h.guard(pattern, need, fn)) }
 	const p = "/api/v1/namespaces/{ns}"
@@ -58,6 +59,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("DELETE "+p, admin, h.deleteNamespace)
 	r("PUT "+p+"/deletion-policy", admin, h.deletionPolicy)
 	r("POST "+p+"/cancel-deletion", admin, h.cancelDeletion)
+	r("GET "+p+"/metadata", "metadata", h.metadata)
+	r("GET "+p+"/security-events", admin, h.securityEvents)
+	r("GET "+p+"/roles", admin, h.roles)
+	r("POST "+p+"/roles", admin, h.createRole)
+	r("DELETE "+p+"/roles/{name}", admin, h.retireRole)
 	r("GET "+p+"/stats", read, h.stats)
 	r("GET "+p+"/limits", read, h.getLimits)
 	r("PUT "+p+"/limits", admin, h.putLimits)                // global admin only (checked in the handler)
@@ -186,9 +192,19 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 			return
 		}
 		if ns := r.PathValue("ns"); ns != "" && !id.Allows(ns, need) {
-			h.writeErr(sw, &engine.Error{Code: "PERMISSION_DENIED",
-				Msg: fmt.Sprintf("key %q (%s in %s) cannot do this in namespace %q", id.Name, id.Role, id.Namespace, ns)})
-			return
+			allowed, checkErr := h.scopedAccess(r, id, pattern)
+			if checkErr != nil {
+				h.writeErr(sw, checkErr)
+				return
+			}
+			if !allowed {
+				h.writeErr(sw, &engine.Error{Code: "PERMISSION_DENIED",
+					Msg: fmt.Sprintf("key %q (%s in %s) cannot do this in namespace %q", id.Name, id.Role, id.Namespace, ns)})
+				return
+			}
+		}
+		if id.Policy != nil {
+			r = r.WithContext(store.WithTaskScope(r.Context(), id.Policy))
 		}
 		ns := r.PathValue("ns")
 		if ns == "" && id.Namespace != "*" {
@@ -263,8 +279,35 @@ func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	p := auth.From(r.Context()).Policy
+	if p != nil && (!p.Matches(req.Queue, req.WorkflowType) || req.ConcurrencyKey != "" || req.ReusePolicy != "" && req.ReusePolicy != api.ReuseAllowDuplicate) {
+		h.writeErr(w, scopeDenied())
+		return
+	}
 	startedAt := time.Now()
 	resp, err := h.Engine.StartWorkflow(r.Context(), r.PathValue("ns"), req)
+	if p != nil {
+		var e *engine.Error
+		if errors.As(err, &e) && e.Code == engine.CodeAlreadyStarted {
+			err = &engine.Error{Code: e.Code, Msg: "workflow already started"}
+		}
+		if err == nil && !resp.Started {
+			rid, parseErr := uuid.Parse(resp.RunID)
+			if parseErr != nil {
+				h.writeErr(w, scopeDenied())
+				return
+			}
+			ok, checkErr := h.Engine.DB.RunAllowed(r.Context(), r.PathValue("ns"), req.WorkflowID, rid, p)
+			if checkErr != nil {
+				h.writeErr(w, checkErr)
+				return
+			}
+			if !ok {
+				h.writeErr(w, scopeDenied())
+				return
+			}
+		}
+	}
 	metrics.WorkflowStartDuration.WithLabelValues(workflowStartResult(resp, err)).Observe(time.Since(startedAt).Seconds())
 	h.reply(w, resp, err)
 }
@@ -615,6 +658,10 @@ func (h *Handler) completeWorkflowTask(w http.ResponseWriter, r *http.Request) {
 	if !ok || !h.decode(w, r, &req) {
 		return
 	}
+	if !commandsAllowed(r, req.Commands) {
+		h.writeErr(w, scopeDenied())
+		return
+	}
 	h.reply(w, struct{}{}, h.Engine.CompleteWorkflowTask(r.Context(), r.PathValue("ns"), id, req))
 }
 
@@ -622,6 +669,10 @@ func (h *Handler) completeStagedWorkflowTask(w http.ResponseWriter, r *http.Requ
 	var req api.CompleteWorkflowTaskRequest
 	id, ok := h.taskID(w, r)
 	if !ok || !h.decodeStrict(w, r, &req) {
+		return
+	}
+	if !commandsAllowed(r, req.Commands) {
+		h.writeErr(w, scopeDenied())
 		return
 	}
 	h.reply(w, struct{}{}, h.Engine.CompleteStagedWorkflowTask(r.Context(), r.PathValue("ns"), id, req))

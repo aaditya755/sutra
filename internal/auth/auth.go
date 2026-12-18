@@ -36,6 +36,7 @@ const DefaultCacheTTL = 30 * time.Second
 
 // Identity is who is calling.
 type Identity struct {
+	Policy    *api.AccessRole
 	KeyID     uuid.UUID
 	Name      string
 	Namespace string // "*" = all
@@ -43,7 +44,7 @@ type Identity struct {
 }
 
 // Allows reports whether the identity may act in ns with at least role need.
-// "read" access is granted to every role.
+// Full read includes payloads. Viewer and custom metadata access are separate.
 func (id *Identity) Allows(ns, need string) bool {
 	if id == nil {
 		return false
@@ -53,6 +54,8 @@ func (id *Identity) Allows(ns, need string) bool {
 	}
 	// Deny unrecognized roles and route permissions, including empty values.
 	switch need {
+	case "metadata":
+		return id.Role == api.RoleViewer || id.Role == api.RoleAdmin || id.Policy.Grants("metadata")
 	case "read":
 		return id.Role == api.RoleReader || id.Role == api.RoleWorker || id.Role == api.RoleClient || id.Role == api.RoleAdmin
 	case api.RoleWorker, api.RoleClient, api.RoleAdmin:
@@ -204,10 +207,10 @@ func (c *Checker) lookup(ctx context.Context, digest []byte) (*Identity, error) 
 	if err != nil {
 		return nil, err
 	}
-	if k.RevokedAt != nil {
+	if k.RevokedAt != nil || (strings.HasPrefix(k.Role, "custom:") && (k.Policy == nil || k.Policy.Name != k.Role || k.NS == "*")) {
 		return nil, ErrBadKey
 	}
-	return &Identity{KeyID: k.ID, Name: k.Name, Namespace: k.NS, Role: k.Role}, nil
+	return &Identity{Policy: k.Policy, KeyID: k.ID, Name: k.Name, Namespace: k.NS, Role: k.Role}, nil
 }
 
 // Forget drops cached lookups (call after revoking a key on this replica).

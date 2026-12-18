@@ -20,7 +20,7 @@ import (
 
 func (h *Handler) whoami(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
-	h.reply(w, api.WhoAmI{Name: id.Name, Namespace: id.Namespace, Role: id.Role, AuthOff: h.Auth.Off}, nil)
+	h.reply(w, api.WhoAmI{Policy: id.Policy, Name: id.Name, Namespace: id.Namespace, Role: id.Role, AuthOff: h.Auth.Off}, nil)
 }
 
 // listNamespaces returns every namespace for a "*" key, or just the key's own namespace.
@@ -281,8 +281,8 @@ func (h *Handler) createKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || (req.Role != api.RoleAdmin && req.Role != api.RoleClient && req.Role != api.RoleWorker && req.Role != api.RoleReader) {
-		h.writeErr(w, badRequest("name is required and role must be admin, client, reader or worker"))
+	if req.Name == "" || (req.Role != api.RoleAdmin && req.Role != api.RoleClient && req.Role != api.RoleWorker && req.Role != api.RoleReader && req.Role != api.RoleViewer && !customName.MatchString(req.Role)) {
+		h.writeErr(w, badRequest("name and a valid role are required"))
 		return
 	}
 	ns := r.PathValue("ns")
@@ -293,6 +293,9 @@ func (h *Handler) createKey(w http.ResponseWriter, r *http.Request) {
 	key, prefix := auth.NewKey()
 	id := uuid.New()
 	err := h.Engine.DB.InsertAPIKey(r.Context(), id, ns, req.Name, req.Role, prefix, auth.Hash(key), req.ExpiresAt, auth.From(r.Context()).KeyID)
+	if errors.Is(err, store.ErrRoleUnavailable) {
+		err = badRequest(err.Error())
+	}
 	if errors.Is(err, store.ErrInvalidExpiry) {
 		err = badRequest(err.Error())
 	}
@@ -392,7 +395,7 @@ func (h *Handler) prepareRotation(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		err = &engine.Error{Code: engine.CodeNotFound, Msg: "no active key with that id in this namespace"}
-	case errors.Is(err, store.ErrReplacementExists):
+	case errors.Is(err, store.ErrRoleUnavailable), errors.Is(err, store.ErrReplacementExists):
 		err = &engine.Error{Code: engine.CodeConflict, Msg: err.Error()}
 	case errors.Is(err, store.ErrInvalidExpiry):
 		err = badRequest(err.Error())

@@ -58,6 +58,12 @@ var ErrReplacementExists = errors.New("an unrevoked replacement already exists")
 func (db *DB) PrepareRotation(ctx context.Context, ns string, actor, oldID, newID uuid.UUID, prefix string, hash []byte, expires time.Time) error {
 	return db.InTx(ctx, func(t *Tx) error {
 		var name, role string
+		if err := t.tx.QueryRow(ctx, "SELECT role FROM api_keys WHERE ns=$1 AND id=$2", ns, oldID).Scan(&role); err != nil {
+			return notFound(err)
+		}
+		if err := t.lockRole(ctx, ns, role); err != nil {
+			return err
+		}
 		err := t.tx.QueryRow(ctx, `SELECT name,role FROM api_keys WHERE ns=$1 AND id=$2
  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp()) FOR UPDATE`, ns, oldID).Scan(&name, &role)
 		if err != nil {

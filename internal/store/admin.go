@@ -59,6 +59,7 @@ func (db *DB) PutNamespace(ctx context.Context, n api.Namespace) error {
 var ErrInvalidExpiry = errors.New("expires_at must be in the future")
 
 type KeyRow struct {
+	Policy    *api.AccessRole
 	ID        uuid.UUID
 	NS        string
 	Name      string
@@ -68,6 +69,9 @@ type KeyRow struct {
 
 func (db *DB) InsertAPIKey(ctx context.Context, id uuid.UUID, ns, name, role, prefix string, hash []byte, expires *time.Time, actor uuid.UUID) error {
 	return db.InTx(ctx, func(t *Tx) error {
+		if err := t.lockRole(ctx, ns, role); err != nil {
+			return err
+		}
 		tag, err := t.tx.Exec(ctx, `INSERT INTO api_keys (id, ns, name, role, prefix, hash,expires_at)
  SELECT $1,$2,$3,$4,$5,$6,$7 WHERE $7::timestamptz IS NULL OR $7 > clock_timestamp()`, id, ns, name, role, prefix, hash, expires)
 		if err != nil {
@@ -89,8 +93,9 @@ func (db *DB) EnsureAPIKey(ctx context.Context, ns, name, role, prefix string, h
 
 func (db *DB) KeyByHash(ctx context.Context, hash []byte) (*KeyRow, error) {
 	var k KeyRow
-	err := db.Pool.QueryRow(ctx, `SELECT id, ns, name, role, revoked_at FROM api_keys WHERE hash = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())`, hash).
-		Scan(&k.ID, &k.NS, &k.Name, &k.Role, &k.RevokedAt)
+	err := db.Pool.QueryRow(ctx, `SELECT k.id,k.ns,k.name,k.role,k.revoked_at,r.policy FROM api_keys k
+ LEFT JOIN access_roles r ON k.role=r.name AND k.ns=r.ns AND r.retired_at IS NULL WHERE hash = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())`, hash).
+		Scan(&k.ID, &k.NS, &k.Name, &k.Role, &k.RevokedAt, &k.Policy)
 	return &k, notFound(err)
 }
 

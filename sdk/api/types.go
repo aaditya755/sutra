@@ -471,10 +471,11 @@ type CreateAPIKeyResponse struct {
 }
 
 type WhoAmI struct {
-	Name      string `json:"name"`
-	Namespace string `json:"namespace"`
-	Role      string `json:"role"`
-	AuthOff   bool   `json:"auth_off,omitempty"`
+	Policy    *AccessRole `json:"policy,omitempty"`
+	Name      string      `json:"name"`
+	Namespace string      `json:"namespace"`
+	Role      string      `json:"role"`
+	AuthOff   bool        `json:"auth_off,omitempty"`
 }
 
 // ---- schedules ----

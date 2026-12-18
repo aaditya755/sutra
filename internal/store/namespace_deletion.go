@@ -112,6 +112,7 @@ func (db *DB) FinishNamespaceDeletion(ctx context.Context, ns string) error {
 			`DELETE FROM schedules WHERE ns = $1`,
 			`DELETE FROM bulk_operations WHERE ns = $1`, // cascades to bulk_operation_items
 			`DELETE FROM api_keys WHERE ns = $1`,
+			`DELETE FROM access_roles WHERE ns = $1`,
 			`DELETE FROM archived_runs WHERE ns = $1`,
 			`DELETE FROM runs WHERE ns = $1`, // cascades to steps, signals, tasks and events
 			`DELETE FROM usage_daily WHERE ns = $1`,
