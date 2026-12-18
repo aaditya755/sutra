@@ -23,8 +23,8 @@ import (
 	"github.com/debrajrout/sutra/sdk/api"
 )
 
-func TestTaskUpdatesWhileNamespaceLockIsBusy(t *testing.T) {
-	q := uniq(t)
+func leasedActivity(t *testing.T, q string) api.ActivityTask {
+	t.Helper()
 	id := uniq(t)
 	start(t, q, id, "ThreeStep", map[string]int{"sleep_ms": 0})
 	t.Cleanup(func() { _ = client.TerminateWorkflow(bg, id, "test cleanup") })
@@ -43,10 +43,48 @@ func TestTaskUpdatesWhileNamespaceLockIsBusy(t *testing.T) {
 		t.Fatalf("activity poll: %d %s", code, body)
 	}
 
+	return activity
+}
+
+func TestLeaseRequiresMatchingTaskKind(t *testing.T) {
+	q := uniq(t)
+	activity := leasedActivity(t, q)
+	id := uniq(t)
+	start(t, q, id, "ThreeStep", map[string]int{"sleep_ms": 0})
+	t.Cleanup(func() { _ = client.TerminateWorkflow(bg, id, "test cleanup") })
+	task := pollTask(t, q, "")
+	for _, check := range []struct {
+		path string
+		body any
+	}{
+		{fmt.Sprintf("/activity-tasks/%d/complete", task.TaskID), api.CompleteActivityRequest{LeaseToken: task.LeaseToken}},
+		{fmt.Sprintf("/activity-tasks/%d/fail", task.TaskID), api.FailActivityRequest{LeaseToken: task.LeaseToken}},
+		{fmt.Sprintf("/workflow-tasks/%d/complete", activity.TaskID), api.CompleteWorkflowTaskRequest{LeaseToken: activity.LeaseToken, TaskNumber: 2}},
+		{fmt.Sprintf("/workflow-tasks/%d/fail", activity.TaskID), api.FailWorkflowTaskRequest{LeaseToken: activity.LeaseToken}},
+	} {
+		if code, body := raw(t, "POST", check.path, check.body, nil); code != http.StatusConflict || !strings.Contains(string(body), "LEASE_LOST") {
+			t.Errorf("%s: expected LEASE_LOST, got %d %s", check.path, code, body)
+		}
+	}
+	path := fmt.Sprintf("/activity-tasks/%d/complete", activity.TaskID)
+	req := api.CompleteActivityRequest{LeaseToken: activity.LeaseToken, Output: json.RawMessage(`"ok"`)}
+	for _, want := range []int{http.StatusOK, http.StatusConflict} {
+		if code, body := raw(t, "POST", path, req, nil); code != want {
+			t.Fatalf("activity completion: got %d %s, want %d", code, body, want)
+		}
+	}
+	if code, body := raw(t, "POST", fmt.Sprintf("/workflow-tasks/%d/complete", task.TaskID), api.CompleteWorkflowTaskRequest{LeaseToken: task.LeaseToken, TaskNumber: task.TaskNumber}, nil); code != http.StatusOK {
+		t.Fatalf("workflow completion: %d %s", code, body)
+	}
+}
+
+func TestTaskUpdatesWhileNamespaceLockIsBusy(t *testing.T) {
+	q := uniq(t)
+	activity := leasedActivity(t, q)
 	heartbeatID := uniq(t)
 	start(t, q, heartbeatID, "ThreeStep", map[string]int{"sleep_ms": 0})
 	t.Cleanup(func() { _ = client.TerminateWorkflow(bg, heartbeatID, "test cleanup") })
-	task = pollTask(t, q, "")
+	task := pollTask(t, q, "")
 	lockDB, err := store.Open(bg, dbURL, 1, 1)
 	if err != nil {
 		t.Fatal(err)

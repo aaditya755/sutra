@@ -281,7 +281,7 @@ func (e *Engine) completeWorkflowTask(ctx context.Context, ns string, taskID int
 	}
 	traceCtx := tracing.TraceParent(ctx)
 	err = e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token)
+		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token, "workflow")
 		if err != nil {
 			return err
 		}
@@ -592,7 +592,7 @@ func (e *Engine) FailWorkflowTask(ctx context.Context, ns string, taskID int64, 
 		return err
 	}
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token)
+		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token, "workflow")
 		if err != nil {
 			return err
 		}
@@ -674,7 +674,7 @@ func (e *Engine) CompleteActivity(ctx context.Context, ns string, taskID int64, 
 		return err
 	}
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token)
+		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token, "activity")
 		if err != nil {
 			return err
 		}
@@ -696,7 +696,7 @@ func (e *Engine) FailActivity(ctx context.Context, ns string, taskID int64, req 
 		return err
 	}
 	return e.DB.InTx(ctx, func(tx *store.Tx) error {
-		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token)
+		run, task, err := lockRunAndTask(ctx, tx, ns, taskID, token, "activity")
 		if err != nil {
 			return err
 		}
@@ -850,8 +850,8 @@ func activityScheduledDetails(c api.Command) map[string]any {
 }
 
 // lockRunAndTask locks the run (first, per the locking rule) and then the task,
-// checking the caller still holds the task's lease.
-func lockRunAndTask(ctx context.Context, tx *store.Tx, ns string, taskID int64, token uuid.UUID) (*store.RunRow, *store.TaskRow, error) {
+// checking that the lease belongs to the kind of task being completed or failed.
+func lockRunAndTask(ctx context.Context, tx *store.Tx, ns string, taskID int64, token uuid.UUID, kind string) (*store.RunRow, *store.TaskRow, error) {
 	runID, err := tx.TaskRunID(ctx, ns, taskID)
 	if err != nil {
 		return nil, nil, leaseLost(err)
@@ -863,6 +863,9 @@ func lockRunAndTask(ctx context.Context, tx *store.Tx, ns string, taskID int64, 
 	task, err := tx.LockLeasedTask(ctx, ns, taskID, token)
 	if err != nil {
 		return nil, nil, leaseLost(err)
+	}
+	if task.Kind != kind {
+		return nil, nil, leaseLost(store.ErrNotFound)
 	}
 	return run, task, nil
 }
