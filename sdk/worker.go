@@ -230,12 +230,12 @@ func RegisterActivity[In, Out any](w *Worker, name string, fn func(context.Conte
 // Start begins polling in the background. Call Stop to shut down.
 func (w *Worker) Start() {
 	w.shutdownMu.Lock()
-	if w.started {
-		w.shutdownMu.Unlock()
+	// Publish the pollers together. Stop must not wait before the last Add.
+	defer w.shutdownMu.Unlock()
+	if w.started || w.stopped {
 		return
 	}
 	w.started = true
-	w.shutdownMu.Unlock()
 	start := func(kind string, slots chan struct{}, poll func() bool) {
 		for i := range 2 {
 			p := &pollerState{kind: fmt.Sprintf("%s-%d", kind, i+1), startedAt: time.Now()}
@@ -264,7 +264,11 @@ func InterruptCh() <-chan struct{} {
 	ch := make(chan struct{})
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	go func() { <-sig; close(ch) }()
+	go func() {
+		<-sig
+		signal.Stop(sig)
+		close(ch)
+	}()
 	return ch
 }
 

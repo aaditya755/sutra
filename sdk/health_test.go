@@ -244,3 +244,35 @@ func TestWorkerHealthSlotsHeldPastDeadline(t *testing.T) {
 	close(release)
 	waitFor(t, "healthy again", 3*time.Second, func() bool { h := w.Health(); return h.Healthy && h.OverdueActivities == 0 })
 }
+
+func TestWorkerLifecycleHealth(t *testing.T) {
+	worker := func() *Worker {
+		return testWorker(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }, WorkerOptions{})
+	}
+	w := worker()
+	w.Stop()
+	w.Start()
+	if h := w.Health(); h.Running || len(h.Pollers) != 0 {
+		t.Errorf("start after shutdown created pollers: %+v", h)
+	}
+
+	for i := range 20 {
+		w := worker()
+		started := make(chan struct{})
+		go func() { w.Start(); close(started) }()
+		h := w.Health()
+		if h.Running && len(h.Pollers) != 2 {
+			t.Errorf("partially started worker: %+v", h)
+		}
+		if i%2 == 0 {
+			<-started
+		}
+		w.Stop()
+		<-started
+		for _, p := range w.Health().Pollers {
+			if p.State != "stopped" {
+				t.Fatalf("poller after shutdown: %+v", p)
+			}
+		}
+	}
+}

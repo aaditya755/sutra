@@ -124,10 +124,11 @@ func (p *pollerState) finished(ok bool, err string, panicked bool) {
 func (w *Worker) Health() WorkerHealth {
 	w.shutdownMu.Lock()
 	running := w.started && !w.stopped
+	pollers := w.pollStates // Start publishes this slice once under shutdownMu.
 	w.shutdownMu.Unlock()
 	h := WorkerHealth{Healthy: true, Running: running, Pollers: []PollerHealth{}}
 	now := time.Now()
-	for _, p := range w.pollStates {
+	for _, p := range pollers {
 		p.mu.Lock()
 		ph := PollerHealth{Kind: p.kind, State: "polling", LastPollAt: p.lastPollAt, LastSuccessAt: p.lastSuccessAt,
 			LastError: p.lastError, ConsecutiveErrors: p.consecutiveErrors, Panics: p.panics}
