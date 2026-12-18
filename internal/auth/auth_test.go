@@ -28,6 +28,9 @@ func TestAllows(t *testing.T) {
 		{admin, "a", api.RoleWorker, true},
 		{super, "zzz", api.RoleAdmin, true},
 		{nil, "a", "read", false},
+		{&Identity{Namespace: "a", Role: "unknown"}, "a", "read", false},
+		{worker, "a", "", false},
+		{super, "a", "unknown", false},
 	}
 	for i, c := range cases {
 		if got := c.id.Allows(c.ns, c.need); got != c.want {

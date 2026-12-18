@@ -40,8 +40,6 @@ type Identity struct {
 	Role      string
 }
 
-var rank = map[string]int{api.RoleWorker: 1, api.RoleClient: 2, api.RoleAdmin: 3}
-
 // Allows reports whether the identity may act in ns with at least role need.
 // "read" access is granted to every role.
 func (id *Identity) Allows(ns, need string) bool {
@@ -51,13 +49,15 @@ func (id *Identity) Allows(ns, need string) bool {
 	if id.Namespace != "*" && id.Namespace != ns {
 		return false
 	}
-	if need == "read" {
-		return true
+	// Deny unrecognized roles and route permissions, including empty values.
+	switch need {
+	case "read":
+		return id.Role == api.RoleWorker || id.Role == api.RoleClient || id.Role == api.RoleAdmin
+	case api.RoleWorker, api.RoleClient, api.RoleAdmin:
+		return id.Role == need || id.Role == api.RoleAdmin
+	default:
+		return false
 	}
-	if need == api.RoleWorker {
-		return id.Role == api.RoleWorker || id.Role == api.RoleAdmin
-	}
-	return rank[id.Role] >= rank[need]
 }
 
 // SuperAdmin reports whether the identity is an admin of every namespace.
