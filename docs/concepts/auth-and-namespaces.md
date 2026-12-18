@@ -1,6 +1,6 @@
 # Auth and namespaces
 
-> **Unreleased changes after beta.3.** Reader keys, expiry, strict revocation and deletion protection require migration 0031 and upgraded servers. Beta.3 can accept a revoked key for up to 30 seconds by default and has no deletion recovery window.
+> **Unreleased changes after beta.3.** Run migrations 0031 and 0032 and upgrade all servers before using these controls. Beta.3 can accept a revoked key for up to 30 seconds by default and has no deletion recovery window.
 
 ## What it is
 
@@ -48,11 +48,32 @@ Each key has one role. An `admin` key can do everything in its namespace. A `cli
 | `client` | Start, signal, cancel and terminate workflows. Manage schedules. Read everything. |
 | `reader` | Read workflow contents, signals and history including exports. Cannot poll, change workflows or manage keys. |
 | `worker` | Poll for tasks, send results, heartbeats and releases. Read everything. |
-| (any valid key) | Read: list and get workflows, history, stats, queues, schedules. |
+| `viewer` | See status counts grouped by queue and workflow type. No workflow IDs, contents or exports. |
+| `custom:<name>` | Only the actions and exact names granted in this namespace. |
 
-Read access is open to every role. A worker key can read runs, but it cannot start one. A client key cannot poll for tasks.
+Full workflow reads are available to admin, client, worker and reader keys. A worker key can read runs, but it cannot start one. A client key cannot poll for tasks.
 
 A key with namespace `*` is a **super admin**. It works in every namespace. Use it only to set things up.
+
+### Give a team limited access
+
+For example, a support team needs to see failed invoices but should never read payment details. In **Settings → Custom roles**, choose **New role**. Enter `payments-watch`, queue `billing`, workflow type `Invoice` and select only **See status counts**. Save and create a key with role `custom:payments-watch`. Its console shows counts for up to 500 recent matching runs. Keep customer data out of queue names and type names.
+
+Each request must match the namespace, permission, queue and workflow type. Lists are case-sensitive and exact. For example, allowing queues A and B and types X and Y grants all four combinations. Create separate roles with separate keys if you need only A/X and B/Y. Use separate namespaces for independent tenants. Limits, workflow IDs and database resources remain shared within a namespace.
+
+| Permission | Scope |
+|---|---|
+| `metadata` | Recent status counts through the monitor and metadata API. |
+| `start` | Start an allowed type on an allowed queue. No concurrency group or nondefault reuse policy. A replay receipt must resolve to a permitted live database row. |
+| `signal`, `cancel`, `terminate` | Each grants one action. Supply both the workflow ID and the precise run ID. |
+| `workflow.work` | Claim and update workflow tasks, including their journal. New child workflow types and target queues must be allowed. |
+| `activity.work` | Claim and update activity tasks including their inputs. Both the parent workflow queue and activity queue must be permitted. |
+
+Worker permissions expose task data. Assign them only to trusted workers. Restrictions apply to requests made with this key. They do not constrain other workers that execute the workflow. Custom keys cannot manage keys, roles, limits or schedules, run bulk operations, use signal-with-start or access full search, exports or history. A key with no metadata grant has no data view in the console.
+
+Role definitions are fixed once created. To change one, create a new role and issue a new key. Move consumers and verify them before retiring the old role. **Retiring revokes every key with that role in one transaction and reserves the name.** Requests already authorized, including long polls, may finish. Key rotation preserves the role.
+
+In **Settings → Security activity**, filter by event and expand a row for the actor key ID, target and recorded changes. This list covers committed role, key and deletion actions. It does not record every read. Denials appear separately in the server logs. Restrict access to these logs.
 
 ### Create a key
 

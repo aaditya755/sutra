@@ -213,7 +213,7 @@ API keys. Only a SHA-256 hash of each key is stored. The key itself is shown onc
 | `id` | uuid, primary key | Key ID, used to revoke it |
 | `ns` | text | Namespace name. A global admin key uses `*`. |
 | `name` | text | A label, for example `invoice-service` |
-| `role` | text | `admin`, `client`, `reader` or `worker` |
+| `role` | text | Built-in role or namespace-local custom role |
 | `prefix` | text | The first characters of the key, so people can recognise it in lists |
 | `hash` | bytea, unique | SHA-256 of the key. Verified on the primary before authorizing each request after beta.3. |
 | `created_at` | timestamptz | When it was made |
@@ -231,6 +231,10 @@ Back up PostgreSQL and object data. Resolve pending deletions and stop all old r
 The namespace columns `deletion_protected` and `recovery_days` default to true and seven. Each new request fixes a `deletion_id` and `purge_after`. The cleanup worker records `purge_started_at` before removing files. Jobs inherited from beta.3 are already irreversible.
 
 The `security_events` table records committed key creation, revocation, deletion policy changes, deletion requests, retries and cancellations. These events survive namespace cleanup. Inspect by namespace and descending ID. The actor is the key UUID, or zero UUID with authentication off. Keep database access restricted. Export to protected storage and define a retention policy. There is no automatic pruning or tamper-proof external storage. Failed authorization attempts go to the server log.
+
+## Scoped roles migration 0032 (unreleased)
+
+The `access_roles` table has a primary key on namespace and role name. It stores the fixed permissions, queues and workflow types as JSON. Assignment and replacement lock the active definition before creating a key. Retirement marks the definition retired and revokes matching keys atomically. Names remain reserved until namespace cleanup. The security history survives cleanup. Revoke viewer and custom keys before reverting to an older server.
 
 ## `schedules`
 

@@ -18,7 +18,7 @@ Authorization: Bearer sutra_0123456789abcdef0123456789abcdef01234567
 ```
 
 - Keys look like `sutra_` followed by 40 hex characters. Create them with the API or the console. The key is shown once.
-- Each key has a role (`admin`, `client`, `reader` or `worker`) and a namespace. A key with namespace `*` works in every namespace.
+- Each key has a role (`admin`, `client`, `reader`, `worker`, `viewer` or `custom:<name>`) and a namespace. A key with namespace `*` works in every namespace.
 - Auth is on by default. `SUTRA_AUTH=off` turns it off for local dev only.
 - Read the full model in [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
@@ -26,10 +26,12 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 
 ### Who can call which route
 
-"read" means any valid key for the namespace. An `admin` key can do everything in its namespace. A `client` key cannot poll for tasks. A `worker` key cannot start workflows or manage schedules.
+"read" allows admin, client, worker and reader keys. Viewer and custom permissions are listed separately below. An `admin` key can do everything in its namespace. A `client` key cannot poll for tasks. A `worker` key cannot start workflows or manage schedules.
 
 | Route | Needs |
 |---|---|
+| `GET .../metadata` | viewer, custom role with metadata, or admin |
+| `GET .../roles`, `POST .../roles`, `DELETE .../roles/{name}`, `GET .../security-events` | admin |
 | `GET /api/v1/whoami` | any valid key |
 | `GET /api/v1/namespaces` | any valid key (a `*` key sees all namespaces) |
 | `POST /api/v1/namespaces` | global admin (`*`) |
@@ -529,6 +531,21 @@ Response, `200`: `{"namespaces": [{"name": "billing", "retention_days": 30, "cre
 
 Send `{"name":"billing","retention_days":30}` with a global admin key. Start the name with a letter or number and use only letters, numbers, hyphens and underscores. Retention must be between 1 and 3650 days. The response contains the created namespace. An existing name returns `409 CONFLICT` and keeps its current retention.
 
+### Scoped access and security activity
+
+These endpoints require migration 0032. All paths below are relative to `/api/v1/namespaces/{ns}`. See the [permission table](../concepts/auth-and-namespaces.md#give-a-team-limited-access).
+
+- `POST /roles` creates a fixed policy. Use a name starting with `custom:` followed by a lowercase letter and up to 47 lowercase letters, digits, hyphens or underscores. All lists must have 1–64 unique entries. Wildcards are rejected.
+- `GET /roles` returns active definitions under `roles`. Supply the complete name in the key creation request. `DELETE /roles/{name}` permanently retires it and revokes linked keys.
+- `GET /metadata` returns `counts` containing only `queue`, `workflow_type`, `status` and `count` for the most recent 500 matching runs in the live database.
+- `GET /security-events?action=role.create` returns up to 50 committed events, newest ID first. Omit `action` for all events. Pass the returned `next` as `before` to fetch older events.
+
+Example role request
+
+```json
+{"name":"custom:payments-watch","permissions":["metadata"],"queues":["billing"],"workflow_types":["Invoice"]}
+```
+
 ### Delete a namespace
 
 After beta.3, protection defaults to on. A global admin must first use `PUT .../deletion-policy` with all three fields, for example `{"confirm":"billing","protected":false,"recovery_days":7}`. Choose 0 through 90 days. Zero permits immediate purge. A protected namespace returns 409 on deletion.
@@ -648,7 +665,7 @@ Admin only. See [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
 - `GET .../api-keys`: list keys in the namespace. Response `200`: `{"keys": [APIKey]}`. The key itself is never shown again. Each row has `prefix`, `role`, `last_used_at` and `revoked_at`.
 - After beta.3, use `POST .../api-keys/expiring` with the same body plus a required future `expires_at` in RFC 3339 format. The list includes expiry. Reader keys can read workflow contents and export history.
-- `POST .../api-keys`: body `{"name": "invoice-service", "role": "client"}`. `role` is `admin`, `client`, `reader` or `worker`. Response `200`: `{"id": "...", "key": "sutra_..."}`. Save the `key` now. It is not shown again.
+- `POST .../api-keys`: body `{"name": "invoice-service", "role": "client"}`. Choose a built-in role or an active custom role in the same namespace. Response `200`: `{"id": "...", "key": "sutra_..."}`. Save the `key` now. It is not shown again.
 - `POST .../api-keys/{id}/replacement` takes a future `expires_at` and returns a new key once with the same role and namespace. Switch consumers, verify use, then revoke the old ID. If the response is lost, list keys and find `replaces_id`. Revoke the unused replacement before retrying. An existing unrevoked replacement returns 409.
 - `DELETE .../api-keys/{id}`: revoke a key. Response `200`: `{}`. `404` if the key is not an active key in this namespace.
 

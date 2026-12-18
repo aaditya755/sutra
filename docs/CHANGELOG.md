@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a metadata-only viewer, scoped custom roles, and a filterable security activity panel. See [permissions and examples](concepts/auth-and-namespaces.md#give-a-team-limited-access). Upgrade every server and apply migration 0032 before assigning these roles.
+
 - Protect active namespaces by default. Global admins can change protection and set a cancellation period of 0–90 days. The default is seven days. Cancelling leaves keys revoked.
 - Add expiring credentials and replacement keys. A reader key can read and export workflow data without permission to change it.
 - Recheck positive authorizations against the primary database. Measure the extra database traffic before upgrading a busy cluster.

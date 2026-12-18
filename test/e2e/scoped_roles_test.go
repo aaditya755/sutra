@@ -126,3 +126,51 @@ func TestScopedRoles(t *testing.T) {
 		want("POST", path+"/terminate", admin, nil, 200)
 	}
 }
+
+// A new event arriving between pages must neither displace nor repeat an older event.
+func TestSecurityEventPages(t *testing.T) {
+	ns := fmt.Sprintf("pages-%d", time.Now().UnixNano())
+	root := "/api/v1/namespaces/" + ns
+	_, admin := newKey(t, ns, "admin")
+	create := func(i int) {
+		t.Helper()
+		role := api.AccessRole{Name: fmt.Sprintf("custom:test-%d", i), Permissions: []string{"metadata"}, Queues: []string{"orders"}, WorkflowTypes: []string{"Invoice"}}
+		if code, _ := call(t, "POST", root+"/roles", admin, role); code != 200 {
+			t.Fatalf("create role %d returned %d", i, code)
+		}
+	}
+	for i := range 51 {
+		create(i)
+	}
+	type page struct {
+		Events []struct {
+			ID      int64
+			Action  string
+			Details struct{ Policy api.AccessRole }
+		}
+		Next int64
+	}
+	read := func(query string) page {
+		t.Helper()
+		code, data := call(t, "GET", root+"/security-events?action=role.create"+query, admin, nil)
+		var p page
+		if code != 200 || json.Unmarshal(data, &p) != nil {
+			t.Fatalf("invalid event page, status %d", code)
+		}
+		return p
+	}
+	first := read("")
+	if len(first.Events) != 50 || first.Next == 0 || first.Next != first.Events[49].ID {
+		t.Fatal("expected 50 events and a cursor at the last event")
+	}
+	create(51)
+	last := read(fmt.Sprintf("&before=%d", first.Next))
+	if len(last.Events) != 1 || last.Next != 0 {
+		t.Fatal("expected one final event and no further cursor")
+	}
+	for i, e := range append(first.Events, last.Events...) {
+		if e.Action != "role.create" || e.Details.Policy.Name != fmt.Sprintf("custom:test-%d", 50-i) {
+			t.Fatalf("wrong event at position %d", i)
+		}
+	}
+}
