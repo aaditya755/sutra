@@ -168,6 +168,7 @@ func TestSchemaAuditNamespaceReceiptCleanup(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM workflow_request_receipts WHERE ns = $1`, ns).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("expected one receipt before deletion: %d %v", count, err)
 	}
+	allowImmediateDeletion(t, ns)
 	status, body := call(t, http.MethodDelete, "/api/v1/namespaces/"+ns, adminKey, map[string]string{"confirm": ns})
 	if status != http.StatusAccepted {
 		t.Fatalf("delete namespace: %d %s", status, body)

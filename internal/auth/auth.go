@@ -1,14 +1,16 @@
 // Package auth checks API keys and roles on every /api/v1 request.
 //
 // A key looks like "sutra_<40 hex chars>". Only its SHA-256 hash is stored.
-// Roles, from most to least power:
+// Roles:
 //
 //	admin   everything in its namespace (keys, limits, retry-task, retention)
 //	client  start/signal/cancel/terminate workflows, read, manage schedules
 //	worker  the worker API (poll, complete, heartbeat) and reads
 //
+//	reader  reads including workflow data and history export
+//
 // A key whose namespace is "*" works in every namespace (super admin).
-// Key lookups are cached (DefaultCacheTTL), so a revoked key stops working within that time.
+// Positive identities are revalidated against the primary on every request.
 package auth
 
 import (
@@ -52,7 +54,7 @@ func (id *Identity) Allows(ns, need string) bool {
 	// Deny unrecognized roles and route permissions, including empty values.
 	switch need {
 	case "read":
-		return id.Role == api.RoleWorker || id.Role == api.RoleClient || id.Role == api.RoleAdmin
+		return id.Role == api.RoleReader || id.Role == api.RoleWorker || id.Role == api.RoleClient || id.Role == api.RoleAdmin
 	case api.RoleWorker, api.RoleClient, api.RoleAdmin:
 		return id.Role == need || id.Role == api.RoleAdmin
 	default:
@@ -114,6 +116,11 @@ func (c *Checker) Identify(r *http.Request) (*Identity, error) {
 	}
 	digest := sha256.Sum256([]byte(key))
 	id, err, fresh := c.identify(r.Context(), digest, c.lookup)
+	// Cached identities (including shared refresh waiters) must still pass a
+	// primary read started by this request. Only negative hits skip the database.
+	if !fresh && err == nil {
+		return c.lookup(r.Context(), digest[:])
+	}
 	if fresh && err == nil {
 		safego.Go("auth-touch-key", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

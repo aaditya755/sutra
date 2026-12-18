@@ -43,6 +43,7 @@ func TestNamespaceDeletion(t *testing.T) {
 	expect("DELETE", root, scopedAdmin, confirmation, 403)
 	expect("DELETE", root, adminKey, map[string]string{"confirm": other}, 400)
 	expect("DELETE", "/api/v1/namespaces/default", adminKey, map[string]string{"confirm": "default"}, 400)
+	allowImmediateDeletion(t, ns)
 	expect("DELETE", root, adminKey, confirmation, 409)
 	expect("POST", root+"/workflows/large/terminate", adminKey, map[string]string{"reason": "test"}, 200)
 	expect("POST", root+"/schedules", adminKey, api.Schedule{ID: "sample", Spec: api.ScheduleSpec{Interval: api.Duration(time.Hour)},

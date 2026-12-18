@@ -20,7 +20,9 @@ export function useCreateApiKey() {
   const ns = useNamespace();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: CreateAPIKeyRequest) => settingsApi.createKey(ns, body),
+    gcTime: 0,
+    mutationFn: (body: CreateAPIKeyRequest | { replaces_id: string; expires_at: string }) =>
+      "replaces_id" in body ? settingsApi.replaceKey(ns, body.replaces_id, body.expires_at) : settingsApi.createKey(ns, body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keysKey(ns) }),
   });
 }

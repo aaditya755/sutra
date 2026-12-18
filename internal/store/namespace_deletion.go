@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -44,10 +45,11 @@ func (db *DB) NamespaceClosed(ctx context.Context, ns string) (bool, error) {
 	return closed, err
 }
 
-func (db *DB) BeginNamespaceDeletion(ctx context.Context, ns string) (done bool, err error) {
+func (db *DB) BeginNamespaceDeletion(ctx context.Context, ns string, actor uuid.UUID) (done bool, err error) {
 	err = db.InTx(ctx, func(tx *Tx) error {
-		var deleting, deleted bool
-		err := tx.tx.QueryRow(ctx, `SELECT deleting_at IS NOT NULL, deleted_at IS NOT NULL FROM namespaces WHERE name = $1 FOR UPDATE`, ns).Scan(&deleting, &deleted)
+		var deleting, deleted, protected bool
+		var request *uuid.UUID
+		err := tx.tx.QueryRow(ctx, `SELECT deleting_at IS NOT NULL, deleted_at IS NOT NULL,deletion_protected,deletion_id FROM namespaces WHERE name = $1 FOR UPDATE`, ns).Scan(&deleting, &deleted, &protected, &request)
 		if err != nil {
 			return notFound(err)
 		}
@@ -55,9 +57,15 @@ func (db *DB) BeginNamespaceDeletion(ctx context.Context, ns string) (done bool,
 		if deleted {
 			return nil
 		}
+		if protected || ns == "default" || ns == "*" {
+			return ErrProtected
+		}
 		if deleting {
 			_, err = tx.tx.Exec(ctx, `UPDATE namespaces SET deletion_error = '' WHERE name = $1`, ns)
-			return err
+			if err != nil {
+				return err
+			}
+			return tx.recordSecurity(ctx, actor, ns, "namespace.retry", request, nil)
 		}
 		var busy bool
 		// An enabled schedule blocks deletion even if its next-fire time is empty.
@@ -68,11 +76,17 @@ func (db *DB) BeginNamespaceDeletion(ctx context.Context, ns string) (done bool,
 		if busy {
 			return ErrNamespaceBusy
 		}
-		if _, err := tx.tx.Exec(ctx, `UPDATE namespaces SET deleting_at = now() WHERE name = $1`, ns); err != nil {
+		id := uuid.New()
+		var deadline time.Time
+		if err := tx.tx.QueryRow(ctx, `UPDATE namespaces SET deleting_at = now(),deletion_id=$2,
+ purge_after=now()+recovery_days*interval '24 hours' WHERE name = $1 RETURNING purge_after`, ns, id).Scan(&deadline); err != nil {
 			return err
 		}
-		_, err = tx.tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE ns = $1 AND revoked_at IS NULL`, ns)
-		return err
+		tag, err := tx.tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE ns = $1 AND revoked_at IS NULL`, ns)
+		if err != nil {
+			return err
+		}
+		return tx.recordSecurity(ctx, actor, ns, "namespace.delete", &id, map[string]any{"purge_after": deadline, "keys_revoked": tag.RowsAffected()})
 	})
 	return done, err
 }
@@ -118,18 +132,22 @@ func (db *DB) FinishNamespaceDeletion(ctx context.Context, ns string) error {
 
 func (db *DB) PendingNamespaceDeletions(ctx context.Context) ([]string, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT name FROM namespaces WHERE deleting_at IS NOT NULL AND deleted_at IS NULL
-		AND deletion_error = '' ORDER BY deleting_at LIMIT 20`)
+		AND NOT deletion_protected AND (purge_after IS NULL OR purge_after <= now()) AND deletion_error = '' ORDER BY deleting_at LIMIT 20`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func (db *DB) NamespaceDeletionPending(ctx context.Context, ns string) (bool, error) {
-	var pending bool
-	err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM namespaces WHERE name = $1 AND deleting_at IS NOT NULL
-		AND deleted_at IS NULL AND deletion_error = '')`, ns).Scan(&pending)
-	return pending, err
+// ClaimNamespacePurge runs under the exclusive namespace lock. Persist the
+// irreversible transition before touching object storage, even across restarts.
+func (db *DB) ClaimNamespacePurge(ctx context.Context, ns string) (bool, error) {
+	tag, err := db.Pool.Exec(ctx, `UPDATE namespaces
+ SET purge_started_at = coalesce(purge_started_at,clock_timestamp())
+ WHERE name=$1 AND deleting_at IS NOT NULL AND deleted_at IS NULL
+ AND NOT deletion_protected AND (purge_after IS NULL OR purge_after <= clock_timestamp())
+ AND deletion_error=''`, ns)
+	return tag.RowsAffected() == 1, err
 }
 
 func (db *DB) FailNamespaceDeletion(ctx context.Context, ns, message string) error {

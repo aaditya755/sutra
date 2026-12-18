@@ -213,14 +213,24 @@ API keys. Only a SHA-256 hash of each key is stored. The key itself is shown onc
 | `id` | uuid, primary key | Key ID, used to revoke it |
 | `ns` | text | Namespace name. A global admin key uses `*`. |
 | `name` | text | A label, for example `invoice-service` |
-| `role` | text | `admin`, `client` or `worker` |
+| `role` | text | `admin`, `client`, `reader` or `worker` |
 | `prefix` | text | The first characters of the key, so people can recognise it in lists |
-| `hash` | bytea, unique | SHA-256 of the key. Looked up on every call (cached for `SUTRA_AUTH_CACHE_TTL`). |
+| `hash` | bytea, unique | SHA-256 of the key. Verified on the primary before authorizing each request after beta.3. |
 | `created_at` | timestamptz | When it was made |
 | `last_used_at` | timestamptz, optional | Last time it was used. Updated about once per cache period, not on every call. |
+| `replaces_id` | uuid, optional | ID of the source credential. Each key permits one unrevoked replacement. |
+| `expires_at` | timestamptz, optional | Migration 0031. Null means no expiry. |
 | `revoked_at` | timestamptz, optional | Set when revoked. A revoked key is rejected. |
 
 Index: `api_keys_ns (ns, created_at DESC)`.
+
+## Access policy migration 0031 (unreleased)
+
+Back up PostgreSQL and object data. Resolve pending deletions and stop all old replicas before upgrading. Older cleanup workers ignore deadlines and older key readers ignore expiry. Before rollback, resolve pending deletions and revoke expiring and reader keys. Older servers cannot enforce the new policy.
+
+The namespace columns `deletion_protected` and `recovery_days` default to true and seven. Each new request fixes a `deletion_id` and `purge_after`. The cleanup worker records `purge_started_at` before removing files. Jobs inherited from beta.3 are already irreversible.
+
+The `security_events` table records committed key creation, revocation, deletion policy changes, deletion requests, retries and cancellations. These events survive namespace cleanup. Inspect by namespace and descending ID. The actor is the key UUID, or zero UUID with authentication off. Keep database access restricted. Export to protected storage and define a retention policy. There is no automatic pruning or tamper-proof external storage. Failed authorization attempts go to the server log.
 
 ## `schedules`
 

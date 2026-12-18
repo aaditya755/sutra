@@ -487,6 +487,7 @@ func TestNL7_CounterThroughBulkAndDeletion(t *testing.T) {
 	if n := checkNoDrift(t, ns); n != 0 {
 		t.Fatalf("after bulk terminate: %d open", n)
 	}
+	allowImmediateDeletion(t, ns)
 	if code, b := call(t, "DELETE", "/api/v1/namespaces/"+ns, adminKey, map[string]string{"confirm": ns}); code != 202 {
 		t.Fatalf("delete: %d %s", code, b)
 	}

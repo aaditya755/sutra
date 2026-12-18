@@ -51,7 +51,7 @@ Server auth to GCS uses Workload Identity or Application Default Credentials. Th
 |---|---|---|
 | `SUTRA_AUTH` | `on` | `on` requires an API key on every `/api/v1` call. `off` turns it off and makes every call a super admin. Use `off` only for local dev. Any other value stops the server. |
 | `SUTRA_BOOTSTRAP_ADMIN_KEY` | empty | When set, the server makes sure a super-admin key (name `bootstrap`) with this value exists at start. Must be at least 16 characters. Keep it in your secret store. Local compose uses `sutra_local_dev_admin_key`. |
-| `SUTRA_AUTH_CACHE_TTL` | `30s` | How long a key lookup is cached. A revoked key stops on its own replica at once, and on the others within this time. |
+| `SUTRA_AUTH_CACHE_TTL` | `30s` | After beta.3 this controls negative caching and last-used refreshes. Positive authorizations always require a primary read. In beta.3 this also bounds the revocation delay. |
 | `SUTRA_SCHEDULER_INTERVAL` | `1s` | How often every replica checks for due schedules. |
 | `SUTRA_ARCHIVE_INTERVAL` | `10m` | How often the retention archiver runs. Only one replica does the work at a time. |
 | `SUTRA_METRICS_INTERVAL` | `15s` | How often each replica refreshes the database gauges on `/metrics` (queue backlog, open runs, blocked runs, lag). |

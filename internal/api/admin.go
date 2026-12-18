@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -268,12 +269,20 @@ func (h *Handler) listKeys(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createKey(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateAPIKeyRequest
-	if !h.decode(w, r, &req) {
+	if !h.decodeStrict(w, r, &req) {
+		return
+	}
+	if r.PathValue("ns") == "*" && req.Role != api.RoleAdmin {
+		h.writeErr(w, badRequest("global keys must be admins"))
+		return
+	}
+	if strings.HasSuffix(r.Pattern, "/expiring") && req.ExpiresAt == nil {
+		h.writeErr(w, badRequest("expires_at required"))
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || (req.Role != api.RoleAdmin && req.Role != api.RoleClient && req.Role != api.RoleWorker) {
-		h.writeErr(w, badRequest("name is required and role must be admin, client or worker"))
+	if req.Name == "" || (req.Role != api.RoleAdmin && req.Role != api.RoleClient && req.Role != api.RoleWorker && req.Role != api.RoleReader) {
+		h.writeErr(w, badRequest("name is required and role must be admin, client, reader or worker"))
 		return
 	}
 	ns := r.PathValue("ns")
@@ -283,7 +292,11 @@ func (h *Handler) createKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, prefix := auth.NewKey()
 	id := uuid.New()
-	err := h.Engine.DB.InsertAPIKey(r.Context(), id, ns, req.Name, req.Role, prefix, auth.Hash(key))
+	err := h.Engine.DB.InsertAPIKey(r.Context(), id, ns, req.Name, req.Role, prefix, auth.Hash(key), req.ExpiresAt, auth.From(r.Context()).KeyID)
+	if errors.Is(err, store.ErrInvalidExpiry) {
+		err = badRequest(err.Error())
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	h.reply(w, api.CreateAPIKeyResponse{ID: id.String(), Key: key}, err)
 }
 
@@ -293,12 +306,12 @@ func (h *Handler) revokeKey(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, badRequest("bad key id"))
 		return
 	}
-	err = h.Engine.DB.RevokeAPIKey(r.Context(), r.PathValue("ns"), id)
+	err = h.Engine.DB.RevokeAPIKey(r.Context(), r.PathValue("ns"), id, auth.From(r.Context()).KeyID)
 	if errors.Is(err, store.ErrNotFound) {
 		err = &engine.Error{Code: engine.CodeNotFound, Msg: "no active key with that id in this namespace"}
 	}
 	if err == nil {
-		h.Auth.Forget() // this replica stops accepting it at once; others within the cache TTL
+		h.Auth.Forget() // this replica stops accepting it at once; other replicas recheck the primary
 	}
 	h.reply(w, struct{}{}, err)
 }
@@ -359,4 +372,31 @@ func (h *Handler) cancelBackfill(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.Engine.CancelBackfill(r.Context(), r.PathValue("ns"), r.PathValue("id"), id)
 	h.reply(w, out, err)
+}
+
+func (h *Handler) prepareRotation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if !h.decodeStrict(w, r, &req) {
+		return
+	}
+	oldID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || req.ExpiresAt.IsZero() {
+		h.writeErr(w, badRequest("key ID and expires_at required"))
+		return
+	}
+	key, prefix := auth.NewKey()
+	id := uuid.New()
+	err = h.Engine.DB.PrepareRotation(r.Context(), r.PathValue("ns"), auth.From(r.Context()).KeyID, oldID, id, prefix, auth.Hash(key), req.ExpiresAt)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		err = &engine.Error{Code: engine.CodeNotFound, Msg: "no active key with that id in this namespace"}
+	case errors.Is(err, store.ErrReplacementExists):
+		err = &engine.Error{Code: engine.CodeConflict, Msg: err.Error()}
+	case errors.Is(err, store.ErrInvalidExpiry):
+		err = badRequest(err.Error())
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	h.reply(w, api.CreateAPIKeyResponse{ID: id.String(), Key: key}, err)
 }

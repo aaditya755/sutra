@@ -7,6 +7,7 @@ import (
 )
 
 func TestAllows(t *testing.T) {
+	reader := &Identity{Namespace: "a", Role: api.RoleReader}
 	admin := &Identity{Namespace: "a", Role: api.RoleAdmin}
 	client := &Identity{Namespace: "a", Role: api.RoleClient}
 	worker := &Identity{Namespace: "a", Role: api.RoleWorker}
@@ -17,6 +18,11 @@ func TestAllows(t *testing.T) {
 		need string
 		want bool
 	}{
+		{reader, "a", "read", true},
+		{reader, "b", "read", false},
+		{reader, "a", api.RoleWorker, false},
+		{reader, "a", api.RoleClient, false},
+		{reader, "a", api.RoleAdmin, false},
 		{admin, "a", api.RoleAdmin, true},
 		{admin, "b", "read", false},
 		{client, "a", api.RoleClient, true},

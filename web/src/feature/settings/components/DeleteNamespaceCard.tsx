@@ -13,6 +13,16 @@ export function DeleteNamespaceCard({ namespace }: { namespace: Namespace }) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const queryClient = useQueryClient();
+  const [policyName, setPolicyName] = useState("");
+  const [days, setDays] = useState(String(namespace.recovery_days ?? 7));
+  const update = useMutation({
+    mutationFn: (protect: boolean) => namespace.deleting
+      ? api.post(nsPath(namespace.name, "/cancel-deletion"), { confirm: policyName, deletion_id: namespace.deletion_id })
+      : api.put(nsPath(namespace.name, "/deletion-policy"), { confirm: policyName, protected: protect, recovery_days: Number(days) }),
+    onSuccess: () => setPolicyName(""),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: namespaceKeys.list }),
+  });
+  const canCancel = namespace.deleting && namespace.deletion_id && namespace.purge_after && Date.parse(namespace.purge_after) > Date.now();
   const remove = useMutation({
     mutationFn: () => api.delete<void>(nsPath(namespace.name, ""), { confirm }),
     onSuccess: async () => {
@@ -41,7 +51,27 @@ export function DeleteNamespaceCard({ namespace }: { namespace: Namespace }) {
   const action = namespace.deleting ? "Retry deletion" : "Delete namespace";
   return (
     <SectionCard title="Delete namespace" className="border-destructive/40">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {(!namespace.deleting || canCancel) && (
+        <div className="mb-4 space-y-3 text-sm">
+          <p>{canCancel
+            ? `Cancel before ${new Date(namespace.purge_after!).toLocaleString()}. Keys stay revoked and schedules stay paused.`
+            : `Deletion protection is ${namespace.deletion_protected ? "on" : "off"}. Current recovery window is ${namespace.recovery_days} days.`}</p>
+          {!canCancel && <FormField id="days" label="Recovery days" hint="Choose 0–90. Zero allows immediate permanent deletion.">
+            <Input type="number" min={0} max={90} id="days" value={days} onChange={e => setDays(e.target.value)} />
+          </FormField>}
+          <FormField id="policy-confirm" label={`Type ${namespace.name} to confirm`}>
+            <Input id="policy-confirm" autoComplete="off" value={policyName} onChange={e => setPolicyName(e.target.value)} />
+          </FormField>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={policyName !== namespace.name || update.isPending || (!canCancel && !days)} onClick={() => update.mutate(true)}>
+              {canCancel ? "Cancel deletion" : "Save and protect"}
+            </Button>
+            {!canCancel && <Button variant="destructiveOutline" disabled={policyName !== namespace.name || update.isPending || !days} onClick={() => update.mutate(false)}>Save without protection</Button>}
+          </div>
+          {update.error && <p role="alert">{update.error.message}</p>}
+        </div>
+      )}
+      {!canCancel && !namespace.deletion_protected && <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-lg space-y-2 text-sm text-muted-foreground">
           {namespace.deleting ? (
             namespace.deletion_error
@@ -52,13 +82,13 @@ export function DeleteNamespaceCard({ namespace }: { namespace: Namespace }) {
         {(!namespace.deleting || namespace.deletion_error) && (
           <Button variant="destructive" onClick={() => changeOpen(true)}>{action}</Button>
         )}
-      </div>
+      </div>}
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent className="max-w-md" hideClose={remove.isPending}>
           <DialogHeader>
             <DialogTitle>{action}</DialogTitle>
             <DialogDescription>
-              Sutra revokes the namespace’s API keys and removes its workflow history, schedules, queue limits,
+              Sutra revokes keys immediately. After {namespace.recovery_days} days it removes its workflow history, schedules, queue limits,
               concurrency groups, and bucket payloads and archives. The name stays reserved after deletion.
             </DialogDescription>
           </DialogHeader>

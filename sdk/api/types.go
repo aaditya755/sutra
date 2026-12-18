@@ -429,18 +429,25 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 const (
 	RoleAdmin  = "admin"
 	RoleClient = "client"
+	RoleReader = "reader"
 	RoleWorker = "worker"
 )
 
 type Namespace struct {
-	DeletionError string    `json:"deletion_error,omitempty"`
-	Deleting      bool      `json:"deleting,omitempty"`
-	Name          string    `json:"name"`
-	RetentionDays int       `json:"retention_days"`
-	CreatedAt     time.Time `json:"created_at"`
+	DeletionProtected bool       `json:"deletion_protected"`
+	RecoveryDays      int        `json:"recovery_days"`
+	DeletionID        *string    `json:"deletion_id,omitempty"`
+	PurgeAfter        *time.Time `json:"purge_after,omitempty"`
+	DeletionError     string     `json:"deletion_error,omitempty"`
+	Deleting          bool       `json:"deleting,omitempty"`
+	Name              string     `json:"name"`
+	RetentionDays     int        `json:"retention_days"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 type APIKey struct {
+	ReplacesID *string    `json:"replaces_id,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	ID         string     `json:"id"`
 	Namespace  string     `json:"namespace"`
 	Name       string     `json:"name"`
@@ -452,8 +459,9 @@ type APIKey struct {
 }
 
 type CreateAPIKeyRequest struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Name      string     `json:"name"`
+	Role      string     `json:"role"`
 }
 
 // CreateAPIKeyResponse holds the key itself. It is shown only once.

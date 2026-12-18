@@ -1,0 +1,35 @@
+# Protect Sutra namespaces before expanding access
+
+For beta.4, prioritize **reversible deletion requests, reliable credential revocation and an audit trail**. These controls depend on each other. Cancelling a deletion must preserve the namespace without restoring access to revoked keys. A read-only role can follow once its data access is explicit. Keep custom roles, queue restrictions and single sign-on behind separate acceptance tests. Release readiness depends on passing the checks below.
+
+## Phase 1 records who changed access
+
+Write an audit event in the same PostgreSQL transaction as each key, permission or deletion policy change. If the audit write fails, roll back the change. Record the time, actor ID, namespace ID, action, target ID, request ID and outcome. Log denials and failed attempts separately so a rollback cannot erase them. Exclude credentials, hashes, headers and request bodies. Restrict access, define retention and export a copy to independently protected storage. **Audit history must survive namespace cleanup**, which deletes key records ([Sutra store](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/store/namespace_deletion.go), [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)). Test rollback, redaction, duplicate requests and access to the resulting records.
+
+## Phase 2 closes the revocation window
+
+Beta.3 caches key lookups for 30 seconds by default. Setting the duration to zero selects that default ([Sutra checker](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/auth/auth.go)). For strict revocation, verify every new authorization against the primary database and deny access if verification fails. A request starting after revocation commits must never reuse an older lookup. Already authorized work can finish. Notifications can reduce cache delay, but listeners lose subscriptions when sessions end ([PostgreSQL LISTEN](https://www.postgresql.org/docs/current/sql-listen.html)). Measure database load, connection usage and 99th-percentile latency before selecting a production default.
+
+Preserve existing keys with no expiry. For new keys, accept an explicit future timestamp with a time zone and enforce expiry even on cache hits ([RFC 7662, section 4](https://www.rfc-editor.org/rfc/rfc7662#section-4)). For planned rotation, issue a replacement with the same scope, migrate consumers, verify use and revoke the old ID within a defined window. Revoke compromised keys immediately. Changing the bootstrap configuration alone leaves earlier keys in storage ([Sutra key creation](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/store/admin.go), [Google rotation guidance](https://docs.cloud.google.com/iam/docs/key-rotation)). Test two replicas with warm caches, simultaneous requests, expiry boundaries, lost responses, database outage and emergency admin access.
+
+## Phase 3 separates protection from recovery
+
+Require a separate global-admin action to disable protection. Reject protected deletions without changing keys or data. Retain exact-name confirmation, reserved names and checks for open workflows and enabled schedules ([Sutra API](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/api/namespace_deletion.go), [AWS RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html)). For production, start with protection enabled and consider **seven days** to cancel an accepted deletion. This is a suggested policy. A single global admin can still disable protection. Independent approval would require a separate control ([Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview)).
+
+Store the request ID and a fixed deadline using database time. Block new writes and revoke keys immediately. Permit cancellation under the namespace lock only for the current request before its deadline. Reapply protection, preserve the namespace ID and keep keys revoked and schedules paused. Filter delayed requests before limiting the cleanup batch, then recheck under lock before removing objects. Never allow cancellation after cleanup begins because object removal can precede database cleanup ([Sutra cleanup worker](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/engine/namespace_deletion.go)). Explain how ordinary retention and bucket lifecycle rules affect what survives ([Cloud Storage](https://cloud.google.com/storage/docs/soft-delete)).
+
+Test a concurrent workflow start, bulk work, two competing cleanup workers, a stale cancellation, a restart, partial object removal and retries. Confirm one eligible deletion progresses past 21 delayed requests and neighboring namespaces remain unchanged.
+
+## Phase 4 gives each role explicit limits
+
+Start with a namespace viewer. Prefer metadata-only access for operators. If the viewer inherits the existing read permission, disclose that it includes workflow history, signals and exports ([Sutra routes](https://github.com/debrajrout/sutra/blob/v0.1.0-beta.3/internal/api/api.go#L47-L117)). Verify the console and direct API deny polling, writes, key management and other namespaces. Preserve existing roles. Require explicit permissions for each new action ([OWASP authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)).
+
+Before introducing custom roles, separate permission definitions from user assignments and prevent administrators from granting powers beyond their own ([Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)). Apply queue and workflow restrictions using stored resource ownership. Define behavior for workflows spanning multiple queues and test searches, exports, schedules, bulk actions, polling and task completion before advertising isolation.
+
+## Phase 5 connects human login to local roles
+
+Use a maintained server-side OpenID Connect client with authorization code flow, PKCE S256, exact callback URLs, state, nonce and secure session cookies. Validate signature, issuer, audience and expiry. Map issuer plus subject to explicit local assignments and deny unmapped users ([OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1)). Keep machine keys separate. Test logout, removed access, expired sessions, provider downtime and emergency access with the chosen provider. Issuer, callbacks and group mappings still require deployment-specific configuration.
+
+## Conclusion
+
+Treat the **oldest running replica** as the limit on safe rollout. Rehearse the upgrade on restored data, resolve existing deletions, stop beta.3 cleanup workers and upgrade all readers before enabling delayed deletion, expiry or new roles. An older worker can purge a pending namespace early. An older reader can accept an expired key. Before rollback, resolve pending deletions and revoke keys whose restrictions the older version cannot enforce. Keep a tested backup of both database and object data throughout the transition.

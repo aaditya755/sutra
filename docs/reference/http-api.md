@@ -18,7 +18,7 @@ Authorization: Bearer sutra_0123456789abcdef0123456789abcdef01234567
 ```
 
 - Keys look like `sutra_` followed by 40 hex characters. Create them with the API or the console. The key is shown once.
-- Each key has a role (`admin`, `client` or `worker`) and a namespace. A key with namespace `*` works in every namespace.
+- Each key has a role (`admin`, `client`, `reader` or `worker`) and a namespace. A key with namespace `*` works in every namespace.
 - Auth is on by default. `SUTRA_AUTH=off` turns it off for local dev only.
 - Read the full model in [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
@@ -33,6 +33,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `GET /api/v1/whoami` | any valid key |
 | `GET /api/v1/namespaces` | any valid key (a `*` key sees all namespaces) |
 | `POST /api/v1/namespaces` | global admin (`*`) |
+| `PUT .../deletion-policy`, `POST .../cancel-deletion` | global admin after beta.3 |
 | `DELETE /api/v1/namespaces/{ns}` | global admin (`*`) |
 | `PUT /api/v1/namespaces/{ns}` | admin |
 | `GET /api/v1/namespaces/{ns}/stats` | read |
@@ -48,6 +49,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `POST .../schedules/{id}/pause`, `POST .../schedules/{id}/trigger` | client |
 | `GET .../concurrency-groups`, `GET .../queues`, `GET .../queues/{queue}` | read |
 | `PUT .../concurrency-groups/{key}`, `PUT .../queues/{queue}`, `PATCH .../queues/{queue}` | admin |
+| `POST .../api-keys/expiring`, `POST .../api-keys/{id}/replacement` | admin after beta.3 |
 | `GET .../api-keys`, `POST .../api-keys`, `DELETE .../api-keys/{id}` | admin |
 | `POST .../bulk-operations/preview`, `POST .../bulk-operations`, `POST .../bulk-operations/{id}/cancel` | admin |
 | `GET .../bulk-operations`, `GET .../bulk-operations/{id}`, `GET .../bulk-operations/{id}/items` | read |
@@ -529,6 +531,10 @@ Send `{"name":"billing","retention_days":30}` with a global admin key. Start the
 
 ### Delete a namespace
 
+After beta.3, protection defaults to on. A global admin must first use `PUT .../deletion-policy` with all three fields, for example `{"confirm":"billing","protected":false,"recovery_days":7}`. Choose 0 through 90 days. Zero permits immediate purge. A protected namespace returns 409 on deletion.
+
+For a pending request, use the `deletion_id` and `purge_after` returned by the namespace list. A global admin can send `POST .../cancel-deletion` with `{"confirm":"billing","deletion_id":"<current UUID>"}` before the deadline. A stale request or expired window returns 409. Cancellation enables protection again and leaves keys revoked and schedules paused. Ordinary retention continues. A retry never extends the deadline.
+
 `DELETE /api/v1/namespaces/{ns}` with `{"confirm":"<namespace name>"}` starts or retries deletion. Use a global admin key. The `default` namespace and the global scope `*` are reserved. Open workflows and enabled schedules return `409`.
 
 A `202` means Sutra accepted the job, disabled new namespace work, and revoked namespace keys. Poll `GET /api/v1/namespaces` for `deleting: true` and any `deletion_error`. If cleanup stops with an error, resolve its cause and repeat the confirmed request. When cleanup finishes, the namespace disappears from the list. Repeating deletion after completion returns `200`. The name remains reserved for stale clients and retries.
@@ -641,7 +647,9 @@ Compare with `PUT .../queues/{queue}` (route 17), which replaces all the limits.
 Admin only. See [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
 - `GET .../api-keys`: list keys in the namespace. Response `200`: `{"keys": [APIKey]}`. The key itself is never shown again. Each row has `prefix`, `role`, `last_used_at` and `revoked_at`.
-- `POST .../api-keys`: body `{"name": "invoice-service", "role": "client"}`. `role` is `admin`, `client` or `worker`. Response `200`: `{"id": "...", "key": "sutra_..."}`. Save the `key` now. It is not shown again.
+- After beta.3, use `POST .../api-keys/expiring` with the same body plus a required future `expires_at` in RFC 3339 format. The list includes expiry. Reader keys can read workflow contents and export history.
+- `POST .../api-keys`: body `{"name": "invoice-service", "role": "client"}`. `role` is `admin`, `client`, `reader` or `worker`. Response `200`: `{"id": "...", "key": "sutra_..."}`. Save the `key` now. It is not shown again.
+- `POST .../api-keys/{id}/replacement` takes a future `expires_at` and returns a new key once with the same role and namespace. Switch consumers, verify use, then revoke the old ID. If the response is lost, list keys and find `replaces_id`. Revoke the unused replacement before retrying. An existing unrevoked replacement returns 409.
 - `DELETE .../api-keys/{id}`: revoke a key. Response `200`: `{}`. `404` if the key is not an active key in this namespace.
 
 ## Health and metrics routes

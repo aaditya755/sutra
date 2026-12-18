@@ -41,6 +41,10 @@ jobs:
           docker compose down
         shell: bash
       - run: make e2e
+      - name: Verify access policy migration, audit rollback and deletion deadlines
+        env:
+          SUTRA_TEST_DB: host=localhost port=5433 user=sutra password=sutra dbname=sutra sslmode=disable
+        run: go test -race -count=1 ./internal/store -run '^Test(AccessPolicyUpgrade|DeletionWindow)DB$' -v
       - run: go run ./test/load -scenario L1 -n 500
       - name: Upgrade from beta.2, batched wakeups, recovery and restore
         env:

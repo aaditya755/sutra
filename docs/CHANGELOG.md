@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Protect active namespaces by default. Global admins can change protection and set a cancellation period of 0–90 days. The default is seven days. Cancelling leaves keys revoked.
+- Add expiring credentials and replacement keys. A reader key can read and export workflow data without permission to change it.
+- Recheck positive authorizations against the primary database. Measure the extra database traffic before upgrading a busy cluster.
+- Record key and deletion policy changes in PostgreSQL. Stop all previous server versions before [migration 0031](reference/database.md#access-policy-migration-0031-unreleased).
+
 ## v0.1.0-beta.3 (2026-12-18)
 
 - Synchronize Go worker startup, health checks and shutdown so a stopped worker cannot start new pollers. Release the interrupt signal subscription after the first signal.

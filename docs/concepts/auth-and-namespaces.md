@@ -1,5 +1,7 @@
 # Auth and namespaces
 
+> **Unreleased changes after beta.3.** Reader keys, expiry, strict revocation and deletion protection require migration 0031 and upgraded servers. Beta.3 can accept a revoked key for up to 30 seconds by default and has no deletion recovery window.
+
 ## What it is
 
 Sutra has two ways to keep projects apart and keep callers safe:
@@ -44,6 +46,7 @@ Each key has one role. An `admin` key can do everything in its namespace. A `cli
 |---|---|
 | `admin` | Everything in its namespace. Also: create and revoke keys, set queue and concurrency limits, set retention, retry a BLOCKED run (`retry-task`). |
 | `client` | Start, signal, cancel and terminate workflows. Manage schedules. Read everything. |
+| `reader` | Read workflow contents, signals and history including exports. Cannot poll, change workflows or manage keys. |
 | `worker` | Poll for tasks, send results, heartbeats and releases. Read everything. |
 | (any valid key) | Read: list and get workflows, history, stats, queues, schedules. |
 
@@ -70,9 +73,9 @@ The `key` is shown **once**. Sutra stores only its SHA-256 hash. If you lose it,
 
 List keys with `GET .../api-keys`. Each row shows the name, role, a short `prefix` (the first characters, so you can recognise it), when it was last used, and whether it was revoked.
 
-In the console’s Settings, the API keys table shows active keys by default. Admins can check **Show revoked keys** when revoked records exist.
+For an expiring key, use `POST .../api-keys/expiring` with a future RFC 3339 `expires_at` timestamp including the time zone. Older servers reject this route. Existing keys keep their original lifetime. In Settings, the API keys table shows unrevoked keys by default. Admins can check **Show revoked keys** when revoked records exist.
 
-Revoke a key with `DELETE .../api-keys/{id}`. It stops working at once on the replica that handled the call. Other replicas stop it within the cache time (see below).
+Revoke a key with `DELETE .../api-keys/{id}`. After commit, every replica checks new requests against the primary. Requests authorized earlier can finish.
 
 ### Create a namespace
 
@@ -102,13 +105,15 @@ For each request, Sutra does two checks:
 
 Every route and the role it needs is listed in [HTTP API](../reference/http-api.md).
 
-### Key lookups are cached
+### Key validation and caching
 
-A key lookup is cached for `SUTRA_AUTH_CACHE_TTL` (default 30 seconds). Each replica keeps up to 4,096 SHA-256 digests with their lookup results, including invalid keys. An eviction may cause an earlier refresh. Requests for the same key share an in-flight lookup. A database error is never cached.
+Every successful authorization requires a fresh PostgreSQL primary lookup. Database errors deny access. Rejected keys and last-used refreshes are cached for `SUTRA_AUTH_CACHE_TTL` (default 30 seconds). Each replica keeps up to 4,096 SHA-256 digests with their lookup results, including invalid keys. An eviction may cause an earlier refresh. Requests for the same key share an in-flight lookup. A database error is never cached.
 
 The last-used timestamp is approximate. A successful refresh triggers one best-effort update per replica with a two-second timeout. Use application audit logs when you need a record of every request.
 
-The effect: when you revoke a key on one replica, that replica stops it at once. Other replicas may still accept it for up to the cache time. Plan for that when you rotate keys.
+### Protect a namespace
+
+All active namespaces start protected. A global admin can change protection and the recovery window in Settings. The default is seven days. Setting zero allows immediate removal. After accepting deletion, Sutra closes the namespace and revokes its keys. A global admin can cancel before the deadline. Cancellation restores protection. Issue fresh keys and resume paused schedules manually. Normal retention still applies. See [the deletion API](../reference/http-api.md#delete-a-namespace).
 
 ### The bootstrap key
 
@@ -126,7 +131,7 @@ Local compose uses the key `sutra_local_dev_admin_key`. Do not use it outside yo
 
 - Keys are not scoped to single queues or single workflow types. A key has a role for a whole namespace.
 - A key cannot move between namespaces. Make a new key in the other namespace.
-- Revoking a key can take up to `SUTRA_AUTH_CACHE_TTL` to stop working on every replica.
+- Use the primary database for authorization. Read replicas may lag.
 - Namespace names are part of the URL. Pick short, plain names such as `billing` or `shop-prod`.
 
 ## See also

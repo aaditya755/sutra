@@ -30,8 +30,8 @@ export const OPEN_STATUSES: RunStatus[] = ["RUNNING", "QUEUED"];
 export type StepKind = "activity" | "timer" | "local" | "signal" | "child";
 export type StepStatus = "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED" | "CANCELED";
 
-export type Role = "admin" | "client" | "worker";
-export const ROLES: Role[] = ["admin", "client", "worker"];
+export type Role = "admin" | "client" | "worker" | "reader";
+export const ROLES: Role[] = ["admin", "client", "worker", "reader"];
 
 export type ReusePolicy = "ALLOW_DUPLICATE" | "ALLOW_DUPLICATE_FAILED_ONLY" | "REJECT_DUPLICATE";
 
@@ -264,6 +264,10 @@ export interface QueuePatch {
 
 export interface Namespace {
   deleting?: boolean;
+  deletion_protected?: boolean;
+  recovery_days?: number;
+  deletion_id?: string;
+  purge_after?: Timestamp;
   deletion_error?: string;
   name: string;
   retention_days: number;
@@ -271,6 +275,7 @@ export interface Namespace {
 }
 
 export interface APIKey {
+  replaces_id?: string;
   id: string;
   namespace: string;
   name: string;
@@ -279,9 +284,11 @@ export interface APIKey {
   created_at: Timestamp;
   last_used_at?: Timestamp;
   revoked_at?: Timestamp;
+  expires_at?: Timestamp;
 }
 
 export interface CreateAPIKeyRequest {
+  expires_at?: Timestamp;
   name: string;
   role: Role;
 }

@@ -28,7 +28,7 @@ function SettingsPage() {
       {!current?.deleting && <>
         <RetentionCard />
         {ns !== "*" && <LimitsCard key={ns} />}
-        <ApiKeysCard />
+        <ApiKeysCard key={ns} />
       </>}
       {who?.namespace === "*" && who.role === "admin" && current && ns !== "default" && ns !== "*" && (
         <DeleteNamespaceCard key={ns} namespace={current} />

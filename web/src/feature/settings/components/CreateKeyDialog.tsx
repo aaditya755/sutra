@@ -6,17 +6,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FormField } from "@/components/ui/Field";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
-import type { Role } from "@/types/sutra.types";
+import type { APIKey, Role } from "@/types/sutra.types";
 import { useCreateApiKey } from "../hooks";
 
 const ROLE_OPTIONS: { value: Role; label: string; help: string }[] = [
   { value: "client", label: "Client", help: "Start, signal and read workflows; manage schedules. For apps and services." },
   { value: "worker", label: "Worker", help: "Poll for tasks and report results. For worker processes." },
+  { value: "reader", label: "Reader", help: "Read workflow contents and export history. Cannot change workflows or manage keys." },
   { value: "admin", label: "Admin", help: "Everything in this namespace, including limits, settings and keys." },
 ];
 
-export function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function CreateKeyDialog({ open, onOpenChange, source }: { source: APIKey | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateApiKey();
+  const [expiry, setExpiry] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("client");
   const [secret, setSecret] = useState<string | null>(null);
@@ -24,13 +26,17 @@ export function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
   useEffect(() => {
     if (open) {
-      setName("");
-      setRole("client");
+      setName(source?.name ?? "");
+      setRole(source?.role ?? "client");
+      setExpiry("");
       setSecret(null);
       setCopied(false);
       create.reset();
+    } else {
+      setSecret(null);
+      create.reset();
     }
-  }, [open]);
+  }, [open, source]);
 
   const copy = async () => {
     if (!secret) return;
@@ -49,7 +55,7 @@ export function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenC
           <>
             <DialogHeader>
               <DialogTitle>Copy your new API key</DialogTitle>
-              <DialogDescription>Key "{name}" was created with the {role} role.</DialogDescription>
+              <DialogDescription>Key "{name}" was created with the {role} role. {source && "Switch consumers to this key, verify usage, then revoke the previous key."}</DialogDescription>
             </DialogHeader>
             <Alert variant="warning">
               <AlertTriangle />
@@ -70,8 +76,8 @@ export function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenC
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>Create API key</DialogTitle>
-              <DialogDescription>The key works only in the current namespace.</DialogDescription>
+              <DialogTitle>{source ? "Rotate API key" : "Create API key"}</DialogTitle>
+              <DialogDescription>{source ? `Replace ${source.prefix}… with the same ${source.role} role. The old key stays valid until expiry or revocation.` : "The key works only in the current namespace."}</DialogDescription>
             </DialogHeader>
             <form
               id="create-key-form"
@@ -79,23 +85,32 @@ export function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenC
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!name.trim()) return;
-                const res = await create.mutateAsync({ name: name.trim(), role });
-                setSecret(res.key);
+                if (source && !expiry) return;
+                const body = source
+                  ? { replaces_id: source.id, expires_at: new Date(expiry).toISOString() }
+                  : { name: name.trim(), role, expires_at: expiry ? new Date(expiry).toISOString() : undefined };
+                create.mutate(body, { onSuccess: (res) => setSecret(res.key) });
               }}
             >
+              {!source && <>
               <FormField id="key-name" label="Name" required hint="Who or what uses it, for example billing-worker.">
                 <Input id="key-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
               </FormField>
               <FormField id="key-role" label="Role" hint={ROLE_OPTIONS.find((r) => r.value === role)?.help}>
                 <SelectField id="key-role" value={role} onChange={setRole} options={ROLE_OPTIONS.map((r) => ({ value: r.value, label: r.label }))} />
               </FormField>
+              </>}
+              <FormField id="key-expiry" label="Expires" required={!!source} hint={source ? "Choose a future local time." : "Local time. Leave blank only for a key with no expiry."}>
+                <Input id="key-expiry" type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+              </FormField>
+              {create.error && <p role="alert">{create.error.message}</p>}
             </form>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={create.isPending}>
                 Cancel
               </Button>
-              <Button type="submit" form="create-key-form" loading={create.isPending} disabled={!name.trim()}>
-                Create key
+              <Button type="submit" form="create-key-form" loading={create.isPending} disabled={!name.trim() || (!!source && !expiry)}>
+                {source ? "Create replacement" : "Create key"}
               </Button>
             </DialogFooter>
           </>

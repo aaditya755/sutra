@@ -44,7 +44,7 @@ func (e *Engine) deleteNamespace(ctx context.Context, ns string) error {
 		return err
 	}
 	defer release()
-	pending, err := e.DB.NamespaceDeletionPending(ctx, ns)
+	pending, err := e.DB.ClaimNamespacePurge(ctx, ns)
 	if err != nil || !pending {
 		return err
 	}

@@ -15,17 +15,19 @@ import type { APIKey } from "@/types/sutra.types";
 import { useApiKeys, useRevokeApiKey } from "../hooks";
 import { CreateKeyDialog } from "./CreateKeyDialog";
 
-const ROLE_VARIANT = { admin: "info", client: "verified", worker: "neutral" } as const;
+const ROLE_VARIANT = { admin: "info", client: "verified", worker: "neutral", reader: "neutral" } as const;
 
 export function ApiKeysCard() {
   const keys = useApiKeys();
   const revoke = useRevokeApiKey();
+  const [source, setSource] = useState<APIKey | null>(null);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<APIKey | null>(null);
   const [showRevoked, setShowRevoked] = useState(false);
   const showRevokedId = useId();
   const allKeys = keys.data ?? [];
   const activeKeys = allKeys.filter((key) => !key.revoked_at);
+  const replaced = new Set(activeKeys.map(k => k.replaces_id));
   const visibleKeys = showRevoked ? allKeys : activeKeys;
 
   return (
@@ -40,7 +42,7 @@ export function ApiKeysCard() {
               Show revoked keys
             </label>
           )}
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <Button size="sm" onClick={() => { setSource(null); setCreating(true); }}>
             <Plus /> Create key
           </Button>
         </div>
@@ -80,6 +82,7 @@ export function ApiKeysCard() {
               <TableRow key={k.id} className={cn(k.revoked_at && "opacity-60")}>
                 <TableCell className="pl-4 font-medium">
                   {k.name}
+                  {k.replaces_id && <span className="block text-xs text-muted-foreground">Replacement for {allKeys.find(old => old.id === k.replaces_id)?.prefix ?? k.replaces_id}…</span>}
                   {k.namespace === "*" && <span className="ml-1.5 text-[11px] text-muted-foreground">(all namespaces)</span>}
                 </TableCell>
                 <TableCell>
@@ -97,11 +100,18 @@ export function ApiKeysCard() {
                     <Badge variant="destructive" title={`Revoked ${new Date(k.revoked_at).toLocaleString()}`}>
                       Revoked
                     </Badge>
+                  ) : k.expires_at && Date.parse(k.expires_at) <= Date.now() ? (
+                    <Badge variant="destructive">Expired</Badge>
                   ) : (
-                    <Badge variant="success">Active</Badge>
+                    <span><Badge variant="success">Active</Badge>
+                      {k.expires_at && <span className="block text-xs">Expires {new Date(k.expires_at).toLocaleString()}</span>}
+                    </span>
                   )}
                 </TableCell>
                 <TableCell className="pr-4 text-right">
+                  {!k.revoked_at && !replaced.has(k.id) && (!k.expires_at || Date.parse(k.expires_at) > Date.now()) && (
+                    <Button size="sm" variant="outline" onClick={() => { setSource(k); setCreating(true); }}>Rotate</Button>
+                  )}
                   {!k.revoked_at && (
                     <Button size="sm" variant="destructiveOutline" onClick={() => setRevoking(k)}>
                       <Trash2 /> Revoke
@@ -114,7 +124,7 @@ export function ApiKeysCard() {
         </Table>
       )}
 
-      <CreateKeyDialog open={creating} onOpenChange={setCreating} />
+      <CreateKeyDialog source={source} open={creating} onOpenChange={setCreating} />
       <ConfirmDialog
         open={!!revoking}
         title={`Revoke "${revoking?.name}"?`}

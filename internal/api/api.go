@@ -56,6 +56,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("POST /api/v1/namespaces", admin, h.createNamespace)
 	r("PUT "+p, admin, h.putNamespace)
 	r("DELETE "+p, admin, h.deleteNamespace)
+	r("PUT "+p+"/deletion-policy", admin, h.deletionPolicy)
+	r("POST "+p+"/cancel-deletion", admin, h.cancelDeletion)
 	r("GET "+p+"/stats", read, h.stats)
 	r("GET "+p+"/limits", read, h.getLimits)
 	r("PUT "+p+"/limits", admin, h.putLimits)                // global admin only (checked in the handler)
@@ -111,6 +113,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	r("PATCH "+p+"/queues/{queue}", admin, h.patchQueue)
 	r("GET "+p+"/api-keys", admin, h.listKeys)
 	r("POST "+p+"/api-keys", admin, h.createKey)
+	r("POST "+p+"/api-keys/expiring", admin, h.createKey)
+	r("POST "+p+"/api-keys/{id}/replacement", admin, h.prepareRotation)
 	r("DELETE "+p+"/api-keys/{id}", admin, h.revokeKey)
 
 	// worker API
@@ -143,6 +147,7 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 		start := time.Now()
 		sw := &codeWriter{ResponseWriter: w, code: 200}
 		var span trace.Span
+		var actor *auth.Identity
 		if traced && tracing.Enabled() {
 			ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 			ctx, span = tracing.Tracer().Start(ctx, pattern, trace.WithSpanKind(trace.SpanKindServer))
@@ -150,6 +155,13 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 		}
 		defer func() {
 			metrics.HTTPRequests.WithLabelValues(pattern, strconv.Itoa(sw.code)).Inc()
+			if h.Log != nil && (sw.code == 401 || sw.code == 403 || need == api.RoleAdmin && r.Method != http.MethodGet) {
+				keyID := "unknown"
+				if actor != nil {
+					keyID = actor.KeyID.String()
+				}
+				h.Log.Info("access decision", "route", pattern, "status", sw.code, "actor_key", keyID, "namespace", r.PathValue("ns"))
+			}
 			if !isPoll {
 				metrics.HTTPDuration.WithLabelValues(pattern).Observe(time.Since(start).Seconds())
 			}
@@ -164,6 +176,7 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 			}
 		}()
 		id, err := h.Auth.Identify(r)
+		actor = id
 		if err != nil {
 			if errors.Is(err, auth.ErrNoKey) || errors.Is(err, auth.ErrBadKey) {
 				h.writeErr(sw, &engine.Error{Code: "UNAUTHENTICATED", Msg: err.Error()})
@@ -181,7 +194,7 @@ func (h *Handler) guard(pattern, need string, fn http.HandlerFunc) http.Handler 
 		if ns == "" && id.Namespace != "*" {
 			ns = id.Namespace
 		}
-		if ns != "" && pattern != "DELETE /api/v1/namespaces/{ns}" {
+		if ns != "" && pattern != "DELETE /api/v1/namespaces/{ns}" && pattern != "POST /api/v1/namespaces/{ns}/cancel-deletion" {
 			if !h.namespaceOpen(sw, r.Context(), ns, id) {
 				return
 			}

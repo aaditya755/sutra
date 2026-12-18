@@ -169,7 +169,9 @@ Prometheus cannot see any Sutra server.
 
 ### Rotate an API key
 
-Keys can be changed with no downtime. Plan for the cache: a revoked key can work for up to `SUTRA_AUTH_CACHE_TTL` (30 seconds by default) on other replicas.
+After beta.3, choose **Rotate** on the key in Settings and select a future expiry. Copy the replacement once. It inherits the namespace and role. Both keys can work until the old key expires or you revoke it. Check the prefix carefully before revocation. If the response is lost, find the replacement by its source ID, revoke it and try again.
+
+Keys can be changed with no downtime. Keep the same namespace and role. Set an explicit expiry on the replacement and agree on a deadline for retiring the old ID. If a key is compromised, revoke it immediately. Changing the bootstrap environment variable does not revoke earlier keys.
 
 1. Create a new key for the same service and role:
 
@@ -188,7 +190,7 @@ curl -s -X DELETE http://localhost:7233/api/v1/namespaces/billing/api-keys/<old 
   -H "Authorization: Bearer $ADMIN_KEY"
 ```
 
-Wait 30 seconds before you call it finished.
+On beta.3 allow `SUTRA_AUTH_CACHE_TTL` (30 seconds by default) for other replicas. After migration 0031 and a full server upgrade, revocation affects new requests on all replicas after commit. Verify the replacement works before retiring planned rotation credentials.
 
 ### Change retention
 

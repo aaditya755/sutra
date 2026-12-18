@@ -21,7 +21,7 @@ func (db *DB) EnsureNamespace(ctx context.Context, ns string) error {
 }
 
 func (db *DB) ListNamespaces(ctx context.Context) ([]api.Namespace, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT name, retention_days, created_at, deleting_at IS NOT NULL, deletion_error FROM namespaces WHERE deleted_at IS NULL ORDER BY name`)
+	rows, err := db.Pool.Query(ctx, `SELECT name, retention_days, created_at, deleting_at IS NOT NULL, deletion_error,deletion_protected,recovery_days,deletion_id::text,purge_after FROM namespaces WHERE deleted_at IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,7 @@ func (db *DB) ListNamespaces(ctx context.Context) ([]api.Namespace, error) {
 	out := []api.Namespace{}
 	for rows.Next() {
 		var n api.Namespace
-		if err := rows.Scan(&n.Name, &n.RetentionDays, &n.CreatedAt, &n.Deleting, &n.DeletionError); err != nil {
+		if err := rows.Scan(&n.Name, &n.RetentionDays, &n.CreatedAt, &n.Deleting, &n.DeletionError, &n.DeletionProtected, &n.RecoveryDays, &n.DeletionID, &n.PurgeAfter); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -41,7 +41,7 @@ var ErrNamespaceExists = errors.New("namespace already exists")
 
 func (db *DB) CreateNamespace(ctx context.Context, n api.Namespace) (api.Namespace, error) {
 	err := db.Pool.QueryRow(ctx, `INSERT INTO namespaces (name, retention_days) VALUES ($1, $2)
-		ON CONFLICT (name) DO NOTHING RETURNING created_at`, n.Name, n.RetentionDays).Scan(&n.CreatedAt)
+		ON CONFLICT (name) DO NOTHING RETURNING created_at,deletion_protected,recovery_days`, n.Name, n.RetentionDays).Scan(&n.CreatedAt, &n.DeletionProtected, &n.RecoveryDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return api.Namespace{}, ErrNamespaceExists
 	}
@@ -56,6 +56,8 @@ func (db *DB) PutNamespace(ctx context.Context, n api.Namespace) error {
 
 // ---- API keys ----
 
+var ErrInvalidExpiry = errors.New("expires_at must be in the future")
+
 type KeyRow struct {
 	ID        uuid.UUID
 	NS        string
@@ -64,10 +66,18 @@ type KeyRow struct {
 	RevokedAt *time.Time
 }
 
-func (db *DB) InsertAPIKey(ctx context.Context, id uuid.UUID, ns, name, role, prefix string, hash []byte) error {
-	_, err := db.Pool.Exec(ctx, `INSERT INTO api_keys (id, ns, name, role, prefix, hash) VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, ns, name, role, prefix, hash)
-	return err
+func (db *DB) InsertAPIKey(ctx context.Context, id uuid.UUID, ns, name, role, prefix string, hash []byte, expires *time.Time, actor uuid.UUID) error {
+	return db.InTx(ctx, func(t *Tx) error {
+		tag, err := t.tx.Exec(ctx, `INSERT INTO api_keys (id, ns, name, role, prefix, hash,expires_at)
+ SELECT $1,$2,$3,$4,$5,$6,$7 WHERE $7::timestamptz IS NULL OR $7 > clock_timestamp()`, id, ns, name, role, prefix, hash, expires)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrInvalidExpiry
+		}
+		return t.recordSecurity(ctx, actor, ns, "key.create", &id, map[string]any{"role": role, "expires_at": expires})
+	})
 }
 
 // EnsureAPIKey creates a key with this hash if none exists (used for the bootstrap key).
@@ -79,7 +89,7 @@ func (db *DB) EnsureAPIKey(ctx context.Context, ns, name, role, prefix string, h
 
 func (db *DB) KeyByHash(ctx context.Context, hash []byte) (*KeyRow, error) {
 	var k KeyRow
-	err := db.Pool.QueryRow(ctx, `SELECT id, ns, name, role, revoked_at FROM api_keys WHERE hash = $1`, hash).
+	err := db.Pool.QueryRow(ctx, `SELECT id, ns, name, role, revoked_at FROM api_keys WHERE hash = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())`, hash).
 		Scan(&k.ID, &k.NS, &k.Name, &k.Role, &k.RevokedAt)
 	return &k, notFound(err)
 }
@@ -90,7 +100,7 @@ func (db *DB) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
 }
 
 func (db *DB) ListAPIKeys(ctx context.Context, ns string) ([]api.APIKey, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT id, ns, name, role, prefix, created_at, last_used_at, revoked_at
+	rows, err := db.Pool.Query(ctx, `SELECT id, ns, name, role, prefix, created_at, last_used_at, revoked_at,expires_at,replaces_id::text
 		FROM api_keys WHERE ns = $1 ORDER BY created_at DESC`, ns)
 	if err != nil {
 		return nil, err
@@ -100,7 +110,7 @@ func (db *DB) ListAPIKeys(ctx context.Context, ns string) ([]api.APIKey, error) 
 	for rows.Next() {
 		var k api.APIKey
 		var id uuid.UUID
-		if err := rows.Scan(&id, &k.Namespace, &k.Name, &k.Role, &k.Prefix, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&id, &k.Namespace, &k.Name, &k.Role, &k.Prefix, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresAt, &k.ReplacesID); err != nil {
 			return nil, err
 		}
 		k.ID = id.String()
@@ -109,12 +119,17 @@ func (db *DB) ListAPIKeys(ctx context.Context, ns string) ([]api.APIKey, error) 
 	return out, rows.Err()
 }
 
-func (db *DB) RevokeAPIKey(ctx context.Context, ns string, id uuid.UUID) error {
-	tag, err := db.Pool.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND ns = $2 AND revoked_at IS NULL`, id, ns)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
+func (db *DB) RevokeAPIKey(ctx context.Context, ns string, id, actor uuid.UUID) error {
+	return db.InTx(ctx, func(t *Tx) error {
+		tag, err := t.tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND ns = $2 AND revoked_at IS NULL`, id, ns)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return t.recordSecurity(ctx, actor, ns, "key.revoke", &id, nil)
+	})
 }
 
 // ---- schedules ----
