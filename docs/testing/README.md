@@ -21,6 +21,30 @@ The end-to-end target starts the tracing profile before the server replicas. Thi
 | End-to-end | `test/e2e/` | `make e2e` | The real server + Postgres + workers in Docker behave right, including when things fail |
 | Load | `test/load/` | `make load` | It stays correct and fast under heavy load, and while things fail |
 
+## Access controls across replicas
+
+Use the disposable two-server end-to-end stack. The default tests go through nginx. For a second pass, run the Linux test driver inside the Compose network and set `SUTRA_E2E_DIRECT_ACCESS=1`. This sends the concurrent changes and cache checks to `sutra-1` and `sutra-2` directly. Use only the local test credentials.
+
+For the default project, run this from the repository root after starting the end-to-end stack.
+
+```sh
+docker run --rm --network sutra_default -v "$PWD:/src:ro" -w /src \
+  -e SUTRA_URL=http://lb:7233 -e SUTRA_E2E_DIRECT_ACCESS=1 \
+  -e LEDGER_DB='host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable' \
+  -e GOFLAGS=-buildvcs=false golang:1.26-bookworm \
+  go test -race -tags=e2e -count=5 -v ./test/e2e \
+  -run '^Test(AccessPolicy.*|ConcurrentKeyRotation|ConcurrentRoleRetirement|ConcurrentDeletionRecovery|Scoped.*|SecurityEventPages)$'
+```
+
+Check that rotation issues one replacement, retirement revokes all committed grants, and only one cancellation restores a namespace. Old keys must stay revoked. The monitor must filter before taking the latest 500 runs, and workers sharing an activity queue must also have access to the parent queue.
+
+The optional Chromium test signs in with viewer, custom and admin keys. It checks the count display, refresh after retirement, role creation and the audit panel. Run it on the same disposable stack with the local demo key. The test creates a namespace and leaves audit records in the test database.
+
+```sh
+docker build -t sutra:access-console-test test/access
+docker run --rm --network sutra_default sutra:access-console-test
+```
+
 ## End-to-end: the failure cases every feature is checked against
 
 | # | Case | Expected |
