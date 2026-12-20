@@ -106,7 +106,13 @@ func TestOpenRunCounterNeverDriftsDB(t *testing.T) {
 					}
 				case 7: // closed runs deleted (archive): no change
 					err = db.InTx(ctx, func(tx *Tx) error {
-						_, err := tx.tx.Exec(ctx, `DELETE FROM runs WHERE run_id IN (SELECT run_id FROM runs WHERE ns = $1 AND closed_at IS NOT NULL LIMIT 3)`, ns)
+						// Give each concurrent cleaner its own batch. Overlapping deletes
+						// can deadlock before the test gets to check the counter.
+						_, err := tx.tx.Exec(ctx, `WITH batch AS MATERIALIZED (
+							SELECT run_id FROM runs WHERE ns = $1 AND closed_at IS NOT NULL
+							ORDER BY run_id LIMIT 3 FOR UPDATE SKIP LOCKED
+						)
+						DELETE FROM runs USING batch WHERE runs.run_id = batch.run_id`, ns)
 						return err
 					})
 				}
