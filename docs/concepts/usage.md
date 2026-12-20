@@ -103,7 +103,9 @@ Storage is measured by a background job, every `SUTRA_STORAGE_INTERVAL` (default
 - `retained_bytes` is the space used by closed runs that are still in Postgres. They leave Postgres when they are archived (see [Retention and archive](retention-and-archive.md)).
 - `events` is the number of history events for the namespace.
 
-The measurement walks all runs in chunks of 1,000 (by run ID). It reads each run's steps, signals and events through their run ID indexes. It pauses 20 ms between chunks, so it does not hold the database with one big query. The next measurement starts a full `SUTRA_STORAGE_INTERVAL` after the previous one ends.
+The measurement reads up to 1,000 runs at a time in run ID order. It uses each run's ID to look up steps, signals and events. The next measurement starts a full `SUTRA_STORAGE_INTERVAL` after the previous one ends.
+
+**Unreleased change after beta.3.** The server records the highest run ID at the start of each pass. Higher IDs wait for the next pass. This bounds the work as new runs arrive. Between batches the server waits as long as the last batch took, with a minimum of 20 ms and a maximum of 500 ms. Beta.3 always waits 20 ms. On a busy database the new pause gives workers more time between reads, but storage totals and storage-based limits may take longer to reflect recent writes.
 
 **Storage over time.** Each measurement also adds to usage for the day:
 - `storage_active_byte_hours` and `storage_retained_byte_hours` are the storage over time. Each one is the average of the last measurement and this one, times the hours between them. If the gap is longer than 2 hours, it is capped at 2 hours.

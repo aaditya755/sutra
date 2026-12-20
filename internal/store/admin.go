@@ -492,23 +492,39 @@ func (db *DB) Gauges(ctx context.Context) (*GaugeSnapshot, error) {
 		g.Queues = append(g.Queues, q)
 	}
 	rows.Close()
-	rows, err = db.Pool.Query(ctx, `SELECT ns, status, count(*),
-			count(*) FILTER (WHERE task_error->>'type' = 'NonDeterminism')
-		FROM runs WHERE status IN ('RUNNING', 'QUEUED') GROUP BY ns, status`)
+	// Read the transactional open counters and the two partial indexes in one
+	// snapshot. Scanning retained history every scrape competes with workers.
+	rows, err = db.Pool.Query(ctx, `WITH totals AS (
+			SELECT ns, sum(n)::bigint AS n FROM namespace_open_runs GROUP BY ns HAVING sum(n) > 0
+		), queued AS (
+			SELECT ns, count(*) AS n FROM runs WHERE status = 'QUEUED' GROUP BY ns
+		), blocked AS (
+			SELECT ns, count(*) AS n FROM runs WHERE status IN ('RUNNING', 'QUEUED')
+				AND task_error IS NOT NULL AND task_error->>'type' = 'NonDeterminism' GROUP BY ns
+		)
+		SELECT t.ns, t.n - coalesce(q.n, 0), coalesce(q.n, 0), coalesce(b.n, 0)
+		FROM totals t LEFT JOIN queued q USING (ns) LEFT JOIN blocked b USING (ns)`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var ns, status string
-		var n, blocked int
-		if err := rows.Scan(&ns, &status, &n, &blocked); err != nil {
+		var ns string
+		var running, queued, blocked int
+		if err := rows.Scan(&ns, &running, &queued, &blocked); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		g.Open[[2]string{ns, status}] = n
-		g.Blocked[ns] += blocked
+		if running > 0 {
+			g.Open[[2]string{ns, api.StatusRunning}] = running
+		}
+		if queued > 0 {
+			g.Open[[2]string{ns, api.StatusQueued}] = queued
+		}
+		g.Blocked[ns] = blocked
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if err := db.Pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM now() - min(ready_at)), 0) FROM tasks
 		WHERE kind = 'timer' AND ready_at <= now()`).Scan(&g.TimerLag); err != nil {
 		return nil, err

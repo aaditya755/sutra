@@ -272,3 +272,58 @@ func TestNamespaceLimitsRoundTripDB(t *testing.T) {
 		t.Fatalf("storage bytes: %+v", snap)
 	}
 }
+
+func TestOpenRunGaugesDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	ctx := context.Background()
+	ns := "gauges-" + uuid.NewString()
+	add := func(namespace, status, kind string) {
+		t.Helper()
+		r := newRun(namespace, status)
+		if err := db.InTx(ctx, func(tx *Tx) error {
+			if err := tx.InsertRun(ctx, r); err != nil {
+				return err
+			}
+			if kind != "" {
+				_, err := tx.tx.Exec(ctx, `UPDATE runs SET task_error=jsonb_build_object('type',$2::text) WHERE run_id=$1`, r.RunID, kind)
+				return err
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(running, queued, blocked int) {
+		t.Helper()
+		g, err := db.Gauges(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for status, want := range map[string]int{api.StatusRunning: running, api.StatusQueued: queued} {
+			if got, ok := g.Open[[2]string{ns, status}]; got != want || ok != (want > 0) {
+				t.Fatalf("%s got %d present=%v, want %d", status, got, ok, want)
+			}
+		}
+		if got, ok := g.Blocked[ns]; got != blocked || ok != (running+queued > 0) {
+			t.Fatalf("blocked got %d present=%v, want %d", got, ok, blocked)
+		}
+	}
+	add(ns+"-other", api.StatusRunning, "NonDeterminism")
+	add(ns, api.StatusQueued, "NonDeterminism")
+	check(0, 1, 1)
+	add(ns, api.StatusRunning, "Other")
+	add(ns, api.StatusRunning, "NonDeterminism")
+	check(2, 1, 2)
+	if _, err := db.Pool.Exec(ctx, `UPDATE runs SET status='RUNNING' WHERE ns=$1 AND status='QUEUED'`, ns); err != nil {
+		t.Fatal(err)
+	}
+	check(3, 0, 2)
+	if _, err := db.Pool.Exec(ctx, `UPDATE runs SET status='COMPLETED', closed_at=now() WHERE ns=$1 AND task_error->>'type'='NonDeterminism'`, ns); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0, 0)
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM runs WHERE ns=$1`, ns); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 0, 0)
+}

@@ -108,10 +108,16 @@ func (db *DB) FlushUsage(ctx context.Context) (int, error) {
 // storageChunk is how many runs one measuring statement reads.
 const storageChunk = 1000
 
+// Limit the share of time spent reading history on busy disks. A slow
+// chunk gets an equal break, capped so measurements can still finish.
+func storagePause(minimum, elapsed time.Duration) time.Duration {
+	return max(minimum, min(elapsed, 500*time.Millisecond))
+}
+
 // MeasureStorage refreshes namespace_storage for every namespace and adds storage
 // byte-hours to usage_daily. It walks all runs in chunks of storageChunk (by run_id),
 // reading each run's steps, signals and events through their run_id indexes, and
-// sleeps `pause` between chunks, so it never holds the database with one big query.
+// sleeps at least `pause` between chunks, so it never holds the database with one big query.
 // Only one replica measures at a time (advisory lock). Sizes are approximate: a run
 // that changes during the walk is counted as it was when its chunk was read.
 func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
@@ -128,8 +134,13 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 
 	type acc struct{ openRuns, closedRuns, active, retained, events int64 }
 	totals := map[string]*acc{}
-	var after uuid.UUID
-	for {
+	// Bound the walk even if new UUIDs arrive faster than we read.
+	var after, through uuid.UUID
+	if err := conn.QueryRow(ctx, `SELECT coalesce((SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1), $1::uuid)`, uuid.Nil).Scan(&through); err != nil {
+		return err
+	}
+	for after != through {
+		started := time.Now()
 		rows, err := conn.Query(ctx, `SELECT r.run_id, r.ns, r.closed_at IS NULL,
 				coalesce(octet_length(r.input), 0) + coalesce(octet_length(r.result), 0) + coalesce(octet_length(r.state), 0)
 					+ coalesce(pg_column_size(r.error), 0) + coalesce(pg_column_size(r.task_error), 0) + 200
@@ -139,10 +150,10 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 				+ coalesce((SELECT sum(coalesce(octet_length(g.payload), 0) + 60) FROM signals g WHERE g.run_id = r.run_id), 0)
 				+ coalesce(e.bytes, 0),
 				coalesce(e.n, 0)
-			FROM (SELECT * FROM runs WHERE run_id > $1 ORDER BY run_id LIMIT $2) r
+			FROM (SELECT * FROM runs WHERE run_id > $1 AND run_id <= $3 ORDER BY run_id LIMIT $2) r
 			LEFT JOIN LATERAL (SELECT count(*) AS n, sum(coalesce(pg_column_size(details), 0) + 60) AS bytes
 				FROM run_events ev WHERE ev.run_id = r.run_id) e ON true
-			ORDER BY r.run_id`, after, storageChunk)
+			ORDER BY r.run_id`, after, storageChunk, through)
 		if err != nil {
 			return err
 		}
@@ -175,13 +186,13 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 			return err
 		}
 		supervisor.Beat(ctx) // the storage loop is making progress through a long pass
-		if n < storageChunk {
+		if n < storageChunk || after == through {
 			break
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pause):
+		case <-time.After(storagePause(pause, time.Since(started))):
 		}
 	}
 
