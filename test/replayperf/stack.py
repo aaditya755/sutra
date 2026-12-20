@@ -91,11 +91,14 @@ def observe_load(stop, label):
         while not stop.wait(10):
             print(sql("""SELECT now(),wait_event_type,wait_event,count(*) FROM pg_stat_activity
                          WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 2,3;
+                         SELECT 'ready',kind,count(*),extract(epoch FROM now()-min(ready_at))
+                         FROM tasks WHERE lease_token IS NULL AND ready_at <= now()
+                         AND kind IN ('workflow','activity') GROUP BY kind;
                          SELECT 'notify_lock_waiters',count(*) FROM pg_locks
                          WHERE locktype='object' AND classid='pg_database'::regclass
                          AND objid=0 AND objsubid=0 AND mode='AccessExclusiveLock' AND NOT granted;
                          SELECT wal_bytes,wal_write,wal_sync FROM pg_stat_wal"""), file=log)
-            print(run(compose + ["stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"]),
+            print(run(compose + ["stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}} {{.BlockIO}}"]),
                   file=log, flush=True)
 
 
@@ -127,6 +130,7 @@ def load(index=1):
     sql("SELECT pg_stat_reset()")
     stop = threading.Event()
     replicas = 1 if args.single and index else 2
+    initial = replica_counts(replicas)
     interval = "1h" if args.standard_storage else "3s"
     stack = f"{replicas} server(s) + nginx + PostgreSQL 17, Docker, round {index}, storage interval {interval}"
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -141,6 +145,14 @@ def load(index=1):
         finally:
             stop.set()
         monitor.result()
+    final = replica_counts(replicas)
+    counts = {name: {key: value - initial[name][key] for key, value in values.items()}
+              for name, values in final.items()}
+    (out / (label + ".replicas.json")).write_text(json.dumps(counts, indent=2))
+    print(label, counts, flush=True)
+    # L1 has three activities and four workflow tasks per completed run.
+    if sum(row["tasks_claimed"] for row in counts.values()) < 7 * args.workflows:
+        raise RuntimeError(f"incomplete task counters for {label}")
     stats = sql("""SELECT 'notify_statements',coalesce(sum(calls),0) FROM pg_stat_statements
                    WHERE query LIKE 'SELECT pg_notify%';
                    SELECT 'deadlocks',deadlocks FROM pg_stat_database WHERE datname=current_database();
@@ -149,13 +161,30 @@ def load(index=1):
                    SELECT 'storage_chunks',coalesce(sum(calls),0),round(coalesce(sum(total_exec_time),0)::numeric,1)
                    FROM pg_stat_statements WHERE query LIKE 'SELECT r.run_id, r.ns, r.closed_at IS NULL%';
                    SELECT calls,round(total_exec_time::numeric,1),left(regexp_replace(query,'[[:space:]]+', ' ', 'g'),130)
-                   FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15""")
+                   FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15;
+                   SELECT 'dispatch_io',sum(calls),sum(shared_blks_hit),sum(shared_blks_read),
+                          sum(shared_blks_dirtied),sum(wal_bytes),sum(temp_blks_written)
+                   FROM pg_stat_statements WHERE query LIKE 'WITH %'
+                   AND query LIKE '%UPDATE tasks t SET lease_token%'""")
     delta = int(sql("SELECT wal_bytes FROM pg_stat_wal")) - before
     stats += f"wal_bytes_delta|{delta}\n"
     (out / (label + ".sql.txt")).write_text(stats, encoding="utf8")
     print(*stats.splitlines()[:4], f"wal_bytes_delta|{delta}", flush=True)
     if stats.splitlines()[1] != "deadlocks|0":
         raise RuntimeError("database deadlock during load")
+
+
+def replica_counts(replicas):
+    counts = {}
+    for index in range(1, replicas + 1):
+        name = f"sutra-{index}"
+        data = run(compose + ["exec", "-T", name, "wget", "-qO-", "http://localhost:7233/metrics"])
+        counts[name] = {
+            metric: sum(int(float(line.rsplit("}", 1)[1].split()[0])) for line in data.splitlines()
+                        if line.startswith(f"sutra_{metric}_total" + "{"))
+            for metric in ("http_requests", "tasks_claimed")
+        }
+    return counts
 
 
 def check_notifications():
@@ -171,9 +200,9 @@ def check_notifications():
 
 def validate(binary):
     checks = run(driver + ["env", "SUTRA_E2E_WORKER_BIN=/results/worker", binary,
-                  "-test.run=^(TestA1_AuthAndRoles|TestHappyPath|TestF(1|2|3|7|8|9|11|12)_.*|TestSK[1-4]_.*|TestCompactSignalPoll|TestExpiredLeaseBeforeReaper|TestP8_BlockedAndRetry|TestP11_QueueLimits|TestP13_BigPayloadsInGCS|TestBU1_FanOutTwoQueuesAndTimer|TestScheduleToClose|TestSC1_BigFanOutStaged)$",
+                  "-test.run=^(TestA1_AuthAndRoles|TestScopedRoles|TestScopedActivityQueues|TestHappyPath|TestF(1|2|3|7|8|9|11|12)_.*|TestSK[1-4]_.*|TestCompactSignalPoll|TestExpiredLeaseBeforeReaper|TestP8_BlockedAndRetry|TestP11_QueueLimits|TestP13_BigPayloadsInGCS|TestBU1_FanOutTwoQueuesAndTimer|TestScheduleToClose|TestSC1_BigFanOutStaged)$",
                   "-test.v", "-test.timeout=10m"], "recovery.log")
-    if sum(line.startswith("--- PASS: Test") for line in checks.splitlines()) != 22 or "--- SKIP" in checks:
+    if sum(line.startswith("--- PASS: Test") for line in checks.splitlines()) != 24 or "--- SKIP" in checks:
         raise RuntimeError("incomplete recovery checks")
 
 
@@ -219,10 +248,12 @@ def outages():
                 else:
                     run(compose + ["kill", "sutra-1"])
                     time.sleep(3)
-                    run(compose + ["start", "--wait", "sutra-1"])
+                    # Keep the peer down through new starts and history checks.
                 (directory / "restored").touch()
                 if proc.wait(timeout=200) or "--- PASS: TestIsolatedOutage" not in log.read_text(encoding="utf8"):
                     raise RuntimeError(f"{fault} recovery failed, see {log}")
+                if fault == "replica":
+                    run(compose + ["start", "--wait", "sutra-1"])
                 print(f"{fault} recovery passed", flush=True)
             finally:
                 if proc.poll() is None:

@@ -183,7 +183,17 @@ func TestIsolatedOutage(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	waitReady(t, 60*time.Second)
-	waitAll(t, runs, 90*time.Second)
+	// Finishing old leases alone doesn't prove new starts can make progress.
+	fresh := startMany(t, q, "ThreeStep", 5, map[string]int{"sleep_ms": 10})
+	all := append(runs, fresh...)
+	waitAll(t, all, 90*time.Second)
+	for _, r := range all {
+		evs := assertConsistent(t, r.ID, r.RunID)
+		if countType(evs, api.EventWorkflowCompleted) != 1 || countType(evs, api.EventActivityCompleted) != 3 {
+			t.Fatalf("unexpected recovery history for %s: %v", r.RunID, eventTypes(evs))
+		}
+	}
+	t.Logf("verified %d existing and %d fresh runs", len(runs), len(fresh))
 }
 
 // F7: duplicate calls have one effect.

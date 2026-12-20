@@ -25,7 +25,15 @@ replicas or custom workflow compatibility.
   server memory in the printed output directory. WAL statistics update
   asynchronously. The samples cannot exclude slow leaks.
 - `--single` stops the second replica during the load. The load report
-  includes the selected replica count.
+  includes the selected replica count. Each round writes per-server HTTP request
+  and task claim deltas to `load*.replicas.json`. The three-step workload needs
+  at least seven claims per completed workflow. Requests include empty polls.
+  Equal request counts can still mean different amounts of work.
+- The load samples include ready task counts and age in seconds by kind,
+  PostgreSQL waits, CPU, memory and block I/O. A short run can finish between
+  samples. In `load*.sql.txt`, the `dispatch_io` row gives workflow claim
+  calls, shared buffer hits, reads, dirtied blocks, WAL bytes and temporary
+  blocks written, in that order.
 - `--standard-storage` restores the server's hourly measurement interval. By
   default, this E2E stack measures retained storage every three seconds and
   refreshes API keys every second. These accelerated settings increase database
@@ -38,12 +46,31 @@ replicas or custom workflow compatibility.
   tracks last-used timestamp updates across both replicas.
 - `--wal-compression` enables pglz compression of full-page images only in the
   test database. Synchronous commit stays enabled in both configurations.
-- With `--load-only`, `--validate` runs 22 selected checks and a mixed replay
+- With `--load-only`, `--validate` runs 24 selected checks and a mixed replay
   test with simultaneous cold and sticky workflows. `--outages` starts 20
   workflows for each PostgreSQL restart, worker network disconnect and replica
-  kill. Combining both options adds a logical database restore and verification
+  kill. After the interruption it submits five more on the same queue and
+  checks all 25 results and event histories. The killed replica stays down
+  through these checks. Combining both options adds a logical database restore and verification
   of payload references against the original fake bucket. It does not restore
   the bucket or simulate point-in-time recovery.
+
+## Focused regression checks
+
+Use a **disposable PostgreSQL instance** for `SUTRA_TEST_DB`. The store tests
+drop and recreate `sutra_test_store`. Run the dispatch test by itself so no
+other test borrows a connection during measurement.
+
+```sh
+SUTRA_DISPATCH_LOAD=1 go test ./internal/store -run '^TestDispatchLoadDB$' -count=3 -v
+SUTRA_WORKER_CHURN=1 go -C sdk test -race -run '^TestStickyWorkerChurn$' -count=1 -v
+go -C sdk test -run '^$' -bench 'Benchmark(StickyEviction|WorkflowReplay|FanoutReplay)' -benchmem -cpu 1 -count=3
+```
+
+The first test checks which tasks win and counts pool acquisitions over
+1,000 polls per queue shape. The second cycles 1,000 workers against a local
+HTTP server and checks that eviction and shutdown release paused workflows.
+Heap samples include the test process and can vary between runs.
 
 ## Interpreting repeated load
 
@@ -137,7 +164,7 @@ The default experiment compares plain io.ReadAll with the count hint using Go ov
 
 Use `go tool pprof -top original cpu` and `go tool pprof -alloc_space -top original mem` from the results directory. Substitute candidate for original with --buffers. Profiles include the driver and workers. SQL rows contain calls, cumulative execution ms, shared blocks read and dirtied, WAL bytes, read ms and a query excerpt. The last row summarizes deadlocks, temporary bytes and database read/write ms. SQL totals include prefill and recovery.
 
-With --buffers --validate the driver also runs 22 recovery checks, followed by L1 with four worker processes. It samples database waits and container memory during load. A short run cannot establish long-term memory stability.
+With --buffers --validate the driver also runs 24 recovery checks, followed by L1 with four worker processes. It samples database waits and container memory during load. A short run cannot establish long-term memory stability.
 
 ## Poll buffer measurements on 2026-12-13
 
