@@ -31,7 +31,7 @@ type PreparedWorkflowTask struct {
 // worker needs to replay it. Returns nil when the queue is empty.
 //
 // Sticky workers (docs/concepts/sticky-workers.md): with req.StickyID set and sticky
-// workers on, a task routed to that worker cache is taken first, and when the run's
+// workers on, overdue tasks take priority over cache hits. When the run's
 // last task was completed by that same cache the task is partial: only the steps and
 // signals no task has seen yet. The worker checks it still holds the run at task
 // TaskNumber-1 and otherwise asks for the full task (FullWorkflowTask).

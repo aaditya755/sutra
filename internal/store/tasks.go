@@ -279,10 +279,9 @@ func (t *Tx) DeleteTask(ctx context.Context, taskID int64) error {
 
 // ---- claiming (used by long polls) ----
 
-// ClaimWorkflowTask leases the oldest ready workflow task on a queue, or returns ErrNotFound.
-// stickyID (sticky workers, "" = none): first take a task routed to this worker cache,
-// even before its sticky timeout; tasks routed to other caches wait for their timeout
-// (their ready_at is pushed out by it). Claiming clears the routing.
+// ClaimWorkflowTask leases a ready workflow task or returns ErrNotFound.
+// Sticky workers prefer their own cache unless shared work is overdue.
+// Another owner's task stays exclusive until ready_at. Claiming clears routing.
 func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID string, lease time.Duration) (*TaskRow, error) {
 	const claim = `UPDATE tasks t SET lease_token = gen_random_uuid(), lease_owner = $3,
 			lease_expires_at = now() + ($4 * interval '1 millisecond'), claimed_at = now(), last_worker = $3,
@@ -290,17 +289,29 @@ func (db *DB) ClaimWorkflowTask(ctx context.Context, ns, queue, worker, stickyID
 		FROM c WHERE t.id = c.cid
 		RETURNING ` + taskCols + `, coalesce(c.prev, '')`
 	if stickyID != "" {
-		filter, extra := taskFilter(ctx, "$6", "$7")
-		task, err := scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks
-			WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND sticky_worker = $5 AND lease_token IS NULL
-			AND sticky_ready_at <= now() `+filter+` ORDER BY sticky_ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) `+claim,
-			append([]any{ns, queue, worker, lease.Milliseconds(), stickyID}, extra...)...))
+		// Once a task has been generally available for one sticky timeout,
+		// prioritize the oldest such task over new cache hits. Each fallback
+		// runs only if the preceding scans could not lock an eligible row.
+		filter, extra := taskFilter(ctx, "$7", "$8")
+		const candidate = `SELECT id AS cid, sticky_worker AS prev FROM tasks
+			WHERE ns = $1 AND queue = $2 AND kind = 'workflow' AND lease_token IS NULL `
+		const ready = ` ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+		query := `WITH overdue AS MATERIALIZED (` + candidate + filter + `
+			AND ready_at <= now() - ($6::bigint * interval '1 millisecond')` + ready + `),
+		owned AS MATERIALIZED (` + candidate + filter + `
+			AND NOT EXISTS (SELECT FROM overdue)
+			AND sticky_worker = $5 AND sticky_ready_at <= now()
+			ORDER BY sticky_ready_at LIMIT 1 FOR UPDATE SKIP LOCKED),
+		ordinary AS (` + candidate + filter + `
+			AND NOT EXISTS (SELECT FROM overdue) AND NOT EXISTS (SELECT FROM owned)
+			AND ready_at <= now()` + ready + `),
+		c AS (SELECT * FROM overdue UNION ALL SELECT * FROM owned UNION ALL SELECT * FROM ordinary) ` + claim
+		task, err := scanClaimed(db.Pool.QueryRow(ctx, query,
+			append([]any{ns, queue, worker, lease.Milliseconds(), stickyID, db.StickyTimeout.Milliseconds()}, extra...)...))
 		if err == nil {
-			task.StickyClaim = true
-			return task, nil
-		} else if !errors.Is(err, ErrNotFound) {
-			return nil, err
+			task.StickyClaim = task.StickyPrev == stickyID
 		}
+		return task, err
 	}
 	filter, extra := taskFilter(ctx, "$5", "$6")
 	return scanClaimed(db.Pool.QueryRow(ctx, `WITH c AS (SELECT id AS cid, sticky_worker AS prev FROM tasks

@@ -219,3 +219,67 @@ func TestReserveStagedBytesDB(t *testing.T) {
 		t.Fatalf("old lease after re-claim: %v", err)
 	}
 }
+
+// Continuous cache hits must not indefinitely delay already eligible work.
+func TestStickyBacklogDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	db.StickyTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ns := "backlog-" + uuid.NewString()
+	add := func(owner string) *RunRow {
+		r := stickyRun(t, db, ns, owner)
+		enqueue(t, db, r)
+		return r
+	}
+	old := add("")
+	own := add("owner")
+	add("other")
+	claim := func(ctx context.Context, want *RunRow, hit bool) {
+		t.Helper()
+		task, err := db.ClaimWorkflowTask(ctx, ns, "q", "w", "owner", time.Minute)
+		if err != nil || task.RunID != want.RunID || task.StickyClaim != hit {
+			t.Fatalf("want run %s, sticky=%v, got %+v (%v)", want.RunID, hit, task, err)
+		}
+	}
+	claim(ctx, own, true)
+	if _, err := db.Pool.Exec(ctx, "UPDATE tasks SET ready_at=now()-interval '2 minutes' WHERE run_id=$1", old.RunID); err != nil {
+		t.Fatal(err)
+	}
+	next := add("owner")
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(ctx, "SELECT id FROM tasks WHERE run_id=$1 FOR UPDATE", old.RunID); err != nil {
+		t.Fatal(err)
+	}
+	claim(ctx, next, true)
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE runs SET workflow_type='other' WHERE run_id=$1", old.RunID); err != nil {
+		t.Fatal(err)
+	}
+	scoped := WithTaskScope(ctx, &api.AccessRole{Queues: []string{"q"}, WorkflowTypes: []string{"T"}})
+	claim(scoped, add("owner"), true)
+	claim(scoped, add(""), false)
+	if _, err := db.ClaimWorkflowTask(scoped, ns, "q", "w", "owner", time.Minute); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("only restricted or reserved tasks remain, got %v", err)
+	}
+	for range 8 {
+		add("owner")
+	}
+	claim(ctx, old, false)
+
+	// An overdue task can still be a cache hit for its original owner.
+	for _, owner := range []string{"owner", "other"} {
+		r := add(owner)
+		if _, err := db.Pool.Exec(ctx, `UPDATE tasks SET ready_at=now()-interval '2 minutes',
+			sticky_ready_at=now()-interval '3 minutes' WHERE run_id=$1`, r.RunID); err != nil {
+			t.Fatal(err)
+		}
+		claim(ctx, r, owner == "owner")
+	}
+}

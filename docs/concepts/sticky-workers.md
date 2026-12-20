@@ -8,6 +8,8 @@ A **sticky worker** keeps the run with one worker. After each task, that worker 
 
 This is **off by default**.
 
+A worker normally takes a task from its own cache first. Once a task has been available to everyone for a full sticky timeout, workers look for the oldest eligible task before checking their caches. For example, with a five-second timeout, a newly queued shared task gets priority after five seconds. A task reserved for another worker spends five seconds reserved and another five seconds in the shared queue before it gets priority. Workers skip locked rows, so the order can vary under load.
+
 Two checks prove it is safe. A test runs 60 random histories and checks that every cached task gives the same result as a full replay. Database tests check the routing and the fallback timing, and that each task is claimed once when workers race.
 
 ## How to use it
