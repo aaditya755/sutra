@@ -174,3 +174,105 @@ func TestSecurityEventPages(t *testing.T) {
 		}
 	}
 }
+
+// Filtering must precede the monitor limit. Newer, unrelated runs must not
+// displace matching rows or change the shape of the response.
+func TestScopedMonitorWindow(t *testing.T) {
+	ns := fmt.Sprintf("monitor-%d", time.Now().UnixNano())
+	root := "/api/v1/namespaces/" + ns
+	_, admin := newKey(t, ns, "admin")
+	_, viewer := newKey(t, ns, "viewer")
+	role := api.AccessRole{Name: "custom:watch", Permissions: []string{"metadata"}, Queues: []string{"orders"}, WorkflowTypes: []string{"Invoice"}}
+	if code, _ := call(t, "POST", root+"/roles", admin, role); code != 200 {
+		t.Fatalf("create role: %d", code)
+	}
+	_, watch := newKey(t, ns, role.Name)
+	// The oldest allowed run failed. The next 500 succeeded. The newest
+	// two differ from the allowed queue or type only by case.
+	_, err := db.Exec(bg, `INSERT INTO runs(run_id,ns,workflow_id,workflow_type,queue,status,created_at,closed_at)
+        SELECT gen_random_uuid(),$1,'private-'||i,
+        CASE WHEN i=502 THEN 'invoice' ELSE 'Invoice' END,
+        CASE WHEN i=503 THEN 'Orders' ELSE 'orders' END,
+        CASE WHEN i=1 THEN 'FAILED' ELSE 'COMPLETED' END,
+        now()-(504-i)*interval '1 second',now()
+        FROM generate_series(1,503) i`, ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key      string
+		expected map[string]int
+	}{
+		{viewer, map[string]int{"orders/Invoice": 498, "orders/invoice": 1, "Orders/Invoice": 1}},
+		{watch, map[string]int{"orders/Invoice": 500}},
+	} {
+		code, data := call(t, "GET", root+"/metadata", tc.key, nil)
+		var envelope map[string][]map[string]any
+		if code != 200 || json.Unmarshal(data, &envelope) != nil || len(envelope) != 1 || len(envelope["counts"]) != len(tc.expected) {
+			t.Fatalf("unexpected monitor response, HTTP %d", code)
+		}
+		for _, row := range envelope["counts"] {
+			group := fmt.Sprintf("%s/%s", row["queue"], row["workflow_type"])
+			want, ok := tc.expected[group]
+			if !ok || len(row) != 4 || row["status"] != "COMPLETED" || row["count"] != float64(want) {
+				t.Fatalf("unexpected monitor fields or count for %s", group)
+			}
+			delete(tc.expected, group)
+		}
+		for _, path := range []string{"/workflows", "/workflows/private-1", "/workflows/private-1/history/export", "/security-events"} {
+			if code, _ := call(t, "GET", root+path, tc.key, nil); code != 403 {
+				t.Fatalf("monitor GET %s returned %d", path, code)
+			}
+		}
+	}
+}
+
+// Two parent queues send work to the same activity queue. The first ready
+// task belongs to the other parent, and must remain available to its worker.
+func TestScopedActivityQueues(t *testing.T) {
+	ns := fmt.Sprintf("routing-%d", time.Now().UnixNano())
+	root := "/api/v1/namespaces/" + ns
+	_, admin := newKey(t, ns, "admin")
+	post := func(path, key string, body any, want int, out any) {
+		t.Helper()
+		code, data := call(t, "POST", root+path, key, body)
+		if code != want {
+			t.Fatalf("POST %s: got %d want %d", path, code, want)
+		}
+		if out != nil && json.Unmarshal(data, out) != nil {
+			t.Fatalf("invalid response from %s", path)
+		}
+	}
+	poll := api.PollRequest{WorkerID: "routing"}
+	for _, q := range []string{"returns", "orders"} {
+		post("/workflows", admin, api.StartWorkflowRequest{WorkflowID: q, WorkflowType: "Invoice", Queue: q}, 200, nil)
+		t.Cleanup(func() { call(t, "POST", root+"/workflows/"+q+"/terminate", admin, nil) })
+		var wf api.WorkflowTask
+		post("/queues/"+q+"/workflow-tasks/poll", admin, poll, 200, &wf)
+		cmd := api.Command{Kind: api.CmdScheduleActivity, Seq: 1, Name: "Step", Activity: &api.ActivityOptions{Queue: "shared", StartToClose: api.Duration(time.Minute)}}
+		post(fmt.Sprintf("/workflow-tasks/%d/complete", wf.TaskID), admin, api.CompleteWorkflowTaskRequest{LeaseToken: wf.LeaseToken, TaskNumber: wf.TaskNumber, Commands: []api.Command{cmd}}, 200, nil)
+	}
+	role := api.AccessRole{Name: "custom:fulfill", Permissions: []string{"activity.work"}, Queues: []string{"orders", "shared"}, WorkflowTypes: []string{"Invoice"}}
+	post("/roles", admin, role, 200, nil)
+	_, worker := newKey(t, ns, role.Name)
+	post("/queues/orders/workflow-tasks/poll", worker, poll, 403, nil)
+	post("/queues/returns/activity-tasks/poll", worker, poll, 403, nil)
+	checkAccessBoth(t, root, "/metadata", worker, 403)
+	var allowed, other api.ActivityTask
+	post("/queues/shared/activity-tasks/poll", worker, poll, 200, &allowed)
+	post("/queues/shared/activity-tasks/poll", admin, poll, 200, &other)
+	if allowed.WorkflowID != "orders" || other.WorkflowID != "returns" {
+		t.Fatal("activity claims did not honor parent queue scope")
+	}
+	for _, task := range []api.ActivityTask{allowed, other} {
+		path := fmt.Sprintf("/activity-tasks/%d", task.TaskID)
+		owner := worker
+		if task.WorkflowID == "returns" {
+			owner = admin
+			post(path+"/heartbeat", worker, api.HeartbeatRequest{LeaseToken: task.LeaseToken}, 403, nil)
+			post(path+"/complete", worker, api.CompleteActivityRequest{LeaseToken: task.LeaseToken}, 403, nil)
+		}
+		post(path+"/heartbeat", owner, api.HeartbeatRequest{LeaseToken: task.LeaseToken}, 200, nil)
+		post(path+"/complete", owner, api.CompleteActivityRequest{LeaseToken: task.LeaseToken}, 200, nil)
+	}
+}

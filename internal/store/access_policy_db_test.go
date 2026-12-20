@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -88,6 +89,15 @@ func TestAccessPolicyUpgradeDB(t *testing.T) {
 	// Force audit inserts to fail in this isolated database only.
 	if _, err := db.Pool.Exec(ctx, "ALTER TABLE security_events ADD CONSTRAINT reject_events CHECK(false)"); err != nil {
 		t.Fatal(err)
+	}
+	// Rotation must not leave a replacement behind if its audit write fails.
+	replacementID := uuid.New()
+	if err := db.PrepareRotation(ctx, "legacy", actor, k.ID, replacementID, "new", []byte("replacement"), time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("missing audit should abort rotation")
+	}
+	var exists bool
+	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM api_keys WHERE id=$1 OR replaces_id=$2)", replacementID, k.ID).Scan(&exists); err != nil || exists {
+		t.Fatalf("replacement persisted after failed audit: %v, error %v", exists, err)
 	}
 	if err := db.RevokeAPIKey(ctx, "legacy", k.ID, actor); err == nil {
 		t.Fatal("missing audit should abort revocation")

@@ -29,23 +29,38 @@ import (
 // call does a raw API call with a key and returns the status and body.
 func call(t *testing.T, method, path, key string, body any) (int, []byte) {
 	t.Helper()
+	status, data, err := callAPI(context.Background(), sutraURL, method, path, key, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, data
+}
+
+// callAPI can target an individual server and return failures to a concurrent test.
+func callAPI(ctx context.Context, server, method, path, key string, body any) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = strings.NewReader(string(b))
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, sutraURL+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, server+path, rd)
+	if err != nil {
+		return 0, nil, err
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, data
+	data, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, data, err
 }
 
 func newKey(t *testing.T, ns, role string) (id, key string) {

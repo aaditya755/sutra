@@ -73,12 +73,13 @@ func TestAccessPolicy(t *testing.T) {
 	if err := json.Unmarshal(expect("POST", "/api-keys/expiring", scoped, req, 200), &key); err != nil {
 		t.Fatal(err)
 	}
-	expect("GET", "/stats", key.Key, nil, 200)
-	expect("GET", "/stats", key.Key, nil, 200)
-	if _, err := db.Exec(bg, "UPDATE api_keys SET expires_at=now() WHERE id=$1", key.ID); err != nil {
+	checkAccessBoth(t, root, "/stats", key.Key, 200)
+	if _, err := db.Exec(bg, "UPDATE api_keys SET expires_at=clock_timestamp() WHERE id=$1", key.ID); err != nil {
 		t.Fatal(err)
 	}
-	expect("GET", "/stats", key.Key, nil, 401)
+	checkAccessBoth(t, root, "/stats", key.Key, 401)
+	expect("POST", "/api-keys/"+key.ID+"/replacement", scoped, replacement, 404)
+	checkAccessBoth(t, root, "/stats", next.Key, 200)
 	expect("PUT", "/deletion-policy", adminKey, policy, 200)
 	expect("DELETE", "", adminKey, confirm, 202)
 	var request string
