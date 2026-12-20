@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"runtime"
 	"sort"
 	"testing"
@@ -251,5 +254,102 @@ func TestStickyEvictionClosesCoroutines(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > before+2 {
 		t.Fatalf("goroutines: %d before, %d after eviction", before, after)
+	}
+}
+
+// Keep references to evicted runs so a forgotten close fails deterministically.
+func TestStickyWorkerChurn(t *testing.T) {
+	batches, cycles := 1, 5
+	if os.Getenv("SUTRA_WORKER_CHURN") == "1" {
+		batches, cycles = 10, 100
+	}
+	polled := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	client, err := NewClient(ClientOptions{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for batch := range batches {
+		for range cycles {
+			w := NewWorker(client, "q", WorkerOptions{StickyCacheSize: 4})
+			RegisterWorkflow(w, "wf", stickyWorkflow)
+			w.Start()
+			select {
+			case <-polled:
+			case <-time.After(3 * time.Second):
+				w.Stop()
+				t.Fatal("worker never polled")
+			}
+			var runs []*cachedRun
+			for i := range 12 {
+				s := newSim(t, "wf", def(stickyWorkflow), i)
+				_, out, failure := replayKeep(s.def, &api.WorkflowTask{TaskNumber: 1, Run: s.doc.Run}, true)
+				if failure != nil || out == nil {
+					w.Stop()
+					t.Fatalf("replay failed: %v", failure)
+				}
+				r := &cachedRun{runID: fmt.Sprint(i), taskNumber: 1, out: out}
+				runs = append(runs, r)
+				w.cache.put(r)
+			}
+			w.Stop()
+			select {
+			case <-polled:
+			default:
+			}
+			if w.cache.len() != 0 {
+				t.Fatal("stopped worker retained cached workflows")
+			}
+			for _, r := range runs {
+				if r.out != nil {
+					t.Fatalf("paused workflow %s survived shutdown", r.runID)
+				}
+			}
+		}
+		if batches > 1 {
+			runtime.GC()
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			t.Logf("%d workers: heap=%d goroutines=%d", (batch+1)*cycles, m.HeapAlloc, runtime.NumGoroutine())
+		}
+	}
+}
+
+func BenchmarkStickyEviction(b *testing.B) {
+	c := newStickyCache(128)
+	var entries [129]cachedRun
+	for i := range entries {
+		entries[i].runID = fmt.Sprint(i)
+	}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		c.put(&entries[i])
+		i = (i + 1) % len(entries)
+	}
+}
+
+func TestStickyReplaceAndEvict(t *testing.T) {
+	c := newStickyCache(2)
+	a, b, replacement, d := &cachedRun{runID: "a"}, &cachedRun{runID: "b"}, &cachedRun{runID: "a"}, &cachedRun{runID: "d"}
+	c.put(a)
+	c.put(b)
+	c.put(replacement)
+	c.put(d)
+	if c.len() != 2 || c.take("b") != nil || c.take("a") != replacement || c.take("d") != d {
+		t.Fatal("replacement should refresh a and evict b")
+	}
+	c.clear()
+	c.put(a)
+	c.clear()
+	if c.len() != 0 {
+		t.Fatal("closed cache accepted a run")
 	}
 }

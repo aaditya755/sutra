@@ -65,32 +65,34 @@ func (c *stickyCache) take(runID string) *cachedRun {
 
 // put stores a workflow, evicting the least recently used ones over the limit.
 func (c *stickyCache) put(r *cachedRun) {
-	var evicted []*cachedRun
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || c.max <= 0 {
 		c.mu.Unlock()
 		r.close()
 		return
 	}
-	if old, ok := c.m[r.runID]; ok { // cannot happen (take removes it); be safe
-		c.ll.Remove(old)
-		evicted = append(evicted, old.Value.(*cachedRun))
+	el := c.m[r.runID]
+	if el == nil && c.ll.Len() == c.max {
+		// Reuse the oldest entry on a full cache. Only one run can be
+		// displaced by a put, so no temporary slice is needed.
+		el = c.ll.Back()
 	}
-	c.m[r.runID] = c.ll.PushFront(r)
-	for c.ll.Len() > c.max {
-		el := c.ll.Back()
-		c.ll.Remove(el)
-		v := el.Value.(*cachedRun)
-		delete(c.m, v.runID)
-		evicted = append(evicted, v)
+	if el == nil {
+		c.m[r.runID] = c.ll.PushFront(r)
+		c.mu.Unlock()
+		return
 	}
+	old := el.Value.(*cachedRun)
+	delete(c.m, old.runID)
+	el.Value = r
+	c.ll.MoveToFront(el)
+	c.m[r.runID] = el
 	c.mu.Unlock()
-	for _, v := range evicted {
-		v.close()
+	if old != r {
+		old.close()
 	}
 }
 
-// len is the number of cached workflows.
 func (c *stickyCache) len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -101,15 +103,12 @@ func (c *stickyCache) len() int {
 func (c *stickyCache) clear() {
 	c.mu.Lock()
 	c.closed = true
-	all := make([]*cachedRun, 0, c.ll.Len())
-	for el := c.ll.Front(); el != nil; el = el.Next() {
-		all = append(all, el.Value.(*cachedRun))
-	}
-	c.ll.Init()
-	c.m = map[string]*list.Element{}
+	pending := c.ll
+	c.ll = list.New()
+	c.m = nil
 	c.mu.Unlock()
-	for _, v := range all {
-		v.close()
+	for el := pending.Front(); el != nil; el = el.Next() {
+		el.Value.(*cachedRun).close()
 	}
 }
 
