@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save storage measurements on the same PostgreSQL connection that holds the measurement lock. This lets the job finish even when the pool has only one connection.
+
 - Use the existing open-run counters for monitoring. Bound each [storage measurement](concepts/usage.md#storage) and slow down between batches when reads take longer.
 
 - Add a metadata-only viewer, scoped custom roles, and a filterable security activity panel. See [permissions and examples](concepts/auth-and-namespaces.md#give-a-team-limited-access). Upgrade every server and apply migration 0032 before assigning these roles.

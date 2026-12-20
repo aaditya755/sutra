@@ -87,3 +87,65 @@ func TestStoragePassBoundDB(t *testing.T) {
 	}
 	check(storageChunk + 2)
 }
+
+func TestStorageSingleConnectionDB(t *testing.T) {
+	setup := openTestDB(t, "store")
+	ns := "single-" + uuid.NewString()
+	if err := setup.EnsureNamespace(t.Context(), ns); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(t.Context(), testDBURL, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// The connection holding the advisory lock must also save the snapshot.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := db.MeasureStorage(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	var open int64
+	if err := db.Pool.QueryRow(ctx, "SELECT open_runs FROM namespace_storage WHERE ns=$1", ns).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("empty namespace snapshot: open=%d err=%v", open, err)
+	}
+	// Another session should be able to take the lock after publication.
+	var available bool
+	if err := setup.Pool.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(7233008)").Scan(&available); err != nil || !available {
+		t.Fatalf("storage lock available=%v err=%v", available, err)
+	}
+}
+
+// A serialization failure must roll back before retrying on the same session.
+// Usage is published only for the successful attempt.
+func TestStorageConnectionRetryDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	attempts := 0
+	err = db.inTx(ctx, conn, func(tx *Tx) error {
+		attempts++
+		tx.Count("retry-test", "storage", 1)
+		if attempts == 1 {
+			_, err := tx.tx.Exec(ctx, "DO $$ BEGIN RAISE SQLSTATE '40001'; END $$")
+			return err
+		}
+		var pid uint32
+		if err := tx.tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		if pid != conn.Conn().PgConn().PID() {
+			t.Error("retry switched sessions")
+		}
+		return nil
+	})
+	if err != nil || attempts != 2 || db.Usage.Pending() != 1 {
+		t.Fatalf("attempts=%d counts=%d err=%v", attempts, db.Usage.Pending(), err)
+	}
+}

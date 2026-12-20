@@ -196,7 +196,8 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 		}
 	}
 
-	return db.InTx(ctx, func(t *Tx) error {
+	// Keep the advisory lock through commit without waiting for a second pool slot.
+	return db.inTx(ctx, conn, func(t *Tx) error {
 		names, err := t.tx.Query(ctx, `SELECT n.name, n.id, s.measured_at, coalesce(s.active_bytes, 0), coalesce(s.retained_bytes, 0), now()
 			FROM namespaces n LEFT JOIN namespace_storage s ON s.namespace_id = n.id
 			WHERE n.deleting_at IS NULL AND n.deleted_at IS NULL`)

@@ -84,9 +84,18 @@ type Tx struct {
 // InTx runs fn in a READ COMMITTED transaction. It retries a few times on
 // deadlocks and serialization failures, which Postgres can raise under load.
 func (db *DB) InTx(ctx context.Context, fn func(*Tx) error) error {
+	return db.inTx(ctx, db.Pool, fn)
+}
+
+// Both the pool and an already acquired connection can start a transaction.
+type txBeginner interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}
+
+func (db *DB) inTx(ctx context.Context, source txBeginner, fn func(*Tx) error) error {
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
-		err = db.inTxOnce(ctx, fn)
+		err = db.inTxOnce(ctx, source, fn)
 		if !isRetryable(err) {
 			return err
 		}
@@ -95,8 +104,8 @@ func (db *DB) InTx(ctx context.Context, fn func(*Tx) error) error {
 	return err
 }
 
-func (db *DB) inTxOnce(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+func (db *DB) inTxOnce(ctx context.Context, source txBeginner, fn func(*Tx) error) error {
+	tx, err := source.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}
