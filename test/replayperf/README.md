@@ -8,13 +8,13 @@ and never mounts the Docker socket into the test container.
 
 ```sh
 docker compose --profile demo build
-python test/replayperf/stack.py --image sutra:0.1.0-beta.4 --load-only --workflows 2000 --rounds 5 --batch-notify --validate --outages
-previous=ghcr.io/debrajrout/sutra@sha256:11b5a8036aebf29101ad3316470d18fe1e397d5ade51aaff083e211b76eb7d02
+python test/replayperf/stack.py --image sutra:0.1.0-beta.5 --load-only --workflows 2000 --rounds 5 --batch-notify --validate --outages
+previous=ghcr.io/debrajrout/sutra@sha256:f614ebe3cda28b801a405a88466def3ed7fae48e3c988aad16a340c03b81a0f8
 docker pull "$previous"
-python test/replayperf/stack.py --image sutra:0.1.0-beta.4 --load-only --workflows 500 --upgrade-from "$previous" --batch-notify --validate --outages
+python test/replayperf/stack.py --image sutra:0.1.0-beta.5 --load-only --workflows 500 --upgrade-from "$previous" --batch-notify --validate --outages
 ```
 
-The upgrade check uses the published Linux amd64 beta.2 digest to avoid testing a locally rebuilt tag. It runs the current
+The upgrade check uses the published Linux amd64 beta.4 digest to avoid testing a locally rebuilt tag. It runs the current
 load driver against the previous server, fingerprints completed event rows,
 replaces both replicas and checks the same rows before starting new work.
 This covers a stopped-server upgrade. It does not certify mixed-version
@@ -84,8 +84,8 @@ Run these commands sequentially on an idle host with the same local server build
 Each starts with a fresh database and issues 2,500 workflows per round.
 
 ```sh
-python test/replayperf/stack.py --image sutra:0.1.0-beta.4 --load-only --batch-notify --workflows 2500 --rounds 3
-python test/replayperf/stack.py --image sutra:0.1.0-beta.4 --load-only --batch-notify --workflows 2500 --rounds 3 --standard-storage
+python test/replayperf/stack.py --image sutra:0.1.0-beta.5 --load-only --batch-notify --workflows 2500 --rounds 3
+python test/replayperf/stack.py --image sutra:0.1.0-beta.5 --load-only --batch-notify --workflows 2500 --rounds 3 --standard-storage
 ```
 
 At commit `42a011b`, all 12 rounds completed with 30,000 closed workflows and
