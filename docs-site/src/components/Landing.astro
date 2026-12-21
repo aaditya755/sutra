@@ -16,10 +16,7 @@ const recipe = (heading: string) => {
 const needs = [
   ['Retry a call until it works', 'Try five times, and stop at once if the card is declined.'],
   ['Wait for a person, with a deadline', 'Two days to decide. No answer counts as no.'],
-  ['Wait three days, then remind someone', 'The wait is a row in PostgreSQL, not a sleeping process.'],
   ['Undo earlier steps when a later one fails', 'The hotel is full, so the flight is canceled.'],
-  ['Do many things at once', 'Ten photos at a time, and every result is saved.'],
-  ['Run something every night', 'A schedule with a timezone and a rule for late runs.'],
 ].map(([name, why]) => ({ name, why, code: recipe(name), href: `${base}/guides/recipes/#${name.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-')}` }));
 ---
 <div class="landing">
@@ -64,6 +61,7 @@ const needs = [
               <b>{n.name}</b><span>{n.why}</span>
             </button>
           ))}
+          <a class="more" href={`${base}/guides/recipes/`}>See all recipes: timers, fan-out, schedules and more</a>
         </div>
         <div class="panels">
           {needs.map((n, i) => (
@@ -121,7 +119,8 @@ const needs = [
 docker compose up -d --wait
 docker compose run --rm hello`} />
       <p id="reference">See the <a href={`${base}/reference/go-sdk/`}>Go SDK</a> and <a href={`${base}/reference/http-api/`}>HTTP API</a> references.</p>
-      <p><a href={`${base}/guides/tutorial/`}>Build the order app yourself</a> and crash it for real.</p>
+      <p class="next"><a href={`${base}/guides/tutorial/`}>Build the order app yourself</a> and crash it for real.</p>
+      <p class="next">Coming from Temporal? See <a href={`${base}/guides/moving-from-temporal/`}>what maps across and what changes</a>.</p>
     </section>
   </div>
 </div>
@@ -200,7 +199,8 @@ docker compose run --rm hello`} />
   [role='tab'] { display: block; width: 100%; text-align: left; font: inherit; color: var(--sl-color-gray-2); background: none; border: 0; border-left: 3px solid var(--line); padding: 0.7rem 1rem; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
   [role='tab'] b { display: block; font-weight: 600; font-size: 1rem; } [role='tab'] span { display: block; font-size: 0.88rem; color: var(--sl-color-gray-3); }
   [role='tab']:hover { background: var(--panel); } [role='tab'][aria-selected='true'] { border-color: var(--saffron); background: var(--panel); color: var(--sl-color-white); }
-  .panels { min-height: 33rem; } [role='tabpanel']:not([hidden]) { animation: swap 0.25s; } [role='tabpanel'] > a { display: inline-block; margin-top: 0.8rem; }
+  .panels { min-height: 27rem; } [role='tabpanel']:not([hidden]) { animation: swap 0.25s; } [role='tabpanel'] > a { display: inline-block; margin-top: 0.8rem; }
+  .more { display: block; margin-top: 1rem; padding: 0 1rem; font-size: 0.92rem; }
   @keyframes swap { from { opacity: 0; transform: translateY(6px); } }
 
   .map { display: block; width: 100%; height: auto; margin-top: 2rem; }
@@ -214,7 +214,7 @@ docker compose run --rm hello`} />
   .promises { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.2rem 2.5rem; margin-top: 2.4rem; }
   .promises dt { font-weight: 650; font-size: 1.1rem; color: var(--sl-color-white); line-height: 1.3; } .promises dd { margin-top: 0.4rem; color: var(--sl-color-gray-2); font-size: 1rem; }
   .promises div { border-top: 3px solid var(--saffron); padding-top: 0.9rem; } .promises .limit { border-top-style: dashed; border-color: var(--sl-color-gray-4); }
-  .start > p:last-child { margin-top: 1rem; } .start :global(.expressive-code) { margin-top: 1.8rem; }
+  .start > p.next { margin-top: 1rem; } .start :global(.expressive-code) { margin-top: 1.8rem; }
 
   @media (max-width: 60rem) { .trade, .needs { grid-template-columns: minmax(0, 1fr); gap: 1.8rem; } .promises { grid-template-columns: 1fr 1fr; } .panels { min-height: 0; } }
   @media (max-width: 40rem) { .path { padding-left: 1.8rem; } .path h2::before { left: -1.8rem; } .promises { grid-template-columns: 1fr; } }

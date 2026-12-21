@@ -169,7 +169,7 @@ Prometheus cannot see any Sutra server.
 
 ### Rotate an API key
 
-After beta.3, choose **Rotate** on the key in Settings and select a future expiry. Copy the replacement once. It inherits the namespace and role. Both keys can work until the old key expires or you revoke it. Check the prefix carefully before revocation. If the response is lost, find the replacement by its source ID, revoke it and try again.
+From beta.4, choose **Rotate** on the key in Settings and select a future expiry. Copy the replacement once. It inherits the namespace and role. Both keys can work until the old key expires or you revoke it. Check the prefix carefully before revocation. If the response is lost, find the replacement by its source ID, revoke it and try again.
 
 Keys can be changed with no downtime. Keep the same namespace and role. Set an explicit expiry on the replacement and agree on a deadline for retiring the old ID. If a key is compromised, revoke it immediately. Changing the bootstrap environment variable does not revoke earlier keys.
 

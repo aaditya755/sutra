@@ -35,7 +35,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `GET /api/v1/whoami` | any valid key |
 | `GET /api/v1/namespaces` | any valid key (a `*` key sees all namespaces) |
 | `POST /api/v1/namespaces` | global admin (`*`) |
-| `PUT .../deletion-policy`, `POST .../cancel-deletion` | global admin after beta.3 |
+| `PUT .../deletion-policy`, `POST .../cancel-deletion` | global admin, from beta.4 |
 | `DELETE /api/v1/namespaces/{ns}` | global admin (`*`) |
 | `PUT /api/v1/namespaces/{ns}` | admin |
 | `GET /api/v1/namespaces/{ns}/stats` | read |
@@ -51,7 +51,7 @@ The examples below leave out the `Authorization` header to keep them short. Add 
 | `POST .../schedules/{id}/pause`, `POST .../schedules/{id}/trigger` | client |
 | `GET .../concurrency-groups`, `GET .../queues`, `GET .../queues/{queue}` | read |
 | `PUT .../concurrency-groups/{key}`, `PUT .../queues/{queue}`, `PATCH .../queues/{queue}` | admin |
-| `POST .../api-keys/expiring`, `POST .../api-keys/{id}/replacement` | admin after beta.3 |
+| `POST .../api-keys/expiring`, `POST .../api-keys/{id}/replacement` | admin, from beta.4 |
 | `GET .../api-keys`, `POST .../api-keys`, `DELETE .../api-keys/{id}` | admin |
 | `POST .../bulk-operations/preview`, `POST .../bulk-operations`, `POST .../bulk-operations/{id}/cancel` | admin |
 | `GET .../bulk-operations`, `GET .../bulk-operations/{id}`, `GET .../bulk-operations/{id}/items` | read |
@@ -548,7 +548,7 @@ Example role request
 
 ### Delete a namespace
 
-After beta.3, protection defaults to on. A global admin must first use `PUT .../deletion-policy` with all three fields, for example `{"confirm":"billing","protected":false,"recovery_days":7}`. Choose 0 through 90 days. Zero permits immediate purge. A protected namespace returns 409 on deletion.
+From beta.4, protection defaults to on. A global admin must first use `PUT .../deletion-policy` with all three fields, for example `{"confirm":"billing","protected":false,"recovery_days":7}`. Choose 0 through 90 days. Zero permits immediate purge. A protected namespace returns 409 on deletion.
 
 For a pending request, use the `deletion_id` and `purge_after` returned by the namespace list. A global admin can send `POST .../cancel-deletion` with `{"confirm":"billing","deletion_id":"<current UUID>"}` before the deadline. A stale request or expired window returns 409. Cancellation enables protection again and leaves keys revoked and schedules paused. Ordinary retention continues. A retry never extends the deadline.
 
@@ -664,7 +664,7 @@ Compare with `PUT .../queues/{queue}` (route 17), which replaces all the limits.
 Admin only. See [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
 - `GET .../api-keys`: list keys in the namespace. Response `200`: `{"keys": [APIKey]}`. The key itself is never shown again. Each row has `prefix`, `role`, `last_used_at` and `revoked_at`.
-- After beta.3, use `POST .../api-keys/expiring` with the same body plus a required future `expires_at` in RFC 3339 format. The list includes expiry. Reader keys can read workflow contents and export history.
+- From beta.4, use `POST .../api-keys/expiring` with the same body plus a required future `expires_at` in RFC 3339 format. The list includes expiry. Reader keys can read workflow contents and export history.
 - `POST .../api-keys`: body `{"name": "invoice-service", "role": "client"}`. Choose a built-in role or an active custom role in the same namespace. Response `200`: `{"id": "...", "key": "sutra_..."}`. Save the `key` now. It is not shown again.
 - `POST .../api-keys/{id}/replacement` takes a future `expires_at` and returns a new key once with the same role and namespace. Switch consumers, verify use, then revoke the old ID. If the response is lost, list keys and find `replaces_id`. Revoke the unused replacement before retrying. An existing unrevoked replacement returns 409.
 - `DELETE .../api-keys/{id}`: revoke a key. Response `200`: `{}`. `404` if the key is not an active key in this namespace.

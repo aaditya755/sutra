@@ -1,30 +1,24 @@
 # Changelog
 
-## Unreleased
-
-- Reduce Go SDK replay memory for long workflow histories by keeping immutable task steps shared and copying only steps that replay must adjust. Add a history-immutability regression test.
-
-- Group nearby [sticky worker fallback checks](concepts/sticky-workers.md#on-failure) and avoid waking two pollers for the same queue when a notification arrives during a successful claim.
-
-- Sticky workers now check the shared queue and their cache in one database call. Shared tasks that have waited a full sticky timeout take priority over new cache hits.
-
-- Save storage measurements on the same PostgreSQL connection that holds the measurement lock. This lets the job finish even when the pool has only one connection.
-
-- Use the existing open-run counters for monitoring. Bound each [storage measurement](concepts/usage.md#storage) and slow down between batches when reads take longer.
-
-- Add a metadata-only viewer, scoped custom roles, and a filterable security activity panel. See [permissions and examples](concepts/auth-and-namespaces.md#give-a-team-limited-access). Upgrade every server and apply migration 0032 before assigning these roles.
-
-- Protect active namespaces by default. Global admins can change protection and set a cancellation period of 0–90 days. The default is seven days. Cancelling leaves keys revoked.
-- Add expiring credentials and replacement keys. A reader key can read and export workflow data without permission to change it.
-- Recheck positive authorizations against the primary database. Measure the extra database traffic before upgrading a busy cluster.
-- Record key and deletion policy changes in PostgreSQL. Stop all previous server versions before [migration 0031](reference/database.md#access-policy-migration-0031-unreleased).
-
 ## v0.1.0-beta.4 (2026-12-21)
 
 - Reduce Go SDK replay memory for long workflow histories. At 4,096 activity steps, replay memory fell from about 3.2 MB to 0.85 MB.
 - Reduce duplicate workflow polls around sticky reservation expiry and improve sticky fallback scheduling across replicas.
 - Reduce PostgreSQL notification statements by 42.5% in the matched Docker release-candidate load test when `SUTRA_BATCH_NOTIFY=on`, while keeping batching opt-in.
 - Add access-concurrency, scoped-role, storage pacing, dispatch-load, notification, and workflow-history immutability tests.
+
+#### Details
+
+- Reduce Go SDK replay memory for long workflow histories by keeping immutable task steps shared and copying only steps that replay must adjust. Add a history-immutability regression test.
+- Group nearby [sticky worker fallback checks](concepts/sticky-workers.md#on-failure) and avoid waking two pollers for the same queue when a notification arrives during a successful claim.
+- Sticky workers now check the shared queue and their cache in one database call. Shared tasks that have waited a full sticky timeout take priority over new cache hits.
+- Save storage measurements on the same PostgreSQL connection that holds the measurement lock. This lets the job finish even when the pool has only one connection.
+- Use the existing open-run counters for monitoring. Bound each [storage measurement](concepts/usage.md#storage) and slow down between batches when reads take longer.
+- Add a metadata-only viewer, scoped custom roles, and a filterable security activity panel. See [permissions and examples](concepts/auth-and-namespaces.md#give-a-team-limited-access). Upgrade every server and apply migration 0032 before assigning these roles.
+- Protect active namespaces by default. Global admins can change protection and set a cancellation period of 0–90 days. The default is seven days. Cancelling leaves keys revoked.
+- Add expiring credentials and replacement keys. A reader key can read and export workflow data without permission to change it.
+- Recheck positive authorizations against the primary database. Measure the extra database traffic before upgrading a busy cluster.
+- Record key and deletion policy changes in PostgreSQL. Stop all previous server versions before [migration 0031](reference/database.md#access-policy-migration-0031-beta4).
 
 ## v0.1.0-beta.3 (2026-12-18)
 

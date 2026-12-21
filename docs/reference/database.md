@@ -215,7 +215,7 @@ API keys. Only a SHA-256 hash of each key is stored. The key itself is shown onc
 | `name` | text | A label, for example `invoice-service` |
 | `role` | text | Built-in role or namespace-local custom role |
 | `prefix` | text | The first characters of the key, so people can recognise it in lists |
-| `hash` | bytea, unique | SHA-256 of the key. Verified on the primary before authorizing each request after beta.3. |
+| `hash` | bytea, unique | SHA-256 of the key. Verified on the primary before authorizing each request from beta.4. |
 | `created_at` | timestamptz | When it was made |
 | `last_used_at` | timestamptz, optional | Last time it was used. Updated about once per cache period, not on every call. |
 | `replaces_id` | uuid, optional | ID of the source credential. Each key permits one unrevoked replacement. |
@@ -224,7 +224,7 @@ API keys. Only a SHA-256 hash of each key is stored. The key itself is shown onc
 
 Index: `api_keys_ns (ns, created_at DESC)`.
 
-## Access policy migration 0031 (unreleased)
+## Access policy migration 0031 (beta.4)
 
 Back up PostgreSQL and object data. Resolve pending deletions and stop all old replicas before upgrading. Older cleanup workers ignore deadlines and older key readers ignore expiry. Before rollback, resolve pending deletions and revoke expiring and reader keys. Older servers cannot enforce the new policy.
 
@@ -232,7 +232,7 @@ The namespace columns `deletion_protected` and `recovery_days` default to true a
 
 The `security_events` table records committed key creation, revocation, deletion policy changes, deletion requests, retries and cancellations. These events survive namespace cleanup. Inspect by namespace and descending ID. The actor is the key UUID, or zero UUID with authentication off. Keep database access restricted. Export to protected storage and define a retention policy. There is no automatic pruning or tamper-proof external storage. Failed authorization attempts go to the server log.
 
-## Scoped roles migration 0032 (unreleased)
+## Scoped roles migration 0032 (beta.4)
 
 The `access_roles` table has a primary key on namespace and role name. It stores the fixed permissions, queues and workflow types as JSON. Assignment and replacement lock the active definition before creating a key. Retirement marks the definition retired and revokes matching keys atomically. Names remain reserved until namespace cleanup. The security history survives cleanup. Revoke viewer and custom keys before reverting to an older server.
 

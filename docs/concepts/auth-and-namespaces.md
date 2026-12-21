@@ -1,6 +1,6 @@
 # Auth and namespaces
 
-> **Unreleased changes after beta.3.** Run migrations 0031 and 0032 and upgrade all servers before using these controls. Beta.3 can accept a revoked key for up to 30 seconds by default and has no deletion recovery window.
+> **New in beta.4.** Run migrations 0031 and 0032 and upgrade all servers before using these controls. Beta.3 can accept a revoked key for up to 30 seconds by default and has no deletion recovery window.
 
 ## What it is
 

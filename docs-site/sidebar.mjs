@@ -2,10 +2,11 @@
 const items = (list) => list.map(([label, slug]) => ({ label, slug }));
 export default [
   { label: 'Start here', items: items([
-    ['How Sutra works', 'guides/how-sutra-works'],
     ['Run it in five minutes', 'guides/getting-started'],
     ['Tutorial: build an order app', 'guides/tutorial'],
+    ['How Sutra works', 'guides/how-sutra-works'],
     ['When to use Sutra', 'guides/when-to-use-sutra'],
+    ['Moving from Temporal', 'guides/moving-from-temporal'],
     ['Benchmarks and recovery', 'performance'],
     ['Common questions', 'guides/faq'],
     ['All pages', 'overview'],
@@ -15,14 +16,16 @@ export default [
       ['Writing workflows', 'guides/writing-workflows'],
       ['Recipes', 'guides/recipes'],
       ['Add it to a Go service', 'guides/service-integration'],
-      ['Recover a stopped order', 'guides/recovery'],
-      ['Approval webhooks', 'guides/webhooks'],
-      ['Safe shipping retries', 'guides/shipping'],
       ['Activities and retries', 'concepts/activities'],
       ['Timers', 'concepts/timers'],
       ['Signals', 'concepts/signals'],
       ['Schedules', 'concepts/schedules'],
     ]),
+    { label: 'Worked examples', collapsed: true, items: items([
+      ['Recover a stopped order', 'guides/recovery'],
+      ['Approval webhooks', 'guides/webhooks'],
+      ['Safe shipping retries', 'guides/shipping'],
+    ]) },
     { label: 'Going further', collapsed: true, items: items([
       ['Signal-with-start', 'concepts/signal-with-start'],
       ['Select and cancel', 'concepts/select-and-cancel'],
@@ -33,7 +36,6 @@ export default [
     { label: 'Change code safely', collapsed: true, items: items([
       ['Versioning', 'concepts/versioning-and-blocked'],
       ['Replay testing', 'guides/replay-testing'],
-      ['Moving from Temporal', 'guides/moving-from-temporal'],
     ]) },
   ] },
   { label: 'Watch and debug', collapsed: true, items: items([
