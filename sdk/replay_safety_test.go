@@ -220,3 +220,22 @@ func TestReplaySignalIdentity(t *testing.T) {
 	h.Steps[0].SignalID = 2
 	wantReplayError(t, replayWith(t, h, wf), ReplayMismatch, 1, "signal")
 }
+
+func TestReplayJournalGap(t *testing.T) {
+	fn := func(ctx Context, in int) (int, error) { return in, nil }
+	steps := []api.Step{{Seq: 2, Kind: api.KindActivity, ScheduledTask: 1, Status: api.StepStarted}}
+
+	t.Run("public API", func(t *testing.T) {
+		doc := newSim(t, "wf", def(fn), 0).history()
+		doc.Run.TaskCount = 2
+		doc.Steps = steps
+		wantReplayError(t, replayWith(t, doc, fn), ReplayMissingStep, 1, "step 1: missing journal entry")
+	})
+	t.Run("worker", func(t *testing.T) {
+		task := &api.WorkflowTask{TaskNumber: 2, Steps: steps}
+		req, bad := replay(def(fn), task)
+		if req != nil || bad == nil || bad.Type != "NonDeterminism" || bad.Message != "non-deterministic workflow: step 1: missing journal entry" {
+			t.Fatalf("expected mismatch at step 1, got request %+v and failure %+v", req, bad)
+		}
+	})
+}

@@ -640,12 +640,18 @@ func runReplayOpts(def workflowDef, t *api.WorkflowTask, o replayOptions) (out *
 				switch c.Kind {
 				case api.CmdCancelActivity, api.CmdCancelChild, api.CmdCancelTimer:
 					st := env.journal[c.Seq]
+					if st == nil {
+						return mismatch(nonDeterminismError{kind: ReplayExtraStep, seq: c.Seq, msg: fmt.Sprintf("step %d: code cancels a step absent from the journal", c.Seq)})
+					}
 					return mismatch(nonDeterminismError{kind: ReplayExtraStep, seq: c.Seq, msg: fmt.Sprintf("step %d: code now cancels %s %q but the run did not cancel it", c.Seq, st.Kind, st.Name)})
 				}
 			}
 			boundary := i+1 == len(rounds) || (!o.offline && rounds[i+1] == env.last)
 			if env.nextSeq <= env.maxSeq && (boundary || out.finished) {
 				st := env.journal[env.nextSeq]
+				if st == nil {
+					return mismatch(nonDeterminismError{kind: ReplayMissingStep, seq: env.nextSeq, msg: fmt.Sprintf("step %d: missing journal entry", env.nextSeq)})
+				}
 				how := "is waiting for something else"
 				if out.finished {
 					how = "returned first"
