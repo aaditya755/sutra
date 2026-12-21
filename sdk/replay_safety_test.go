@@ -3,6 +3,7 @@ package sutra
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -238,4 +239,48 @@ func TestReplayJournalGap(t *testing.T) {
 			t.Fatalf("expected mismatch at step 1, got request %+v and failure %+v", req, bad)
 		}
 	})
+}
+
+func TestReplaySharesReadOnlySignalHistory(t *testing.T) {
+	wf, task := workflowReplayFixture(api.KindSignal, 64)
+	for i := range task.Steps {
+		task.Steps[i].ScheduledTask = 0
+	}
+	t.Run("concurrent", func(t *testing.T) {
+		for range 8 {
+			t.Run("replay", func(t *testing.T) {
+				t.Parallel()
+				req, bad := replay(wf, task)
+				if bad != nil || len(req.Commands) != 2 || string(req.Commands[1].Output) != "2080" {
+					t.Fatalf("replay: %+v %v", req, bad)
+				}
+			})
+		}
+	})
+	for _, s := range task.Steps {
+		if s.ScheduledTask != 0 {
+			t.Fatalf("replay changed step %d", s.Seq)
+		}
+	}
+}
+
+func TestReplaySparseRounds(t *testing.T) {
+	const last = 1_000_000_000
+	task := &api.WorkflowTask{TaskNumber: last, Steps: []api.Step{
+		{Seq: 9, ScheduledTask: 5, SeenTask: 17, CancelTask: 11},
+		{Seq: 2, ScheduledTask: 5, SeenTask: last},
+	}, Signals: []api.Signal{{SeenTask: 17}, {SeenTask: last - 1}, {SeenTask: 0}}}
+	env := newEnv(task)
+	if got := env.rounds(); !slices.Equal(got, []int{1, 5, 11, 17, last - 1, last}) {
+		t.Fatalf("rounds %v", got)
+	}
+	env.discardReplayData(true)
+	env.applyPartial(&api.WorkflowTask{TaskNumber: last + 1, Steps: []api.Step{{Seq: 9, SeenTask: 0}}})
+	if len(env.journal) != 1 || env.journal[9].SeenTask != 0 || env.journal[2] != nil {
+		t.Fatal("partial poll retained stale steps")
+	}
+	env.discardReplayData(false)
+	if env.journal != nil {
+		t.Fatal("committed partial poll retained the journal")
+	}
 }

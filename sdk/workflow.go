@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -298,31 +299,35 @@ func (e *wfEnv) stepVisible(s *api.Step) bool { return api.StepClosed(s.Status) 
 
 // rounds returns the past task numbers at which something new became visible, plus the current one.
 func (e *wfEnv) rounds() []int {
-	set := map[int]bool{1: true, e.last: true}
-	for task := range e.cancelDue {
-		if task < e.last {
-			set[task] = true
+	// No intermediate task can be visible in the first two rounds.
+	if e.last == 1 {
+		return []int{1}
+	}
+	if e.last == 2 {
+		return []int{1, 2}
+	}
+	// Size by recorded events, never by the largest task number. Histories
+	// with long idle stretches can have very sparse round numbers.
+	events := 2 + 2*len(e.journal) + len(e.pendingSignals) + len(e.cancelDue)
+	rounds := make([]int, 0, events)
+	rounds = append(rounds, 1, e.last)
+	add := func(task int) {
+		if task > 1 && task < e.last {
+			rounds = append(rounds, task)
 		}
+	}
+	for task := range e.cancelDue {
+		add(task)
 	}
 	for _, s := range e.journal {
-		if s.ScheduledTask > 0 && s.ScheduledTask < e.last {
-			set[s.ScheduledTask] = true
-		}
-		if s.SeenTask > 0 && s.SeenTask < e.last {
-			set[s.SeenTask] = true
-		}
+		add(s.ScheduledTask)
+		add(s.SeenTask)
 	}
 	for _, s := range e.pendingSignals {
-		if s.SeenTask > 0 && s.SeenTask < e.last {
-			set[s.SeenTask] = true
-		}
+		add(s.SeenTask)
 	}
-	out := make([]int, 0, len(set))
-	for r := range set {
-		out = append(out, r)
-	}
-	sort.Ints(out)
-	return out
+	slices.Sort(rounds)
+	return slices.Compact(rounds)
 }
 
 // startRound makes the results seen by task r visible and wakes what they unblock.
@@ -397,14 +402,12 @@ func (e *wfEnv) step(kind, name string) (int, *api.Step) {
 	}
 	// A local result or signal consumption is visible in its scheduling task,
 	// including in journals written before scheduled_task was added.
-	if s.ScheduledTask == 0 && (kind == api.KindLocal || kind == api.KindSignal) {
-		copy := *s
-		copy.ScheduledTask = s.SeenTask
-		s = &copy
-		e.journal[seq] = s
+	scheduled := s.ScheduledTask
+	if scheduled == 0 && (kind == api.KindLocal || kind == api.KindSignal) {
+		scheduled = s.SeenTask
 	}
-	if s.ScheduledTask != 0 && s.ScheduledTask != e.round {
-		e.reject(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: journal scheduled %s %q in task %d, code now calls it in task %d", seq, kind, name, s.ScheduledTask, e.round)})
+	if scheduled != 0 && scheduled != e.round {
+		e.reject(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: journal scheduled %s %q in task %d, code now calls it in task %d", seq, kind, name, scheduled, e.round)})
 	}
 	return seq, s
 }
