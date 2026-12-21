@@ -30,6 +30,7 @@ import (
 var (
 	scenario = flag.String("scenario", "all", "comma list of L1..L22, B1..B4, C, or all (every L except L9)")
 	n        = flag.Int("n", 5000, "workflows for L1/L4")
+	l1Rate   = flag.Int("l1-rate", 0, "target L1 starts per second across all clients (0 = burst)")
 	timers   = flag.Int("timers", 20000, "sleeping workflows for L2")
 	workers  = flag.Int("workers", 4, "worker processes")
 	url      = flag.String("url", "http://localhost:7233", "sutra URL")
@@ -62,6 +63,10 @@ var (
 
 func main() {
 	flag.Parse()
+	if *l1Rate < 0 || *l1Rate > int(time.Second) {
+		fmt.Fprintln(os.Stderr, "-l1-rate must be between 0 and 1000000000")
+		os.Exit(2)
+	}
 	ctx := context.Background()
 	var err error
 	repoRoot, _ = os.Getwd()
@@ -147,8 +152,16 @@ func l1(ctx context.Context) bool {
 	ws := startWorkers(q, *workers)
 	defer stopAll(ws)
 	prefix := q + "-"
+	var ticks <-chan time.Time
+	if *l1Rate > 0 {
+		// One clock for the whole producer pool. If all clients are busy,
+		// the ticker drops ticks instead of building a catch-up burst.
+		clock := time.NewTicker(time.Second / time.Duration(*l1Rate))
+		defer clock.Stop()
+		ticks = clock.C
+	}
 	t0 := time.Now()
-	startAll(ctx, q, prefix, *n, "ThreeStep", map[string]any{"no_ledger": true})
+	startOnTick(ctx, q, prefix, *n, "ThreeStep", map[string]any{"no_ledger": true}, ticks)
 	startDur := time.Since(t0)
 	pass := waitDone(ctx, prefix, *n, 10*time.Minute)
 	return summarize("L1 many short workflows", prefix, *n, t0, startDur, pass, 7)
@@ -427,8 +440,19 @@ func noDoubleCompletes(ctx context.Context, prefix string) bool {
 // ---- helpers ----
 
 func startAll(ctx context.Context, q, prefix string, count int, wfType string, input any) {
+	startOnTick(ctx, q, prefix, count, wfType, input, nil)
+}
+
+func startOnTick(ctx context.Context, q, prefix string, count int, wfType string, input any, ticks <-chan time.Time) {
 	var started atomic.Int64
 	parallel(64, count, func(k int) {
+		if ticks != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+			}
+		}
 		if _, err := client.StartWorkflow(ctx, sutra.StartOptions{ID: fmt.Sprintf("%s%d", prefix, k), Queue: q}, wfType, input); err != nil {
 			fmt.Println("start:", err)
 		}

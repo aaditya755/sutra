@@ -24,6 +24,9 @@ replicas or custom workflow compatibility.
   Each round starts new workers. Check per-round SQL, deadlocks, WAL deltas and
   server memory in the printed output directory. WAL statistics update
   asynchronously. The samples cannot exclude slow leaks.
+- `--start-rate 80` targets 80 L1 starts per second across the 64 producers.
+  Use the same value on both stacks and compare the achieved start rates
+  in the logs. Busy clients can miss ticks. Omit this option for a burst.
 - `--single` stops the second replica during the load. The load report
   includes the selected replica count. Each round writes per-server HTTP request
   and task claim deltas to `load*.replicas.json`. The three-step workload needs
@@ -33,7 +36,10 @@ replicas or custom workflow compatibility.
   PostgreSQL waits, CPU, memory and block I/O. A short run can finish between
   samples. In `load*.sql.txt`, the `dispatch_io` row gives workflow claim
   calls, shared buffer hits, reads, dirtied blocks, WAL bytes and temporary
-  blocks written, in that order.
+  blocks written, in that order. The `dispatch_cost` row gives poll count,
+  rows leased, execution ms per poll, execution ms per lease and shared
+  buffer accesses per lease. The last two include work spent on empty polls.
+  These are statement totals from PostgreSQL, summed across sessions.
 - `--standard-storage` restores the server's hourly measurement interval. By
   default, this E2E stack measures retained storage every three seconds and
   refreshes API keys every second. These accelerated settings increase database

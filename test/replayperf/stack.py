@@ -16,6 +16,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--load-only", action="store_true", help="exercise the current SDK and sample resource usage")
 parser.add_argument("--validate", action="store_true", help="run recovery checks and short workflows after the comparison")
 parser.add_argument("--workflows", type=int, default=5000)
+parser.add_argument("--start-rate", type=int, default=0, help="target L1 starts per second across clients (0 = burst)")
 parser.add_argument("--buffers", action="store_true")
 parser.add_argument("--image", default="sutra:dev")
 parser.add_argument("--batch-notify", action="store_true")
@@ -29,6 +30,8 @@ parser.add_argument("--standard-storage", action="store_true",
 args = parser.parse_args()
 if args.rounds < 1 or (args.single or args.outages or args.upgrade_from or args.rounds > 1) and not args.load_only:
     parser.error("use positive rounds and --load-only for replica, outage and repeat tests")
+if not 0 <= args.start_rate <= 1_000_000_000:
+    parser.error("--start-rate must be between 0 and 1000000000")
 if args.workflows < 1:
     parser.error("--workflows must be positive")
 root = Path.cwd()
@@ -133,10 +136,13 @@ def load(index=1):
     initial = replica_counts(replicas)
     interval = "1h" if args.standard_storage else "3s"
     stack = f"{replicas} server(s) + nginx + PostgreSQL 17, Docker, round {index}, storage interval {interval}"
+    if args.start_rate:
+        stack += f", target {args.start_rate} starts/s"
     with ThreadPoolExecutor(max_workers=1) as pool:
         monitor = pool.submit(observe_load, stop, label)
         try:
             result = run(driver + ["go", "run", "./test/load", "-scenario", "L1", "-n", str(args.workflows),
+                                   "-l1-rate", str(args.start_rate),
                                    "-stack", stack, "-url", "http://lb:7233", "-worker-bin", "/results/worker",
                                    "-db", "host=postgres port=5432 user=sutra password=sutra dbname=sutra sslmode=disable"],
                          label + ".log")
@@ -165,11 +171,20 @@ def load(index=1):
                    SELECT 'dispatch_io',sum(calls),sum(shared_blks_hit),sum(shared_blks_read),
                           sum(shared_blks_dirtied),sum(wal_bytes),sum(temp_blks_written)
                    FROM pg_stat_statements WHERE query LIKE 'WITH %'
+                   AND query LIKE '%UPDATE tasks t SET lease_token%';
+                   SELECT 'dispatch_cost',sum(calls),sum(rows),
+                          round(sum(total_exec_time)::numeric / nullif(sum(calls),0),4),
+                          round(sum(total_exec_time)::numeric / nullif(sum(rows),0),4),
+                          round(sum(shared_blks_hit + shared_blks_read) / nullif(sum(rows),0),2)
+                   FROM pg_stat_statements WHERE query LIKE 'WITH %'
                    AND query LIKE '%UPDATE tasks t SET lease_token%'""")
     delta = int(sql("SELECT wal_bytes FROM pg_stat_wal")) - before
     stats += f"wal_bytes_delta|{delta}\n"
     (out / (label + ".sql.txt")).write_text(stats, encoding="utf8")
     print(*stats.splitlines()[:4], f"wal_bytes_delta|{delta}", flush=True)
+    for line in stats.splitlines():
+        if line.startswith("dispatch_cost|"):
+            print(line, flush=True)
     if stats.splitlines()[1] != "deadlocks|0":
         raise RuntimeError("database deadlock during load")
 
