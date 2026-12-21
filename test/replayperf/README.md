@@ -197,6 +197,30 @@ With reusable buffers the 16 focused recovery tests passed, including failed wor
 
 During the burst, two manual pg_locks snapshots showed 16 and 27 waiters on the shared database object lock (class 1262, object 0, subobject 0). [PostgreSQL 17 notification code](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/commands/async.c#L867) takes that lock at commit. Samples also showed WAL and transaction waits. These observations identify contention, but do not quantify how much time each source added. Keep transactional wake-ups and synchronous commits until equivalent durability and bounded recovery are demonstrated. Two minutes of load cannot rule out leaks.
 
+## PostgreSQL notification burst on 2026-12-21
+
+Two fresh Docker Desktop stacks ran L1 with 5,000 unpaced starts each,
+PostgreSQL 17, two Sutra replicas, sticky routing and four worker processes.
+Both used the same local server image (`760f52726b58`) and the c749008 worker.
+To repeat the comparison, use the two load commands below with
+`--workflows 5000`.
+
+| Delivery | Completed | Time | Completion p99 | Notification SQL calls | Highest sampled waiters | Samples |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transactional | 5,000 | 111 s | 50.74 s | 35,000 | 29 | 9 |
+| Batched | 5,000 | 40 s | 17.73 s | 17,093 | 0 | 3 |
+
+Each run recorded 60,000 events and 15,000 activity attempts with no retries,
+history mismatches, deadlocks, failed, lost or stuck workflows. Neither
+replica reported dropped hints or failed batches during the batched run.
+
+The monitor samples PostgreSQL locks roughly every ten seconds. The load
+summary records the sample count and highest observed waiter count in
+`load.sql.txt`. A short run with no samples reports `n/a`. Three clear
+samples can miss brief waits. This was one pair of bursts, with transactional
+delivery first. Compare both modes at your normal arrival rate before
+enabling `SUTRA_BATCH_NOTIFY=on`. Transactional delivery remains the default.
+
 ## PostgreSQL notification comparison on 2026-12-13
 
 Build the current server once. Run the two commands in order, then reverse

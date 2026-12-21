@@ -199,3 +199,40 @@ func TestShortStickyTimeoutBoundsFallbackDelay(t *testing.T) {
 		}
 	}
 }
+
+func TestFullWakeupBufferDB(t *testing.T) {
+	writer := openTestDB(t, "store")
+	writer.EnableBatchNotify()
+	writer.StickyTimeout = 25 * time.Millisecond
+	run := stickyRun(t, writer, "overflow-"+uuid.NewString(), "offline")
+	// Leave no room for either the owner hint or the fallback deadline.
+	for len(writer.wakeups) < cap(writer.wakeups) {
+		writer.wakeups <- "other|queue|activity"
+	}
+	enqueue(t, writer, run)
+	if stats := writer.NotifyStats(); stats.Dropped != 2 || stats.Pending != stats.Capacity {
+		t.Fatalf("expected both hints to be dropped: %+v", stats)
+	}
+	reader := openTestDB(t, "store")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	claim := func() (*TaskRow, error) {
+		return reader.ClaimWorkflowTask(ctx, run.NS, run.Queue, "replacement", "other", time.Minute)
+	}
+	// The original worker is gone. A different replica must be able to
+	// discover the task by polling once the sticky reservation expires.
+	for {
+		task, err := claim()
+		if errors.Is(err, ErrNotFound) && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		if err != nil || task == nil || task.RunID != run.RunID || task.StickyClaim || task.StickyPrev != "offline" {
+			t.Fatalf("fallback after overflow: %+v %v", task, err)
+		}
+		break
+	}
+	if task, err := claim(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("already leased task claimed again: %+v %v", task, err)
+	}
+}

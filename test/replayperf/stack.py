@@ -126,6 +126,15 @@ def sample(name, variant, lanes=8, sticky=0, profile=False):
     (out / (name + ".sql.txt")).write_text(stats, encoding="utf8")
 
 
+def notify_lock_summary(samples):
+    # A short run can finish before the first snapshot. Zero waiters and
+    # no observations mean different things when comparing delivery modes.
+    counts = [int(line.split("|")[1]) for line in samples.splitlines()
+              if line.startswith("notify_lock_waiters|")]
+    peak = max(counts, default="n/a")
+    return f"notify_lock_samples|{len(counts)}\nnotify_lock_peak_sampled|{peak}\n"
+
+
 def load(index=1):
     label = "load" if index == 1 else f"load-{index}"
     before = int(sql("SELECT wal_bytes FROM pg_stat_wal"))
@@ -180,10 +189,12 @@ def load(index=1):
                    AND query LIKE '%UPDATE tasks t SET lease_token%'""")
     delta = int(sql("SELECT wal_bytes FROM pg_stat_wal")) - before
     stats += f"wal_bytes_delta|{delta}\n"
+    samples = (out / (label + "-stats.txt")).read_text(encoding="utf8")
+    stats += notify_lock_summary(samples)
     (out / (label + ".sql.txt")).write_text(stats, encoding="utf8")
     print(*stats.splitlines()[:4], f"wal_bytes_delta|{delta}", flush=True)
     for line in stats.splitlines():
-        if line.startswith("dispatch_cost|"):
+        if line.startswith(("dispatch_cost|", "notify_lock_")):
             print(line, flush=True)
     if stats.splitlines()[1] != "deadlocks|0":
         raise RuntimeError("database deadlock during load")
