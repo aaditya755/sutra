@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Group nearby [sticky worker fallback checks](concepts/sticky-workers.md#on-failure) and avoid waking two pollers for the same queue when a notification arrives during a successful claim.
+
 - Sticky workers now check the shared queue and their cache in one database call. Shared tasks that have waited a full sticky timeout take priority over new cache hits.
 
 - Save storage measurements on the same PostgreSQL connection that holds the measurement lock. This lets the job finish even when the pool has only one connection.

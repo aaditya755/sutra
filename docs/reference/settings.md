@@ -147,8 +147,10 @@ OTEL_TRACES_SAMPLER_ARG=0.05
 By default, task writes and PostgreSQL notifications commit together. With
 `SUTRA_BATCH_NOTIFY=on`, each server gathers committed wakeups for about 1 ms
 or until it has 256 distinct payloads. It sends one SQL statement through the
-existing pool to wake listeners on every replica. Sticky owner IDs and scheduled
-wake times remain distinct. No schema or worker changes are needed.
+existing pool to wake listeners on every replica. Sticky owner IDs and retry
+deadlines remain distinct. With either setting, nearby [sticky reservation
+expirations](../concepts/sticky-workers.md#on-failure) on the same queue can
+share a fallback check. No schema or worker changes are needed.
 
 The server buffers up to 4,096 pending hints. A crash, shutdown, full buffer
 or failed send can lose hints. Tasks stay in PostgreSQL. Active queues recheck

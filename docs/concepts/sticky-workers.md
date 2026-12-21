@@ -49,6 +49,8 @@ Watch `sutra_sticky_tasks_total` by its `result` label (`hit`, `fallback`, `full
 | A task fails, the lease is lost, the task is requeued, or the code does not match the journal | The server clears the run's sticky owner. The worker drops its cached copy. |
 | The run uses continue-as-new | A new run starts. It is not sticky until its first task. |
 
+The owner gets an immediate notification. When several reservations on the same queue expire close together, the server groups the fallback checks. This can add up to 24 ms to a notification, capped at 5% of the configured timeout. The task itself becomes eligible as soon as its reservation expires. An active poll can take it then. If a notification is lost, each server still rechecks waiting queues once a second.
+
 Archived runs have no tasks, so there is nothing to stick to.
 
 ## Limits
