@@ -14,7 +14,7 @@ jobs:
       - name: Load the reviewed manifest for this revision
         env:
           GH_TOKEN: ${{ github.token }}
-          MANIFEST: ed655b6cf788f81372ea5aa4fe1124c8b0d6e4ad518cf4d1bb2ac0e7459d6760
+          MANIFEST: 7f41907d14de3895102cc5e3f17d991bd16297e33236aef19cb386c1a16ff556
         run: |
           set -euo pipefail
           gh api -H 'Accept: application/vnd.github.raw+json' \
