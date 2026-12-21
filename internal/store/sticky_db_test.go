@@ -283,3 +283,49 @@ func TestStickyBacklogDB(t *testing.T) {
 		claim(ctx, r, owner == "owner")
 	}
 }
+
+// A sticky poll can see all three candidates in the same snapshot. It must
+// lock only the winner and leave the other tasks available to other pollers.
+func TestWorkflowClaimLocksOneCandidateDB(t *testing.T) {
+	db := openTestDB(t, "store")
+	db.StickyTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ns := "one-claim-" + uuid.NewString()
+	add := func(owner string) *RunRow {
+		r := stickyRun(t, db, ns, owner)
+		enqueue(t, db, r)
+		return r
+	}
+	overdue := add("")
+	cached := add("owner")
+	shared := add("")
+	// Rewrite the row before polling. The lease must use the current version
+	// and continue to identify the task by its original ID.
+	var id int64
+	if err := db.Pool.QueryRow(ctx, "UPDATE tasks SET ready_at=now()-interval '2 minutes' WHERE run_id=$1 RETURNING id", overdue.RunID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	held, err := scanClaimed(tx.QueryRow(ctx, unscopedStickyClaimSQL, ns, "q", "first", time.Minute.Milliseconds(), "owner", db.StickyTimeout.Milliseconds()))
+	if err != nil || held.ID != id || held.RunID != overdue.RunID || held.LeaseToken == nil {
+		t.Fatalf("overdue claim: %+v %v", held, err)
+	}
+	for _, want := range []*RunRow{cached, shared} {
+		got, err := db.ClaimWorkflowTask(ctx, ns, "q", "second", "owner", time.Minute)
+		if err != nil || got.RunID != want.RunID {
+			t.Fatalf("want %s while overdue task locked, got %+v %v", want.RunID, got, err)
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ClaimWorkflowTask(ctx, ns, "q", "third", "", time.Minute)
+	if err != nil || got.ID != id || got.RunID != overdue.RunID || got.LeaseToken == nil || *got.LeaseToken == *held.LeaseToken {
+		t.Fatalf("claim after rollback: %+v %v", got, err)
+	}
+}
