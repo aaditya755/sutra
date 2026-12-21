@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,47 @@ func TestLostWakeupDB(t *testing.T) {
 	task, err := reader.ClaimWorkflowTask(context.Background(), run.NS, run.Queue, "worker", "owner", time.Minute)
 	if err != nil || task.RunID != run.RunID || !task.StickyClaim {
 		t.Fatalf("claim after missing wakeup: %+v %v", task, err)
+	}
+}
+
+func TestStickyFallbackHints(t *testing.T) {
+	db := &DB{StickyTimeout: 2 * time.Second}
+	db.EnableBatchNotify()
+	tx := &Tx{db: db}
+	for i := range 100 {
+		if err := tx.notifySticky(t.Context(), "ns", "q", "owner", 1000+int64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	distinct := map[string]bool{}
+	for i := range 100 {
+		if tx.wakeups[2*i] != StickyNotifyKey("ns", "q", "owner") {
+			t.Fatal("owner hint changed")
+		}
+		key := tx.wakeups[2*i+1]
+		distinct[key] = true
+		want := 1000 + ((i+24)/25)*25
+		if key != "ns|q|workflow|"+strconv.Itoa(want) {
+			t.Fatalf("ready at %d, got %q", 1000+i, key)
+		}
+	}
+	if len(distinct) != 5 {
+		t.Fatalf("got %d fallback times", len(distinct))
+	}
+}
+
+func TestShortStickyTimeoutBoundsFallbackDelay(t *testing.T) {
+	db := &DB{StickyTimeout: 100 * time.Millisecond}
+	db.EnableBatchNotify()
+	tx := &Tx{db: db}
+	for _, ms := range []int64{1001, 1005, 1006} {
+		if err := tx.notifySticky(t.Context(), "ns", "q", "owner", ms); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"1005", "1005", "1010"} {
+		if got := tx.wakeups[2*i+1]; got != "ns|q|workflow|"+want {
+			t.Fatalf("got %q, want fallback at %s", got, want)
+		}
 	}
 }

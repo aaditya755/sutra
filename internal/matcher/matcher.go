@@ -16,6 +16,7 @@ package matcher
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -89,21 +90,18 @@ func PollKeys[T any](ctx context.Context, m *Matcher, keys []string, timeout tim
 		w := m.register(keys...) // register before claiming, so a notify in between is not lost
 		t, err := claim(ctx)
 		if err != nil || t != nil {
-			m.leave(w)
-			if t != nil {
-				m.wake(key) // there may be more ready tasks: pass it on
-			}
+			m.leave(w, t != nil)
 			return t, err
 		}
 		select {
 		case <-ctx.Done():
-			m.leave(w)
+			m.leave(w, false)
 			return nil, nil
 		case <-deadline.C:
-			m.leave(w)
+			m.leave(w, false)
 			return nil, nil
 		case <-stop:
-			m.leave(w)
+			m.leave(w, false)
 			return nil, nil
 		case <-w.woken: // wake already removed us from the queue
 		}
@@ -127,7 +125,7 @@ func (m *Matcher) removeLocked(w *waiter) {
 		q := m.waiters[k]
 		for i, x := range q {
 			if x == w {
-				m.waiters[k] = append(q[:i:i], q[i+1:]...)
+				m.waiters[k] = slices.Delete(q, i, i+1)
 				break
 			}
 		}
@@ -137,18 +135,20 @@ func (m *Matcher) removeLocked(w *waiter) {
 	}
 }
 
-// leave removes a waiter that stops waiting. If it was woken but did not act on
-// the signal (it claimed first, or timed out at the same moment), the signal is
-// passed to the next waiter so it is not lost.
-func (m *Matcher) leave(w *waiter) {
+// A poll can finish while its wake-up is still pending. Pass that hint
+// on, but don't wake two successors for the same queue on success.
+// A sticky hint for a particular worker still needs its own handoff.
+func (m *Matcher) leave(w *waiter, claimed bool) {
 	m.mu.Lock()
-	m.removeLocked(w)
-	by := w.wokenBy
-	m.mu.Unlock()
-	select {
-	case <-w.woken:
-		m.wake(by)
-	default:
+	defer m.mu.Unlock()
+	if w.wokenBy == "" {
+		m.removeLocked(w)
+	} else {
+		// wakeLocked already removed this waiter from every key.
+		m.wakeLocked(w.wokenBy)
+	}
+	if claimed && w.keys[0] != w.wokenBy {
+		m.wakeLocked(w.keys[0])
 	}
 }
 

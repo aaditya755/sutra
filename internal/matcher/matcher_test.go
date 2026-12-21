@@ -144,8 +144,8 @@ func TestBurstIsChained(t *testing.T) {
 func TestSignalPassedOnWhenLeaving(t *testing.T) {
 	m := New(nil, nil)
 	a, b := m.register("k"), m.register("k")
-	m.wake("k") // signals a
-	m.leave(a)  // a leaves without acting on it
+	m.wake("k")       // signals a
+	m.leave(a, false) // a leaves without acting on it
 	select {
 	case <-b.woken:
 	default:
@@ -184,5 +184,51 @@ func TestRecheckPerQueue(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("missed backlog")
 		}
+	}
+}
+
+// A notification during a successful claim and the success itself both
+// suggest more work. One successor can check the queue and continue the chain.
+func TestSuccessfulClaimCombinesQueueWakeups(t *testing.T) {
+	m := New(nil, nil)
+	var next, spare *waiter
+	got, err := Poll(t.Context(), m, "q", time.Second, nil, func(context.Context) (*int, error) {
+		next = m.register("q")
+		spare = m.register("q")
+		m.wake("q")
+		v := 1
+		return &v, nil
+	})
+	if err != nil || got == nil || len(next.woken) != 1 || len(spare.woken) != 0 {
+		t.Fatalf("result %v, err %v, successor signals %d and %d", got, err, len(next.woken), len(spare.woken))
+	}
+	m.leave(spare, false)
+}
+
+// An owner hint and a shared queue hint are different. Both must survive.
+func TestSuccessfulClaimKeepsOwnerWakeup(t *testing.T) {
+	m := New(nil, nil)
+	var shared, owner *waiter
+	got, err := PollKeys(t.Context(), m, []string{"q", "cache"}, time.Second, nil, func(context.Context) (*int, error) {
+		shared = m.register("q")
+		owner = m.register("q", "cache")
+		m.wake("cache")
+		v := 1
+		return &v, nil
+	})
+	if err != nil || got == nil || shared.wokenBy != "q" || owner.wokenBy != "cache" {
+		t.Fatalf("result %v, err %v, shared %q owner %q", got, err, shared.wokenBy, owner.wokenBy)
+	}
+}
+
+func BenchmarkWakeAndRegister(b *testing.B) {
+	m := New(nil, nil)
+	for range 128 {
+		m.register("queue", "owner")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		m.wake("owner")
+		m.register("queue", "owner")
 	}
 }

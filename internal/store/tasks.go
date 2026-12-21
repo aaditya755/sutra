@@ -56,10 +56,17 @@ func StickyNotifyKey(ns, queue, stickyID string) string {
 	return notifyKey(ns, queue, stickyKind(stickyID))
 }
 
-// notifySticky wakes the owner's poll now, and every poll of the queue when the
-// sticky timeout ends (readyMS), so another worker takes the task if the owner did not.
+// Wake the owner immediately. Nearby expirations can share a fallback
+// notification on every replica. Round only the hint up, never the task's
+// ready_at. Limit the added wait to 5% of the timeout and at most 24 ms.
 func (t *Tx) notifySticky(ctx context.Context, ns, queue, stickyID string, readyMS int64) error {
-	return t.notifyKeys(ctx, notifyKey(ns, queue, stickyKind(stickyID)), notifyKey(ns, queue, "workflow")+"|"+strconv.FormatInt(readyMS, 10))
+	window := min(int64(25), t.db.StickyTimeout.Milliseconds()/20)
+	if window > 1 {
+		if rem := readyMS % window; rem != 0 {
+			readyMS += window - rem
+		}
+	}
+	return t.notifyKeys(ctx, StickyNotifyKey(ns, queue, stickyID), notifyKey(ns, queue, "workflow")+"|"+strconv.FormatInt(readyMS, 10))
 }
 
 const taskCols = `id, ns, queue, kind, run_id, seq, attempt, rerun, lease_token, lease_expires_at, attempt_deadline, heartbeat_ms, schedule_deadline,

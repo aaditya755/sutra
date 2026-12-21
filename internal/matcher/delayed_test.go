@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -98,4 +99,70 @@ func TestDelayedNeverWakesEarly(t *testing.T) {
 			t.Fatalf("not woken for a task %v ahead", ahead)
 		}
 	}
+}
+
+// A single fallback time can cover multiple tasks on both replicas.
+// With the owner gone, one hint per replica must drain the whole burst.
+func TestGroupedFallbackAcrossReplicas(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		key := Key("ns", "q", "workflow")
+		due := time.Now().Add(2 * time.Second)
+		payload := key + "|" + strconv.FormatInt(due.UnixMilli(), 10)
+		q := &fakeQueue{}
+		other := &fakeQueue{}
+		replicas := []*Matcher{New(nil, nil), New(nil, nil)}
+		const workers = 8
+		got := make(chan int, 2*workers)
+		for _, m := range replicas {
+			go m.RunDelayed(ctx)
+			for range workers {
+				go func() {
+					task, err := PollKeys(ctx, m, []string{key, key + "~replacement"}, time.Minute, nil, q.claim)
+					if err != nil {
+						t.Error(err)
+					}
+					if task != nil {
+						got <- *task
+					}
+				}()
+			}
+			go func() { _, _ = Poll(ctx, m, Key("elsewhere", "q", "workflow"), time.Minute, nil, other.claim) }()
+		}
+		synctest.Wait()
+		for _, m := range replicas {
+			for range 100 {
+				m.notify(payload)
+			}
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if q.claims.Load() != 2*workers {
+			t.Fatalf("premature claims: %d", q.claims.Load())
+		}
+		q.tasks.Store(10)
+		time.Sleep(wakeMargin)
+		synctest.Wait()
+		seen := map[int]bool{}
+		for len(got) > 0 {
+			seen[<-got] = true
+		}
+		if len(seen) != 10 || q.tasks.Load() != 0 {
+			t.Fatalf("claims: %v, remaining: %d", seen, q.tasks.Load())
+		}
+		if extra := q.claims.Load() - 2*workers; extra > 12 {
+			t.Fatalf("10 tasks caused %d polls", extra)
+		}
+		if other.claims.Load() != 2 {
+			t.Fatal("woke another namespace")
+		}
+		cancel()
+		synctest.Wait()
+		for _, m := range replicas {
+			if len(m.waiters) != 0 || len(m.lastDelayed) != 0 || len(m.delayed) != 0 {
+				t.Fatal("waiter or deadline survived shutdown")
+			}
+		}
+	})
 }
