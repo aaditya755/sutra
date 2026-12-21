@@ -29,4 +29,4 @@ jobs:
           create-storage-record: false
           predicate-type: https://github.com/debrajrout/sutra/release-checksums/v1
           predicate: >-
-            {"tag":"v0.1.0-beta.4","source":"19b0d9e6cd422962dca662489f0f8132f6994aff","build":"local"}
+            {"tag":"v0.1.0-beta.4","source":"885ca9ad308d7a8249a6015e1314d787a8aba9b8","build":"local"}
