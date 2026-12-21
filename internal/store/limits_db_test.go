@@ -213,7 +213,7 @@ func TestStartBucketDB(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for time.Since(began) < time.Second {
+			for first := true; first || time.Since(began) < time.Second; first = false {
 				n, _, limited, err := db.TakeStartTokens(ctx, ns, 3)
 				if err != nil || !limited {
 					t.Errorf("take: %v limited=%v", err, limited)
@@ -228,20 +228,48 @@ func TestStartBucketDB(t *testing.T) {
 	elapsed := time.Since(began).Seconds()
 	maxAllowed := float64(burst) + rate*elapsed
 	t.Logf("granted %d tokens in %.2fs over %d calls (max allowed %.0f)", granted.Load(), elapsed, calls.Load(), maxAllowed)
-	if float64(granted.Load()) > maxAllowed+1 || float64(granted.Load()) < rate*elapsed*0.8 {
-		t.Fatalf("granted %d, want between %.0f and %.0f", granted.Load(), rate*elapsed*0.8, maxAllowed)
+	// The burst is available from the start. Beyond that, callers can
+	// miss refills while the bucket sits full on a busy machine.
+	if float64(granted.Load()) > maxAllowed+1 || granted.Load() < int64(burst) {
+		t.Fatalf("granted %d, want at least the burst %d and at most %.0f", granted.Load(), burst, maxAllowed)
 	}
-	// Drain, then the wait for the next token is about 1/rate.
-	for {
-		n, wait, _, err := db.TakeStartTokens(ctx, ns, 1000)
-		if err != nil {
+
+	// A newer timestamp can be observed after waiting for another
+	// transaction. With no available tokens the wait is exactly 1/rate.
+	if _, err := db.Pool.Exec(ctx, `UPDATE namespace_start_buckets
+		SET tokens=0, updated_at=clock_timestamp()+interval '1 minute' WHERE ns=$1`, ns); err != nil {
+		t.Fatal(err)
+	}
+	if n, wait, limited, err := db.TakeStartTokens(ctx, ns, 3); err != nil || !limited || n != 0 || wait != 5*time.Millisecond {
+		t.Fatalf("empty bucket at 200/s: granted=%d wait=%v limited=%v err=%v", n, wait, limited, err)
+	}
+
+	// Move the bucket clock back instead of assuming a minimum request
+	// rate. At one token per 100s the next whole token is 75s away.
+	rate = 0.01
+	if err := db.SetNamespaceLimits(ctx, ns, api.NamespaceLimits{MaxStartRate: &rate, StartBurst: &burst}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ seconds, want int }{{525, 5}, {1025, 10}, {3025, burst}} {
+		if _, err := db.Pool.Exec(ctx, `UPDATE namespace_start_buckets
+			SET tokens=0, updated_at=clock_timestamp()-($2 * interval '1 second') WHERE ns=$1`, ns, tc.seconds); err != nil {
 			t.Fatal(err)
 		}
-		if n == 0 {
-			if wait <= 0 || wait > 10*time.Millisecond {
-				t.Fatalf("empty bucket at 200/s: want a wait of at most 5ms, got %s", wait)
-			}
-			break
+		granted.Store(0)
+		for range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				n, wait, limited, err := db.TakeStartTokens(ctx, ns, 3)
+				if err != nil || !limited || n < 0 || n > 3 || (n == 0 && (wait <= 0 || wait > 100*time.Second)) {
+					t.Errorf("take: granted=%d wait=%v limited=%v err=%v", n, wait, limited, err)
+				}
+				granted.Add(int64(n))
+			}()
+		}
+		wg.Wait()
+		if got := granted.Load(); got != int64(tc.want) {
+			t.Fatalf("after %ds granted %d, want %d", tc.seconds, got, tc.want)
 		}
 	}
 	// Clearing the limit makes the bucket unlimited again.
