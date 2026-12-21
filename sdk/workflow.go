@@ -209,7 +209,7 @@ func (f Future[T]) base() *future { return f.f }
 type wfEnv struct {
 	mismatch       *nonDeterminismError // first violation, even if user code calls recover
 	info           WorkflowInfo
-	journal        map[int]api.Step
+	journal        map[int]*api.Step
 	maxSeq         int
 	pendingSignals []*api.Signal // sorted by the round when each signal becomes visible
 	readySignals   map[string]*signalHeap
@@ -238,7 +238,7 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 		info: WorkflowInfo{WorkflowID: t.Run.WorkflowID, RunID: t.Run.RunID, WorkflowType: t.Run.WorkflowType,
 			Queue: t.Run.Queue, TaskAttempt: t.Attempt, TaskNumber: t.TaskNumber,
 			ScheduledFor: t.Run.ScheduledFor, Deadline: t.Run.Deadline},
-		journal:  make(map[int]api.Step, len(t.Steps)),
+		journal:  make(map[int]*api.Step, len(t.Steps)),
 		nextSeq:  1,
 		last:     t.TaskNumber,
 		disp:     &dispatcher{},
@@ -247,7 +247,8 @@ func newEnv(t *api.WorkflowTask) *wfEnv {
 		tags:     map[string]any{},
 		state:    t.Run.State,
 	}
-	for _, s := range t.Steps {
+	for i := range t.Steps {
+		s := &t.Steps[i]
 		e.journal[s.Seq] = s
 		if s.CancelTask > 0 {
 			if e.cancelDue == nil {
@@ -397,12 +398,15 @@ func (e *wfEnv) step(kind, name string) (int, *api.Step) {
 	// A local result or signal consumption is visible in its scheduling task,
 	// including in journals written before scheduled_task was added.
 	if s.ScheduledTask == 0 && (kind == api.KindLocal || kind == api.KindSignal) {
-		s.ScheduledTask = s.SeenTask
+		copy := *s
+		copy.ScheduledTask = s.SeenTask
+		s = &copy
+		e.journal[seq] = s
 	}
 	if s.ScheduledTask != 0 && s.ScheduledTask != e.round {
 		e.reject(nonDeterminismError{seq: seq, msg: fmt.Sprintf("step %d: journal scheduled %s %q in task %d, code now calls it in task %d", seq, kind, name, s.ScheduledTask, e.round)})
 	}
-	return seq, &s
+	return seq, s
 }
 
 func (e *wfEnv) newFuture() *future { return &future{env: e} }
@@ -429,25 +433,26 @@ func (e *wfEnv) resolve(seq int) {
 	if f == nil {
 		return
 	} // cancellation may have won an earlier round
-	if s, ok := e.journal[seq]; ok && e.stepVisible(&s) {
+	if s, ok := e.journal[seq]; ok && e.stepVisible(s) {
 		delete(f.scope.pending, seq)
 		f.scope = nil
 		delete(e.waiting, seq)
-		f.set(stepResult(&s))
+		f.set(stepResult(s))
 	}
 }
 
 func (e *wfEnv) cancelPending(seq int, cmdKind string) {
 	f := e.waiting[seq]
 	s, inJournal := e.journal[seq]
-	if s.CancelTask != 0 && s.CancelTask == e.round {
+	if s != nil && s.CancelTask != 0 && s.CancelTask == e.round {
 		// Mark only the replay copy. The history stays immutable.
-		s.CancelTask = 0
-		e.journal[seq] = s
+		copy := *s
+		copy.CancelTask = 0
+		e.journal[seq] = &copy
 	} else {
 		// Older servers delivered child cancellations without flagging the parent.
-		legacyChild := e.historical() && cmdKind == api.CmdCancelChild && s.ScheduledTask == 0
-		if !legacyChild && (!inJournal || (!s.CancelRequested && !api.StepClosed(s.Status))) {
+		legacyChild := e.historical() && cmdKind == api.CmdCancelChild && s != nil && s.ScheduledTask == 0
+		if !legacyChild && (!inJournal || (s != nil && !s.CancelRequested && !api.StepClosed(s.Status))) {
 			e.commands = append(e.commands, api.Command{Kind: cmdKind, Seq: seq})
 		}
 	}

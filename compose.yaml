@@ -1,7 +1,7 @@
 name: sutra-beta
 services:
   postgres:
-    image: ${SUTRA_POSTGRES_IMAGE:-sutra-postgres:0.1.0-beta.3}
+    image: ${SUTRA_POSTGRES_IMAGE:-sutra-postgres:0.1.0-beta.4}
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile.postgres
@@ -15,11 +15,11 @@ services:
       interval: 2s
       retries: 30
   server:
-    image: ${SUTRA_IMAGE:-sutra:0.1.0-beta.3}
+    image: ${SUTRA_IMAGE:-sutra:0.1.0-beta.4}
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile
-      args: { VERSION: 0.1.0-beta.3 }
+      args: { VERSION: 0.1.0-beta.4 }
     depends_on:
       postgres: {condition: service_healthy}
     ports: ["127.0.0.1:${SUTRA_PORT:-7233}:7233"]
@@ -29,7 +29,7 @@ services:
       SUTRA_BATCH_NOTIFY: "${SUTRA_BATCH_NOTIFY:-off}"
   hello:
     profiles: [demo]
-    image: ${SUTRA_HELLO_IMAGE:-sutra-hello:0.1.0-beta.3}
+    image: ${SUTRA_HELLO_IMAGE:-sutra-hello:0.1.0-beta.4}
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile

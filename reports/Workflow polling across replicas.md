@@ -99,6 +99,29 @@ registering one waiter went from 6,336 bytes and seven allocations to
 three single-CPU runs of `BenchmarkWakeAndRegister`, including registration.
 They don't measure whole-server memory.
 
+## Beta.4 release-candidate check
+
+On 21 December 2026, the release-candidate image was tested with the same
+single-server Docker workload in both modes. Each run used four workers, two
+rounds of 2,000 three-step workflows, and an 80 starts/s target.
+
+| Notification mode | Workflows | Notification statements | Deadlocks | Lost or stuck | p99 completion |
+|---|---:|---:|---:|---:|---:|
+| Transactional, off | 4,000 | 28,000 | 0 | 0 | 0.03 s |
+| Batched, opt-in | 4,000 | 16,104 | 0 | 0 | 0.06 s |
+
+Both modes completed all workflows with zero activity retries, wrong events, or
+failed runs. Batching reduced notification statements by 42.5% in this run. The
+result supports keeping `SUTRA_BATCH_NOTIFY` opt-in until a production workload
+confirms its latency trade-off.
+
+Commands used:
+
+```sh
+python3 test/replayperf/stack.py --image sutra:beta4-rc --load-only --workflows 2000 --start-rate 80 --rounds 2 --single
+python3 test/replayperf/stack.py --image sutra:beta4-rc --load-only --workflows 2000 --start-rate 80 --rounds 2 --single --batch-notify
+```
+
 ## Reproduce
 
 Build the server image from the revision to test and run each command

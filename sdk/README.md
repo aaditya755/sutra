@@ -7,7 +7,7 @@ Write durable workflows in Go. Sutra is a self-hosted workflow engine that saves
 Go 1.26. Import `github.com/debrajrout/sutra/sdk`. Use the matching beta.3 server and SDK.
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.3
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.4
 ```
 
 The [complete runnable order](../examples/hello/main.go) uses the root module's local replacement. Start the [quickstart](../README.md), then run `go run ./examples/hello`. For another endpoint set both SUTRA_URL and SUTRA_API_KEY. Give application workers scoped credentials. Keep workers alive to serve new requests.

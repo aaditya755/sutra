@@ -105,7 +105,7 @@ The file has three kinds of code:
 Get the SDK and start the worker:
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.3
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.4
 go mod tidy
 go run . worker
 ```

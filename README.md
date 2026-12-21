@@ -98,16 +98,16 @@ The server listens on loopback. If port 7233 is busy, set `SUTRA_PORT` before st
 <details>
 <summary>Load the Linux amd64 images from a release bundle</summary>
 
-From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.3), download the two archives below and `SHA256SUMS` into one directory. Use the GitHub CLI online to verify the signed checksum list before going offline. In a Linux shell, verify that both archives report `OK` before extracting them.
+From the [beta release](https://github.com/debrajrout/sutra/releases/tag/v0.1.0-beta.4), download the two archives below and `SHA256SUMS` into one directory. Use the GitHub CLI online to verify the signed checksum list before going offline. In a Linux shell, verify that both archives report `OK` before extracting them.
 
 ```sh
 gh attestation verify SHA256SUMS --repo debrajrout/sutra \
   --signer-workflow debrajrout/sutra/.github/workflows/release-checksums.yml \
   --predicate-type https://github.com/debrajrout/sutra/release-checksums/v1
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf sutra-0.1.0-beta.3.tar.gz
-docker load -i sutra-0.1.0-beta.3-linux-amd64.tar
-cd sutra-0.1.0-beta.3
+tar -xzf sutra-0.1.0-beta.4.tar.gz
+docker load -i sutra-0.1.0-beta.4-linux-amd64.tar
+cd sutra-0.1.0-beta.4
 docker compose up -d --no-build --pull never --wait
 docker compose run --rm --no-deps --pull never hello
 ```
@@ -142,7 +142,7 @@ Follow the [Go service integration guide](docs/guides/service-integration.md) to
 Install the SDK in a Go 1.26 module.
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.3
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.4
 ```
 
 A workflow coordinates steps. Activities perform I/O. This excerpt from the [runnable example](examples/hello/main.go) waits for a recorded activity result and a signal before continuing.

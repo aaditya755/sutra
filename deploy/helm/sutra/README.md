@@ -4,7 +4,7 @@ This chart creates a Deployment and a ClusterIP Service. Supply an external Post
 
 For production, use a highly available PostgreSQL. More server replicas do not protect you from a database failure. See [production database](../../../docs/guides/self-hosting.md#production-database).
 
-The chart defaults to `ghcr.io/debrajrout/sutra:0.1.0-beta.3` on Linux amd64. Use the matching Go SDK.
+The chart defaults to `ghcr.io/debrajrout/sutra:0.1.0-beta.4` on Linux amd64. Use the matching Go SDK.
 
 ## Prepare a namespace
 

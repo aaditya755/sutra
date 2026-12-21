@@ -2,11 +2,34 @@ package sutra
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/debrajrout/sutra/sdk/api"
 )
+
+func TestReplayLeavesTaskHistoryUnchanged(t *testing.T) {
+	_, task := workflowReplayFixture(api.KindSignal, 4)
+	// Older histories can omit ScheduledTask for local and signal steps. Replay
+	// derives it internally and must not write that derived value into the API task.
+	task.Steps[0].ScheduledTask = 0
+	before := append([]api.Step(nil), task.Steps...)
+	if _, bad := replay(def(func(ctx Context, n int) (int, error) {
+		var total int
+		for i := 0; i < n; i++ {
+			var value int
+			GetSignalChannel(ctx, "advance").Receive(ctx, &value)
+			total += value
+		}
+		return total, nil
+	}), task); bad != nil {
+		t.Fatal(bad)
+	}
+	if !reflect.DeepEqual(task.Steps, before) {
+		t.Fatal("replay mutated the task history")
+	}
+}
 
 func TestReplayCancellationBoundary(t *testing.T) {
 	for _, kind := range []string{api.KindActivity, api.KindChild, api.KindTimer} {

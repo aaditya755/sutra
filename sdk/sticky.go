@@ -145,8 +145,9 @@ func (e *wfEnv) applyPartial(t *api.WorkflowTask) {
 	e.info.TaskAttempt, e.info.TaskNumber, e.info.Deadline = t.Attempt, t.TaskNumber, t.Run.Deadline
 	e.last = t.TaskNumber
 	e.commands = nil
-	e.journal = make(map[int]api.Step, len(t.Steps))
-	for _, s := range t.Steps {
+	e.journal = make(map[int]*api.Step, len(t.Steps))
+	for i := range t.Steps {
+		s := &t.Steps[i]
 		e.journal[s.Seq] = s
 		e.maxSeq = max(e.maxSeq, s.Seq)
 	}
