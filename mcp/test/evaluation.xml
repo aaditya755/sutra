@@ -1,0 +1,43 @@
+<evaluation>
+  <!-- Use an offline session. Answers come from the embedded guides. -->
+  <qa_pair>
+    <question>Compare the local quickstart with the Go worker guide. Which queue would let both workers compete if I ran them together?</question>
+    <answer>orders</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Read the workflow and retry guides. Excluding the initial attempt, how many more attempts are allowed in the Receipt example?</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Check the workflow and retry guides. What is the sum in seconds of all allowed Receipt attempt timeouts, excluding waiting between attempts?</question>
+    <answer>30</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the quickstart and workflow guides. Which activity replaces the demo's approval and shipping flow in the minimal worker?</question>
+    <answer>Receipt</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Given the example workflow and a delayed retry, check the retry and troubleshooting guides. Which tool lists activities that have not reached their next attempt?</question>
+    <answer>sutra_list_pending_activities</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the retry and troubleshooting guides. Which activity state would narrow a pending activity search to delayed attempts?</question>
+    <answer>RETRY_WAIT</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use the quickstart and troubleshooting guides. Which read-only role allows inspection of an individual demo run instead of aggregate counts?</question>
+    <answer>reader</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use the workflow and troubleshooting guides. Which status filter identifies runs whose workflow code diverged after a worker deployment?</question>
+    <answer>BLOCKED</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use the workflow and retry guides. What SDK function should replace a direct wall-clock sleep if I add a durable delay to OrderWorkflow?</question>
+    <answer>sutra.Sleep</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use the quickstart and troubleshooting guides. If the demo stalls before approval, which queue metric gives the age of the oldest ready task?</question>
+    <answer>oldest_ready_seconds</answer>
+  </qa_pair>
+</evaluation>
