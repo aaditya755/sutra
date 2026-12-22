@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0-beta.5 (unreleased)
+## v0.1.0-beta.5 (2026-12-22)
 
 - Added the optional [Sutra MCP server](https://github.com/debrajrout/sutra/blob/main/mcp/README.md) for offline Go examples and read-only queue and workflow diagnostics in one namespace. Build it separately from source with Go or Docker.
 - Fixed a beta.4 SDK panic when a workflow returns early and the next step is missing from its history. Offline replay now returns `ReplayMissingStep` with the sequence number. A worker reports `NonDeterminism` without sending commands. Investigate the history gap before retrying the workflow.
