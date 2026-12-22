@@ -137,6 +137,10 @@ Follow the [Go service integration guide](docs/guides/service-integration.md) to
 
 [Runnable order service](examples/orders/) · [Feature guide](docs/guides/service-integration.md#feature-guide) · [Safe deployments](docs/guides/service-integration.md#deploy-changes) · [Integration tests](docs/guides/service-integration.md#test-and-troubleshoot)
 
+## Use Sutra with an AI assistant
+
+[Set up the optional MCP server](mcp/README.md) to get Go examples offline or inspect a queue from your editor. A scoped read-only key lets you ask questions like ?Which orders are waiting to retry?? The server runs locally over stdio and cannot start or cancel workflows.
+
 ## Write a workflow
 
 Install the SDK in a Go 1.26 module.

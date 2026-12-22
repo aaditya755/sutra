@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.0-beta.5 (unreleased)
+
+- Added the optional [Sutra MCP server](https://github.com/debrajrout/sutra/blob/main/mcp/README.md) for offline Go examples and read-only queue and workflow diagnostics in one namespace. Build it separately from source with Go or Docker.
+- Fixed a beta.4 SDK panic when a workflow returns early and the next step is missing from its history. Offline replay now returns `ReplayMissingStep` with the sequence number. A worker reports `NonDeterminism` without sending commands. Investigate the history gap before retrying the workflow.
+- Reduced allocations when replaying long histories. On one Linux amd64 Docker runner, replaying 4,096 activity steps allocated 1.17 MB per operation, down from 1.43 MB with beta.4.
+- Added a PostgreSQL regression test for task recovery when the notification buffer fills and the worker holding the sticky reservation goes offline. Burst reports now distinguish zero observed lock waiters from a run too short to collect samples.
+
+Rebuild workers and offline replay tools with the updated Go SDK to get the fix. This update adds no database migrations or protocol changes. Transactional notifications remain the default.
+
 ## v0.1.0-beta.4 (2026-12-21)
 
 - Reduce Go SDK replay memory for long workflow histories. At 4,096 activity steps, replay memory fell from about 3.2 MB to 0.85 MB.
