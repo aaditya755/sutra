@@ -93,7 +93,7 @@ Stop the two Go processes with Ctrl+C. If you started the local Compose stack fo
 In your service's Go module, use the release matching your server. This checkout uses a local SDK replacement. External applications can install the published module directly.
 
 ```sh
-go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.4
+go get github.com/debrajrout/sutra/sdk@v0.1.0-beta.5
 ```
 
 Import `sutra "github.com/debrajrout/sutra/sdk"` and, for API types and constants, `"github.com/debrajrout/sutra/sdk/api"`. The [executable example](../../examples/orders/) includes all imports and error handling. To reuse it, copy `main.go` and `workflow.go` together into a new command directory, then run `go mod tidy`.

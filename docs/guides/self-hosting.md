@@ -3,7 +3,7 @@
 ## Before rollout
 
 - Choose a failure budget and restore target. Benchmark a representative workflow mix, including retries, history growth, large payloads and downtime. Start with synthetic data and an isolated database.
-- Pin the image and configuration. The beta server is available as `ghcr.io/debrajrout/sutra:0.1.0-beta.4` for Linux amd64. For another architecture build from the matching tag.
+- Pin the image and configuration. The beta server is available as `ghcr.io/debrajrout/sutra:0.1.0-beta.5` for Linux amd64. For another architecture build from the matching tag.
 - Restrict the API and console to authorized networks. Require HTTPS, verify database certificates, protect backups and avoid sending workflow payloads to logs.
 - Test the [upgrade and recovery plan](upgrades.md) with the exact application workers that will poll each queue.
 
@@ -36,10 +36,10 @@ The PostgreSQL container in the Compose files is a single instance for local use
 
 ## Linux VM on AWS, Azure, GCP or bare metal
 
-Use the same Linux image and reachable PostgreSQL (tested locally with 17). Build with `docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.1.0-beta.4 -t sutra:0.1.0-beta.4 .`. Provision a dedicated database and schema owner with migration rights. For production, follow [production database](#production-database). Supply a protected env file outside the checkout with SUTRA_DATABASE_URL (PostgreSQL DSN with TLS verification and trusted CA) and SUTRA_BOOTSTRAP_ADMIN_KEY (unique random secret). Never reuse the demo key.
+Use the same Linux image and reachable PostgreSQL (tested locally with 17). Build with `docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.1.0-beta.5 -t sutra:0.1.0-beta.5 .`. Provision a dedicated database and schema owner with migration rights. For production, follow [production database](#production-database). Supply a protected env file outside the checkout with SUTRA_DATABASE_URL (PostgreSQL DSN with TLS verification and trusted CA) and SUTRA_BOOTSTRAP_ADMIN_KEY (unique random secret). Never reuse the demo key.
 
 ```sh
-docker run -d --name sutra --restart unless-stopped --env-file /etc/sutra/server.env -p 127.0.0.1:7233:7233 sutra:0.1.0-beta.4
+docker run -d --name sutra --restart unless-stopped --env-file /etc/sutra/server.env -p 127.0.0.1:7233:7233 sutra:0.1.0-beta.5
 curl -f http://127.0.0.1:7233/readyz
 ```
 
