@@ -4,9 +4,8 @@ This is an in-progress snapshot from the independent VM run. It is not the
 final endurance audit.
 
 **Captured:** 2026-12-22 04:45 UTC  
-**VM:** `other service` in `a single region`  
-**Project:** `example-project`  
-**Build:** `sutra-ha-revised:trial`  
+**VM:** 2-vCPU cloud VM with 8 GB of memory  
+**Build:** trial build from before beta.4  
 **Target:** 1,728,000 workflows
 
 ## Workflow counters
@@ -27,7 +26,7 @@ No workflow rows were in another state when sampled.
 
 - VM status was `RUNNING`.
 - All Sutra containers were healthy.
-- The 60 GB endurance disk at `/mnt/sutra-ha` had 37 GB free.
+- The 60 GB endurance disk had 37 GB free.
 - The 20 GB root disk had 4.6 GB free.
 - The endurance stack had been running for about 30 hours.
 
