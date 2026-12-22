@@ -139,7 +139,7 @@ Follow the [Go service integration guide](docs/guides/service-integration.md) to
 
 ## Use Sutra with an AI assistant
 
-[Set up the optional MCP server](mcp/README.md) to get Go examples offline or inspect a queue from your editor. A scoped read-only key lets you ask questions like ?Which orders are waiting to retry?? The server runs locally over stdio and cannot start or cancel workflows.
+[Set up the optional MCP server](mcp/README.md) to get Go examples offline or inspect a queue from your editor. A scoped read-only key lets you ask questions like "Which orders are waiting to retry?" The server runs locally over stdio and cannot start or cancel workflows.
 
 ## Write a workflow
 
