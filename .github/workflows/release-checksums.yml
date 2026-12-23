@@ -14,7 +14,7 @@ jobs:
       - name: Load the reviewed manifest for this revision
         env:
           GH_TOKEN: ${{ github.token }}
-          MANIFEST: e0a710bfd16d044e40bd8de5012083c5997c6a3ffce9f164281a5019f101f672
+          MANIFEST: 0d9630e7fb4a881f83ce07f21d7fc436c644301b185757bed6a828f7e8d35279
         run: |
           set -euo pipefail
           gh api -H 'Accept: application/vnd.github.raw+json' \
@@ -29,4 +29,4 @@ jobs:
           create-storage-record: false
           predicate-type: https://github.com/debrajrout/sutra/release-checksums/v1
           predicate: >-
-            {"tag":"v0.1.0-beta.5","source":"3b5331b4dbc7577f92e163dfbea461a404ed65aa","build":"local"}
+            {"tag":"v0.1.0-beta.5","source":"232dfc7ec530c884ab8d26b06c07ad0c4f00a010","build":"local"}

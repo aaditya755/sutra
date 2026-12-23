@@ -84,12 +84,12 @@ Using another architecture? [Build from source](#build-from-source). Working off
 
 ### Quickstart with published images
 
-In an empty directory, download the [beta.5 Compose file](https://github.com/debrajrout/sutra/blob/dd111d6edab6ee3d16cb9198acddd3b4dc7cfc35/compose.release.yaml). Review it before starting the stack. It pins all three images by digest.
+In an empty directory, download the [beta.5 Compose file](https://github.com/debrajrout/sutra/blob/e07b68382edc2037e57503fa191bb91b7990a6db/compose.release.yaml). Review it before starting the stack. It pins all three images by digest.
 
 The copy in the beta.5 source tag still refers to beta.4 images. In Windows PowerShell, use `curl.exe` in place of `curl`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/dd111d6edab6ee3d16cb9198acddd3b4dc7cfc35/compose.release.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/e07b68382edc2037e57503fa191bb91b7990a6db/compose.release.yaml -o compose.yaml
 docker compose up -d --wait
 docker compose run --rm hello
 ```
