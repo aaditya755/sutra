@@ -4,6 +4,12 @@ An order comes in at 9 AM. A manager approves it at noon. Your API can answer im
 
 [Run the example](#run-the-example) · [Use your own service](#use-your-own-service) · [Feature guide](#feature-guide) · [Deploy changes](#deploy-changes) · [Test and troubleshoot](#test-and-troubleshoot)
 
+## Restart a real worker
+
+From a [current source checkout](https://github.com/debrajrout/sutra) with Docker Compose v2 and Python 3.10 or newer, run `python3 examples/orders/restart.py` (Windows: `py -3 examples/orders/restart.py`). Docker builds the example and starts a disposable stack using the published Linux amd64 server and database images.
+
+Check that both submissions return one run ID. The script kills the worker and sends approval while it is down. The restarted worker must complete that same run with `TRK-demo`. The script removes its separate project and database when done. For a closer look, follow the manual steps below.
+
 ## What runs where
 
 | Part | Job in this example | Where to look |

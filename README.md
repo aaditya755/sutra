@@ -14,9 +14,7 @@ An open-source, self-hosted workflow engine with retries, timers, signals, sched
 
 [Quickstart](#run-your-first-workflow) · [How it works](https://debrajrout.github.io/sutra/guides/how-sutra-works/) · [Tutorial](docs/guides/tutorial.md) · [Recipes](docs/guides/recipes.md) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](https://debrajrout.github.io/sutra/) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
-[![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
-
-**Mac and Windows** &middot; Independent trials on 14–15 December 2026 &middot; [See the evidence](benchmarks/results/2026-12-14-15/report.md)
+[Try the browser simulation](https://debrajrout.github.io/sutra/#what-happens-if-the-worker-stops) ? [Restart a real worker](#restart-a-real-worker) ? [Good first issues](https://github.com/debrajrout/sutra/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 </div>
 
@@ -54,6 +52,18 @@ Your Go application runs the workers. One Sutra binary serves the API and web co
 > [!NOTE]
 > **Public beta** · Keep the server and SDK on matching versions. Test replay, recovery and capacity with your workload before running critical jobs. Use a [highly available PostgreSQL](docs/guides/self-hosting.md#production-database) in production. [Compatibility policy](docs/guides/upgrades.md)
 
+## Restart a real worker
+
+From a checkout of the current main branch with Python 3.10+ and Docker Compose v2, run
+
+```sh
+python3 examples/orders/restart.py
+```
+
+Use `py -3` instead of `python3` on Windows. The first build downloads the Go toolchain image. The script submits the same order twice, kills the worker, approves the order while the worker is offline and restarts it. Look for the same run ID and `TRK-demo`. It removes its temporary Compose stack and database on exit. Shipping is simulated. Real external writes still need idempotency keys.
+
+[Follow the manual walkthrough](docs/guides/service-integration.md) to inspect each step yourself.
+
 ## When to use Sutra
 
 Use Sutra for Go processes that have several steps and must finish: order fulfillment, payments with refunds, customer onboarding, document processing or anything that waits for an approval.
@@ -68,10 +78,12 @@ Using another architecture? [Build from source](#build-from-source). Working off
 
 ### Quickstart with published images
 
-In an empty directory, download the [Compose file](compose.release.yaml). Review it before starting the stack. It pins all three images by digest.
+In an empty directory, download the [beta.5 Compose file](https://github.com/debrajrout/sutra/blob/dd111d6edab6ee3d16cb9198acddd3b4dc7cfc35/compose.release.yaml). Review it before starting the stack. It pins all three images by digest.
+
+The copy in the beta.5 source tag still refers to beta.4 images. In Windows PowerShell, use `curl.exe` in place of `curl`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/main/compose.release.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/debrajrout/sutra/dd111d6edab6ee3d16cb9198acddd3b4dc7cfc35/compose.release.yaml -o compose.yaml
 docker compose up -d --wait
 docker compose run --rm hello
 ```
@@ -188,6 +200,12 @@ flowchart LR
 Sutra targets Go teams operating a single cluster. It has no built-in cross-region replication. Temporal histories and workers require a migration plan. See [moving from Temporal](docs/guides/moving-from-temporal.md).
 
 ## Performance and recovery
+
+[![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
+
+**Mac and Windows** &middot; Independent trials on 14–15 December 2026 &middot; [See the evidence](benchmarks/results/2026-12-14-15/report.md)
+
+**Endurance limit.** In a separate [pre-beta.4 VM trial](https://github.com/debrajrout/sutra/blob/main/docs/testing/results/2026-12-22-vm-endurance-progress.md), the queue grew after 43.5 hours. The run stopped early with 48,905 unfinished workflows. The shorter trials below do not establish sustained throughput.
 
 Sutra completed **10,605,650 workflows across 1,161 phases** in independent Mac and Windows trials. The tests recorded at least **117,251,164 history events**. These totals span fresh databases and different configurations.
 

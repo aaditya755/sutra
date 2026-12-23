@@ -24,10 +24,10 @@ const needs = [
     <div class="wide">
       <h1 id="_top" data-page-title>{title}</h1>
       <div class="intro">
-        <p class="lead">Your Go functions do the work, and Sutra saves every step in PostgreSQL. When a worker dies, the next one carries on from the last saved step.</p>
+        <p class="lead">Stop a Go worker while an order waits for approval. Approve it while the worker is down, restart the worker and watch the order resume from PostgreSQL.</p>
         <div id="choose-a-path" class="actions">
           <a class="primary" href={`${base}/guides/getting-started/`}>Run it in five minutes</a>
-          <a href={`${base}/guides/how-sutra-works/`}>See how it works</a>
+          <a href={`${base}/guides/service-integration/#restart-a-real-worker`}>Restart a real worker</a>
         </div>
       </div>
       <p id="what-happens-if-the-worker-stops" class="try">Start a simulated order, then stop its worker to see which steps run again.</p>
