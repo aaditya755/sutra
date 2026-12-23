@@ -11,11 +11,13 @@ Sutra follows the common Go project layout (`cmd/`, `internal/`, public packages
 sutra/
 ├── README.md                 What Sutra is, and a 5-minute quick start
 ├── Makefile                  Every common command: make dev, make test, make e2e, make load
-├── go.mod                    One Go module: github.com/debrajrout/sutra
+├── go.mod                    The server module: github.com/debrajrout/sutra (see "Go modules" below)
+├── compose.yaml              Local stack, built from source
+├── compose.release.yaml      Local stack from published images
 ├── .env.example              Every setting, with its default value
 │
 ├── cmd/
-│   └── sutra/                The one binary: `sutra server`, `sutra migrate`, `sutra admin ...`
+│   └── sutra/                The one binary: `sutra server`, `sutra migrate`, `sutra verify-payloads`
 │
 ├── internal/                 Server code (private to this repo)
 │   ├── config/               Reads settings from env vars
@@ -38,10 +40,14 @@ sutra/
 │
 ├── migrations/               SQL schema changes, numbered: 0001_init.sql, 0002_...
 │
-├── sdk/                      Public Go SDK: import "github.com/debrajrout/sutra/sdk"
+├── sdk/                      Public Go SDK, its own module: import "github.com/debrajrout/sutra/sdk"
 │   ├── cmd/
 │   │   └── sutra-history/    Downloads replay histories to a folder (see the replay testing guide)
 │   └── sutratest/            Test kit for apps: in-memory engine with time skipping
+│
+├── mcp/                      Optional MCP server for editors, its own module
+│   └── cmd/
+│       └── sutra-mcp/        Offline Go examples and read-only diagnostics
 │
 ├── web/                      Sutra console (React).
 │
@@ -49,12 +55,20 @@ sutra/
 │
 ├── deploy/                   Docker, Helm and integration environments.
 │   ├── docker/               Dockerfile for local and test runs
-│   └── compose/              docker-compose files: local dev, e2e, load
+│   ├── compose/              docker-compose files: local dev, e2e, load
+│   ├── helm/                 The Helm chart
+│   └── prometheus/           Alert rules
 │
 ├── test/
 │   ├── e2e/                  End-to-end tests in Docker, including failure cases
 │   ├── load/                 Load generator and load scenarios
+│   ├── compare/temporal/     The same workflows on Temporal and Sutra, its own module
 │   └── testdata/             Shared test fixtures
+│
+├── benchmarks/               Benchmark scripts and results
+├── reports/                  Notes from performance and design investigations
+├── scripts/                  Checks and tools for the repository, such as check-docs.py
+├── docs-site/                The website built from docs/
 │
 └── docs/
     ├── README.md             Index of all docs (start here)
@@ -67,11 +81,25 @@ sutra/
     └── decisions/            Decision records (ADRs): why we chose X over Y
 ```
 
+## Go modules
+
+The repository holds four Go modules. `go test ./...` in one of them does not touch the others, so run the command for every module you changed.
+
+| Module | What it is | Run its tests |
+|---|---|---|
+| [`go.mod`](../../go.mod) | The server and the examples | `go test -race ./internal/...` |
+| [`sdk/go.mod`](../../sdk/go.mod) | The Go SDK | `go -C sdk test -race ./...` |
+| [`mcp/go.mod`](../../mcp/go.mod) | The MCP server | `go -C mcp test -race ./...` |
+| [`test/compare/temporal/go.mod`](../../test/compare/temporal/go.mod) | The Temporal comparison | `go -C test/compare/temporal test ./...` |
+
+`make test` covers the first two. The server and the comparison use the SDK from this checkout, so run their tests too when you change `sdk/`. `git ls-files '*go.mod'` lists every module.
+
 ## Where does new code go?
 
 | I'm adding... | Put it in |
 |---|---|
 | A new HTTP endpoint | handler in `internal/api/`, logic in `internal/engine/`, SQL in `internal/store/` |
+| A new MCP tool | `mcp/cmd/sutra-mcp/` |
 | A new SDK feature | `sdk/` (and a fake in `sdk/sutratest/`) |
 | A table or column | a new numbered file in `migrations/` (never edit an old one) |
 | A new background loop | its own package under `internal/` |
