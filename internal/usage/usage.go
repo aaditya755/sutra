@@ -38,13 +38,24 @@ func RunFlusher(ctx context.Context, db *store.DB, interval time.Duration, log *
 	}
 }
 
-// RunStorage measures per-namespace storage every interval (0 = never).
-// Only one replica measures at a time (advisory lock).
+// RunStorage measures per-namespace storage every interval (0 = never). The replicas
+// share one schedule: whichever asks first after the interval has passed does the work.
 func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *slog.Logger) {
 	if interval <= 0 {
-		supervisor.Idle(ctx) // switched off by SUTRA_STORAGE_INTERVAL=0
-		<-ctx.Done()
-		return
+		// Switched off by SUTRA_STORAGE_INTERVAL=0. Only old bookkeeping is cleaned up.
+		for {
+			fctx, cancel := context.WithTimeout(ctx, time.Minute)
+			if err := db.ForgetStorageTotals(fctx); err != nil && ctx.Err() == nil {
+				log.Warn("storage bookkeeping cleanup failed", "error", err)
+			}
+			cancel()
+			supervisor.Idle(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Hour):
+			}
+		}
 	}
 	supervisor.Idle(ctx) // waiting for the first measurement is not a stall
 	// First measurement shortly after start, so a fresh install shows numbers.
@@ -58,19 +69,20 @@ func RunStorage(ctx context.Context, db *store.DB, interval time.Duration, log *
 	for {
 		supervisor.Beat(ctx)
 		start := time.Now()
-		if err := db.MeasureStorage(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
+		wait, err := db.MeasureStorageIfDue(ctx, 20*time.Millisecond, interval)
+		if err != nil && ctx.Err() == nil {
 			log.Warn("storage measurement failed", "error", err)
 		} else if ctx.Err() == nil {
-			log.Debug("storage measured", "took", time.Since(start))
+			log.Debug("storage measurement checked", "took", time.Since(start), "next_check", wait)
 		}
 		checkOpenRunDrift(ctx, db, log)
-		// The next pass starts a full interval after this one ended, so a slow pass on a
-		// big database never runs back to back. Waiting (up to an hour) is not a stall.
+		// The next pass starts a full interval after the last one ended, so a slow pass on
+		// a big database never runs back to back. Waiting (up to an hour) is not a stall.
 		supervisor.Idle(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(max(wait, time.Second)):
 		}
 	}
 }

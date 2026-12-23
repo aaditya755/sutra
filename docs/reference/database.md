@@ -333,6 +333,19 @@ The latest storage measurement per namespace. Added by `0008_events_usage.sql`. 
 
 Each measurement replaces the row. Rows are deleted when the namespace is deleted.
 
+## Storage totals migration 0033 (beta.6)
+
+These tables let a [storage measurement](../concepts/usage.md#storage) read each finished run once. They are internal.
+
+| Table | Meaning |
+|---|---|
+| `closed_run_storage` | One row per namespace: the number, size and events of the finished runs measured so far, and the position (`closed_through`, `run_through`) reached |
+| `closed_run_deletions` | One row per finished run deleted since the last measurement, with its size. The next measurement subtracts it and removes the row |
+
+The trigger `runs_record_closed_delete` writes `closed_run_deletions` in the same transaction that deletes the run. The function `sutra_run_size(run_id)` calculates a run's size. The migration only adds objects. Creating the trigger blocks run writes for a moment.
+
+Servers on beta.5 can run at the same time during the upgrade. If you go back to beta.5, `closed_run_deletions` grows with every archived run until you upgrade again. With `SUTRA_STORAGE_INTERVAL=0`, a server clears both tables once nothing has been measured for 7 days.
+
 ## Changes to `runs`
 
 - `schedule_id` (text, optional): the schedule that started the run. Set only for scheduled runs.

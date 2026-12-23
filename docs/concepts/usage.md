@@ -103,20 +103,28 @@ Storage is measured by a background job, every `SUTRA_STORAGE_INTERVAL` (default
 - `retained_bytes` is the space used by closed runs that are still in Postgres. They leave Postgres when they are archived (see [Retention and archive](retention-and-archive.md)).
 - `events` is the number of history events for the namespace.
 
-The measurement reads up to 1,000 runs at a time in run ID order. It uses each run's ID to look up steps, signals and events. The next measurement starts a full `SUTRA_STORAGE_INTERVAL` after the previous one ends.
+The measurement reads up to 1,000 runs at a time. Between batches the server waits as long as the last batch took, with a minimum of 20 ms and a maximum of 500 ms. Runs that start or close during a measurement wait for the next one.
 
-**Changed in beta.4.** The server records the highest run ID at the start of each pass. Higher IDs wait for the next pass. This bounds the work as new runs arrive. Between batches the server waits as long as the last batch took, with a minimum of 20 ms and a maximum of 500 ms. Beta.3 always waits 20 ms. On a busy database the new pause gives workers more time between reads, but storage totals and storage-based limits may take longer to reflect recent writes.
+**Changed in beta.6.** Finished runs are read once.
+
+- **Finished runs:** each one is added to a saved total. Later measurements read only runs that finished since. When a run is archived, its size is subtracted. If a measurement is interrupted, the next one continues where it stopped.
+- **Open runs:** read every time, because they still change.
+- **One schedule for all servers:** a new measurement starts when the last one, by any server, is `SUTRA_STORAGE_INTERVAL` old. Restarting a server does not start an extra measurement.
+
+The first measurement after the upgrade reads all finished runs once to build the total. It took 8 minutes for 1.6 million runs on a slow disk. On a big database, upgrade when the database is not busy.
+
+Example: 1,000,000 finished runs and 600 new ones since the last hour. Beta.5 reads all 1,000,600 runs. Beta.6 reads about 600.
 
 **Storage over time.** Each measurement also adds to usage for the day:
-- `storage_active_byte_hours` and `storage_retained_byte_hours` are the storage over time. Each one is the average of the last measurement and this one, times the hours between them. If the gap is longer than 2 hours, it is capped at 2 hours.
+- `storage_active_byte_hours` and `storage_retained_byte_hours` are the storage over time. Each one is the average of the last measurement and this one, times the hours between them. A gap longer than two intervals counts as two intervals, and never less than 2 hours.
 - These are not actions. To get MB-hours, divide by 1,048,576 (1 MB). The Console Usage table shows them as MB-h.
 
 Example: 100 MB of open runs for 2 hours gives 200 MB-h of `storage_active_byte_hours`.
 
-**Large databases, up to beta.5.** Every measurement reads all runs still in Postgres, and each server keeps its own timer. Three servers with a `1h` interval measure about three times an hour. On a slow disk this can hold up workflows. Set `SUTRA_STORAGE_INTERVAL=24h` on every server. The effects are:
+**Large databases on beta.5 or earlier.** Every measurement reads all runs still in Postgres, and each server keeps its own timer. Three servers with a `1h` interval measure about three times an hour. On a slow disk this can hold up workflows. Set `SUTRA_STORAGE_INTERVAL=24h` on every server. The effects are:
 
 - storage numbers and storage limits update only when a measurement runs
-- storage over time is counted too low, because a gap counts as at most 2 hours
+- storage over time is counted too low, because beta.5 counts a gap as at most 2 hours
 
 `0` turns measurement off. Storage limits then keep using the last measured value.
 

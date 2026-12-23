@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed heavy database reads on large databases. The [storage measurement](concepts/usage.md#storage) now reads each finished run once instead of all history every time, and all servers share one schedule. Before this, three servers measured about three times per interval.
+- Storage over time now counts the full gap when `SUTRA_STORAGE_INTERVAL` is longer than 2 hours.
+
+Migration 0033 is additive. The first measurement after the upgrade reads all finished runs once.
+
 ## v0.1.0-beta.5 (2026-12-22)
 
 - Added the optional [Sutra MCP server](https://github.com/debrajrout/sutra/blob/main/mcp/README.md) for offline Go examples and read-only queue and workflow diagnostics in one namespace. Build it separately from source with Go or Docker.

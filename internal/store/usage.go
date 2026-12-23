@@ -2,11 +2,15 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/debrajrout/sutra/internal/supervisor"
 	"github.com/debrajrout/sutra/sdk/api"
@@ -114,86 +118,99 @@ func storagePause(minimum, elapsed time.Duration) time.Duration {
 	return max(minimum, min(elapsed, 500*time.Millisecond))
 }
 
+// storageSettle is how old a close must be before the run joins the saved total.
+// closed_at is the start time of the closing transaction, so a close can commit after
+// a later one. storageBound also waits for every older transaction to finish.
+var storageSettle = time.Minute
+
+const storageLock = 7233008
+
+// sizeTotals adds up run sizes.
+type sizeTotals struct{ runs, bytes, events int64 }
+
+func (a *sizeTotals) add(b sizeTotals) {
+	a.runs, a.bytes, a.events = a.runs+b.runs, a.bytes+b.bytes, a.events+b.events
+}
+
 // MeasureStorage refreshes namespace_storage for every namespace and adds storage
-// byte-hours to usage_daily. It walks all runs in chunks of storageChunk (by run_id),
-// reading each run's steps, signals and events through their run_id indexes, and
-// sleeps at least `pause` between chunks, so it never holds the database with one big query.
-// Only one replica measures at a time (advisory lock). Sizes are approximate: a run
-// that changes during the walk is counted as it was when its chunk was read.
+// byte-hours to usage_daily. Open runs are read every time. Each closed run is read once
+// and then kept in a running total (closed_run_storage, migration 0033), so the work
+// follows new runs, not the whole history. The total is saved after every chunk: a pass
+// that is interrupted continues where it stopped.
+//
+// It reads chunks of storageChunk runs and sleeps at least `pause` between them, so it
+// never holds the database with one big query. Only one replica measures at a time
+// (advisory lock). Sizes are approximate: a run that changes during the pass is counted
+// as it was when its chunk was read.
 func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
+	_, err := db.MeasureStorageIfDue(ctx, pause, 0)
+	return err
+}
+
+// MeasureStorageIfDue measures when the last measurement, by any replica, is at least
+// interval old. It returns how long to wait before asking again.
+func (db *DB) MeasureStorageIfDue(ctx context.Context, pause, interval time.Duration) (time.Duration, error) {
+	retry := min(interval, 5*time.Minute)
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
-		return err
+		return retry, err
 	}
 	defer conn.Release()
 	var got bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(7233008)`).Scan(&got); err != nil || !got {
-		return err // another replica is measuring
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, storageLock).Scan(&got); err != nil || !got {
+		return retry, err // another replica is measuring
 	}
-	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(7233008)`) //nolint:errcheck
+	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, storageLock) //nolint:errcheck
 
-	type acc struct{ openRuns, closedRuns, active, retained, events int64 }
-	totals := map[string]*acc{}
-	// Bound the walk even if new UUIDs arrive faster than we read.
-	var after, through uuid.UUID
-	if err := conn.QueryRow(ctx, `SELECT coalesce((SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1), $1::uuid)`, uuid.Nil).Scan(&through); err != nil {
+	if interval > 0 {
+		var age *float64
+		if err := conn.QueryRow(ctx, `SELECT extract(epoch FROM now() - max(s.measured_at))::float8 FROM namespace_storage s
+			JOIN namespaces n ON n.id = s.namespace_id WHERE n.deleting_at IS NULL AND n.deleted_at IS NULL`).Scan(&age); err != nil {
+			return retry, err
+		}
+		if age != nil {
+			// An age below zero means the database clock moved back: never wait longer than one interval.
+			if left := interval - time.Duration(max(*age, 0)*float64(time.Second)); left > 0 {
+				return left, nil
+			}
+		}
+	}
+	if err := db.measureStorage(ctx, conn, pause, interval); err != nil {
+		return retry, err
+	}
+	return interval, nil
+}
+
+func (db *DB) measureStorage(ctx context.Context, conn *pgxpool.Conn, pause, interval time.Duration) error {
+	rows, err := conn.Query(ctx, `SELECT name FROM namespaces WHERE deleting_at IS NULL AND deleted_at IS NULL ORDER BY name`)
+	if err != nil {
 		return err
 	}
-	for after != through {
-		started := time.Now()
-		rows, err := conn.Query(ctx, `SELECT r.run_id, r.ns, r.closed_at IS NULL,
-				coalesce(octet_length(r.input), 0) + coalesce(octet_length(r.result), 0) + coalesce(octet_length(r.state), 0)
-					+ coalesce(pg_column_size(r.error), 0) + coalesce(pg_column_size(r.task_error), 0) + 200
-				+ coalesce((SELECT sum(coalesce(octet_length(s.input), 0) + coalesce(octet_length(s.output), 0)
-					+ coalesce(octet_length(s.heartbeat), 0) + coalesce(pg_column_size(s.error), 0)
-					+ coalesce(pg_column_size(s.options), 0) + 100) FROM steps s WHERE s.run_id = r.run_id), 0)
-				+ coalesce((SELECT sum(coalesce(octet_length(g.payload), 0) + 60) FROM signals g WHERE g.run_id = r.run_id), 0)
-				+ coalesce(e.bytes, 0),
-				coalesce(e.n, 0)
-			FROM (SELECT * FROM runs WHERE run_id > $1 AND run_id <= $3 ORDER BY run_id LIMIT $2) r
-			LEFT JOIN LATERAL (SELECT count(*) AS n, sum(coalesce(pg_column_size(details), 0) + 60) AS bytes
-				FROM run_events ev WHERE ev.run_id = r.run_id) e ON true
-			ORDER BY r.run_id`, after, storageChunk, through)
-		if err != nil {
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	// Runs started or closed after this point wait for the next pass, so new work
+	// cannot keep the pass going.
+	var through uuid.UUID
+	var bound, end time.Time
+	if err := conn.QueryRow(ctx, `SELECT coalesce((SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1), $1::uuid),
+		least(clock_timestamp() - $2::bigint * interval '1 microsecond', (SELECT min(xact_start) FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend')),
+		clock_timestamp()`, uuid.Nil, storageSettle.Microseconds()).Scan(&through, &bound, &end); err != nil {
+		return err
+	}
+	type total struct{ open, closed sizeTotals }
+	totals := make(map[string]total, len(names))
+	for _, ns := range names {
+		var t total
+		if t.open, err = measureOpenRuns(ctx, conn, ns, through, pause); err != nil {
 			return err
 		}
-		n := 0
-		for rows.Next() {
-			var ns string
-			var open bool
-			var bytes, events int64
-			if err := rows.Scan(&after, &ns, &open, &bytes, &events); err != nil {
-				rows.Close()
-				return err
-			}
-			a := totals[ns]
-			if a == nil {
-				a = &acc{}
-				totals[ns] = a
-			}
-			if open {
-				a.openRuns++
-				a.active += bytes
-			} else {
-				a.closedRuns++
-				a.retained += bytes
-			}
-			a.events += events
-			n++
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		if t.closed, err = measureClosedRuns(ctx, conn, ns, bound, end, pause); err != nil {
 			return err
 		}
-		supervisor.Beat(ctx) // the storage loop is making progress through a long pass
-		if n < storageChunk || after == through {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(storagePause(pause, time.Since(started))):
-		}
+		totals[ns] = t
 	}
 
 	// Keep the advisory lock through commit without waiting for a second pool slot.
@@ -225,29 +242,168 @@ func (db *DB) MeasureStorage(ctx context.Context, pause time.Duration) error {
 			return err
 		}
 		for ns, p := range prevs {
-			a := totals[ns]
-			if a == nil {
-				a = &acc{}
+			a, ok := totals[ns]
+			if !ok {
+				continue // created during this pass
 			}
 			if _, err := t.tx.Exec(ctx, `INSERT INTO namespace_storage (ns, measured_at, open_runs, closed_runs, active_bytes, retained_bytes, events, namespace_id)
 				VALUES ($1, now(), $2, $3, $4, $5, $6, $7)
 				ON CONFLICT (ns) DO UPDATE SET measured_at = EXCLUDED.measured_at, open_runs = EXCLUDED.open_runs,
 					closed_runs = EXCLUDED.closed_runs, active_bytes = EXCLUDED.active_bytes,
 					retained_bytes = EXCLUDED.retained_bytes, events = EXCLUDED.events`,
-				ns, a.openRuns, a.closedRuns, a.active, a.retained, a.events, p.id); err != nil {
+				ns, a.open.runs, a.closed.runs, a.open.bytes, a.closed.bytes, a.open.events+a.closed.events, p.id); err != nil {
 				return err
 			}
 			// Storage over time: the average of the last and this measurement, times the
-			// hours between them. A gap over 2 hours (server down) counts as 2 hours.
+			// hours between them. A longer gap (servers down) counts as two intervals.
 			if p.at != nil {
-				hours := min(p.now.Sub(*p.at).Hours(), 2)
+				hours := min(p.now.Sub(*p.at).Hours(), max(2, 2*interval.Hours()))
 				if hours > 0 {
-					t.Count(ns, api.UsageStorageActiveByteHours, int64(float64(p.active+a.active)/2*hours))
-					t.Count(ns, api.UsageStorageRetainedByteHours, int64(float64(p.retained+a.retained)/2*hours))
+					t.Count(ns, api.UsageStorageActiveByteHours, int64(float64(p.active+a.open.bytes)/2*hours))
+					t.Count(ns, api.UsageStorageRetainedByteHours, int64(float64(p.retained+a.closed.bytes)/2*hours))
 				}
 			}
 		}
 		return nil
+	})
+}
+
+// storageRest pauses between chunks and reports progress to the supervisor.
+func storageRest(ctx context.Context, pause time.Duration, started time.Time) error {
+	supervisor.Beat(ctx)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(storagePause(pause, time.Since(started))):
+		return nil
+	}
+}
+
+// measureOpenRuns reads the open runs of a namespace through the partial index
+// runs_open_workflow_id, where a workflow ID appears at most once.
+func measureOpenRuns(ctx context.Context, conn *pgxpool.Conn, ns string, through uuid.UUID, pause time.Duration) (sizeTotals, error) {
+	var sum sizeTotals
+	after := ""
+	for {
+		started := time.Now()
+		var part sizeTotals
+		var last *string
+		var scanned int64
+		if err := conn.QueryRow(ctx, `WITH c AS MATERIALIZED (
+				SELECT run_id, workflow_id FROM runs WHERE ns = $1 AND status IN ('RUNNING', 'QUEUED') AND workflow_id > $2
+				ORDER BY workflow_id LIMIT $4)
+			SELECT count(*), (SELECT workflow_id FROM c ORDER BY workflow_id DESC LIMIT 1),
+				count(*) FILTER (WHERE c.run_id <= $3), coalesce(sum(z.bytes), 0)::bigint, coalesce(sum(z.events), 0)::bigint
+			FROM c LEFT JOIN LATERAL sutra_run_size(c.run_id) z ON c.run_id <= $3`, ns, after, through, storageChunk).
+			Scan(&scanned, &last, &part.runs, &part.bytes, &part.events); err != nil {
+			return sum, err
+		}
+		sum.add(part)
+		if scanned < storageChunk {
+			return sum, nil
+		}
+		after = *last
+		if err := storageRest(ctx, pause, started); err != nil {
+			return sum, err
+		}
+	}
+}
+
+// measureClosedRuns brings the namespace's saved total up to bound and returns it plus
+// the runs closed between bound and end, which are too recent to save.
+func measureClosedRuns(ctx context.Context, conn *pgxpool.Conn, ns string, bound, end time.Time, pause time.Duration) (sizeTotals, error) {
+	var sum sizeTotals
+	var at pgtype.Timestamptz // starts at -infinity
+	var id uuid.UUID
+	if _, err := conn.Exec(ctx, `INSERT INTO closed_run_storage (ns) VALUES ($1) ON CONFLICT DO NOTHING`, ns); err != nil {
+		return sum, err
+	}
+	if err := conn.QueryRow(ctx, `SELECT closed_through, run_through FROM closed_run_storage WHERE ns = $1`, ns).Scan(&at, &id); err != nil {
+		return sum, err
+	}
+	for {
+		started := time.Now()
+		var n int64
+		// One statement, so one snapshot: a deleted run is either still visible here (it is
+		// counted, and subtracted next time) or its deletion record is (then it is subtracted
+		// only if an earlier chunk counted it).
+		err := conn.QueryRow(ctx, `WITH c AS MATERIALIZED (
+				SELECT closed_at, run_id FROM runs WHERE ns = $1 AND closed_at IS NOT NULL
+					AND (closed_at, run_id) > ($2, $3) AND closed_at < $4 ORDER BY closed_at, run_id LIMIT $5
+			), added AS (
+				SELECT count(*) AS n, coalesce(sum(z.bytes), 0) AS bytes, coalesce(sum(z.events), 0) AS events
+				FROM c CROSS JOIN LATERAL sutra_run_size(c.run_id) z
+			), gone AS (
+				DELETE FROM closed_run_deletions WHERE ns = $1 RETURNING closed_at, run_id, bytes, events
+			), removed AS (
+				SELECT count(*) AS n, coalesce(sum(bytes), 0) AS bytes, coalesce(sum(events), 0) AS events
+				FROM gone WHERE (closed_at, run_id) <= ($2, $3)
+			), last AS (SELECT closed_at, run_id FROM c ORDER BY closed_at DESC, run_id DESC LIMIT 1)
+			UPDATE closed_run_storage s SET
+				closed_through = coalesce((SELECT closed_at FROM last), s.closed_through),
+				run_through = coalesce((SELECT run_id FROM last), s.run_through),
+				runs = greatest(s.runs + added.n - removed.n, 0),
+				bytes = greatest(s.bytes + added.bytes - removed.bytes, 0),
+				events = greatest(s.events + added.events - removed.events, 0),
+				updated_at = now()
+			FROM added, removed WHERE s.ns = $1 AND s.closed_through = $2 AND s.run_through = $3
+			RETURNING added.n, s.closed_through, s.run_through, s.runs, s.bytes, s.events`, ns, at, id, bound, storageChunk).
+			Scan(&n, &at, &id, &sum.runs, &sum.bytes, &sum.events)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sum, fmt.Errorf("storage total of namespace %q changed during measurement", ns)
+		}
+		if err != nil {
+			return sum, err
+		}
+		if n < storageChunk {
+			break
+		}
+		if err := storageRest(ctx, pause, started); err != nil {
+			return sum, err
+		}
+	}
+	// The recent runs, read again next time. Usually about one minute of closes.
+	for {
+		started := time.Now()
+		var part sizeTotals
+		var lastAt *time.Time
+		var lastID *uuid.UUID
+		if err := conn.QueryRow(ctx, `WITH c AS MATERIALIZED (
+				SELECT closed_at, run_id FROM runs WHERE ns = $1 AND closed_at IS NOT NULL
+					AND (closed_at, run_id) > ($2, $3) AND closed_at <= $4 ORDER BY closed_at, run_id LIMIT $5)
+			SELECT count(*), coalesce(sum(z.bytes), 0)::bigint, coalesce(sum(z.events), 0)::bigint,
+				(SELECT closed_at FROM c ORDER BY closed_at DESC, run_id DESC LIMIT 1),
+				(SELECT run_id FROM c ORDER BY closed_at DESC, run_id DESC LIMIT 1)
+			FROM c CROSS JOIN LATERAL sutra_run_size(c.run_id) z`, ns, at, id, end, storageChunk).
+			Scan(&part.runs, &part.bytes, &part.events, &lastAt, &lastID); err != nil {
+			return sum, err
+		}
+		sum.add(part)
+		if part.runs < storageChunk {
+			return sum, nil
+		}
+		at, id = pgtype.Timestamptz{Time: *lastAt, Valid: true}, *lastID
+		if err := storageRest(ctx, pause, started); err != nil {
+			return sum, err
+		}
+	}
+}
+
+// ForgetStorageTotals clears the saved totals and deletion records once no server has
+// measured for a week. Without it the records would grow forever when measurement is
+// switched off. The next measurement then starts from the beginning.
+func (db *DB) ForgetStorageTotals(ctx context.Context) error {
+	return db.InTx(ctx, func(t *Tx) error {
+		var ok bool
+		if err := t.tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)
+			AND NOT EXISTS (SELECT 1 FROM closed_run_storage WHERE updated_at > now() - interval '7 days')`, storageLock).Scan(&ok); err != nil || !ok {
+			return err
+		}
+		if _, err := t.tx.Exec(ctx, `DELETE FROM closed_run_storage`); err != nil {
+			return err
+		}
+		_, err := t.tx.Exec(ctx, `DELETE FROM closed_run_deletions`)
+		return err
 	})
 }
 
