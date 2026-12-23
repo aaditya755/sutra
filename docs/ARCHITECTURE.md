@@ -78,7 +78,7 @@ Sutra uses a **step journal**. It is simpler than Temporal's event-history repla
 Workflow code                   Journal (steps)                  What happens
 -------------                   ---------------                  ------------
 a := Run("load")          → seq1 local  "load"    done ✓        replay: returns saved value
-r := Activity("RcReverse")→ seq2 activity         done ✓        replay: returns saved value
+r := Activity("CheckExport")→ seq2 activity         done ✓        replay: returns saved value
 Sleep(3 days)             → seq3 timer            waiting ⏳     worker suspends, frees memory
                                                                   ... 3 days later timer fires,
                                                                   server queues a workflow task
@@ -139,12 +139,12 @@ SCHEDULED ──poll──▶ RUNNING ──complete──▶ COMPLETED ──�
 
 ### 4.4 Signals
 - `SignalWorkflow(workflow_id, name, payload)` stores the signal in the run's **mailbox** (table `signals`) and queues a workflow task, in one transaction.
-- The workflow reads signals with `ctx.SignalChannel("pause_batch").Receive()`. When a signal is consumed, its id is saved in the journal at that seq, so replay always sees the same signals in the same order.
+- The workflow reads signals with `ctx.SignalChannel("pause").Receive()`. When a signal is consumed, its id is saved in the journal at that seq, so replay always sees the same signals in the same order.
 - Signals are never lost, delivered in order per run, and consumed **exactly once**.
 - `SignalWithStart` starts the workflow if it isn't running, then signals it, atomically.
 
 ### 4.5 Selector (wait for the first of many)
-`ctx.Select(activityFuture, timerFuture, pauseChan, stopChan)` returns whichever is ready first. Replay is deterministic because the winner is saved in the journal. This is how ImportFile races ProcessBatch against pause / stop / TPM signals.
+`ctx.Select(activityFuture, timerFuture, pauseChan, stopChan)` returns whichever is ready first. Replay is deterministic because the winner is saved in the journal. For example, a file import can keep working while it listens for a pause or stop signal.
 
 ### 4.6 Child workflows
 - `ctx.ExecuteChild(opts, "SendReceipt", input)` returns a future. The child has its own ID, queue and tags.
@@ -157,7 +157,7 @@ SCHEDULED ──poll──▶ RUNNING ──complete──▶ COMPLETED ──�
 - **Continue-as-new:** closes the run and starts a fresh run with the same workflow ID and a new input, so very long loops keep a small journal.
 
 ### 4.8 Query (live state)
-Instead of calling into running code, a workflow publishes its state with `ctx.SetState(v)`. It is saved with each workflow task. `GetWorkflow` returns it. This works even when no worker is up. (Replaces `get_state`.)
+Instead of calling into running code, a workflow publishes its state with `ctx.SetState(v)`. It is saved with each workflow task. `GetWorkflow` returns it. This works even when no worker is up.
 
 ---
 
@@ -168,17 +168,16 @@ These features are built in:
 ### 5.1 Concurrency groups (limit + waiting line)
 ```go
 client.StartWorkflow(ctx, sutra.StartOptions{
-    ID: batchPID, Queue: "batch", ConcurrencyKey: "csv-batches",
+    ID: "import-42", Queue: "imports", ConcurrencyKey: "csv-imports",
 }, "ImportFile", input)
-// limit set once per namespace:  sutra concurrency set csv-batches --limit 5
+// limit set once per namespace:  sutra concurrency set csv-imports --limit 5
 ```
 - If the group is full, the run is created as **QUEUED** (in order of priority, then age).
 - When a run in the group closes, the server **promotes the next one in the same transaction**. No race, no lost slot, no "start next" activity.
-- Replaces `CheckLimit` + `StartNext`.
 
 ### 5.2 Queue limits
 Per queue, optional: **max running tasks** across all workers, and **max dispatch rate** (tasks/sec). Per worker: `MaxConcurrentActivities`, `MaxConcurrentWorkflowTasks`.
-Fine-grained per-call TPM (e.g. one batch's provider speed) stays inside the activity, as today, with an SDK helper `sutra.RateLimiter` whose speed can be changed by a signal without restarting the activity.
+Limits on single calls, such as requests per minute to one provider, stay inside the activity, with an SDK helper `sutra.RateLimiter` whose speed can be changed by a signal without restarting the activity.
 
 ### 5.3 Tags without registration
 Tags (search attributes) are a JSON column with a GIN index. No need to register them first, no "Text vs Keyword" mistakes that can't be undone. `ctx.SetTags(map)` updates them. `ListWorkflows` filters by type, status, time and tags.
@@ -303,12 +302,12 @@ Kept close to Temporal's SDK so moving code is mostly renaming.
 
 ```go
 // workflow
-func ExportReport(ctx sutra.Context, in PipelineInput) (Result, error) {
-    if _, err := sutra.ExecuteActivity[StartOut](ctx, StartPipe, in, startOpts).Get(ctx); err != nil {
+func ExportReport(ctx sutra.Context, in ExportInput) (Result, error) {
+    if _, err := sutra.ExecuteActivity[StartOut](ctx, StartExport, in, startOpts).Get(ctx); err != nil {
         return Result{}, err
     }
     for attempt := 1; attempt <= in.MaxAttempts; attempt++ {
-        out, err := sutra.ExecuteActivity[RcOut](ctx, RcReverse, in, rcOpts).Get(ctx)
+        out, err := sutra.ExecuteActivity[CheckOut](ctx, CheckExport, in, checkOpts).Get(ctx)
         if err == nil && !out.Retryable { break }
         sutra.Sleep(ctx, in.RetryInterval)          // durable: may be 3 days
     }
@@ -316,9 +315,9 @@ func ExportReport(ctx sutra.Context, in PipelineInput) (Result, error) {
 }
 
 // worker
-w := sutra.NewWorker(client, "pipeline", sutra.WorkerOptions{MaxConcurrentActivities: 200})
-w.RegisterWorkflow(PipelineWorkflow)
-w.RegisterActivity(StartPipe, RcReverse, RcAdvance, FinishPipe)
+w := sutra.NewWorker(client, "exports", sutra.WorkerOptions{MaxConcurrentActivities: 200})
+w.RegisterWorkflow(ExportReport)
+w.RegisterActivity(StartExport, CheckExport, FinishExport)
 w.Run(sutra.InterruptCh())                          // graceful stop + lease release
 ```
 

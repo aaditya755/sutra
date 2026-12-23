@@ -10,7 +10,6 @@ Sutra follows the common Go project layout (`cmd/`, `internal/`, public packages
 ```
 sutra/
 ├── README.md                 What Sutra is, and a 5-minute quick start
-├── CLAUDE.md                 Rules for working in this repo (docs, tests, layout)
 ├── Makefile                  Every common command: make dev, make test, make e2e, make load
 ├── go.mod                    One Go module: github.com/debrajrout/sutra
 ├── .env.example              Every setting, with its default value
@@ -44,7 +43,7 @@ sutra/
 │   │   └── sutra-history/    Downloads replay histories to a folder (see the replay testing guide)
 │   └── sutratest/            Test kit for apps: in-memory engine with time skipping
 │
-├── web/                      Sutra console (React). Same stack and layout as other-console.
+├── web/                      Sutra console (React).
 │
 ├── examples/                 Small runnable workflows that show each feature
 │

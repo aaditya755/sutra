@@ -12,18 +12,18 @@ These are two ways to slow work down on purpose:
 Set the limit for a group key:
 
 ```go
-err := c.SetConcurrencyLimit(ctx, "batch:acme", 40)
+err := c.SetConcurrencyLimit(ctx, "import:acme", 40)
 ```
 
 Start runs in the group. Give each run a `ConcurrencyKey`, and an optional `Priority` (higher starts first):
 
 ```go
 run, err := c.StartWorkflow(ctx, sutra.StartOptions{
-    ID:             "batch-1001",
-    Queue:          "batches",
-    ConcurrencyKey: "batch:acme",
+    ID:             "import-1001",
+    Queue:          "imports",
+    ConcurrencyKey: "import:acme",
     Priority:       10,
-}, "BatchWorkflow", in)
+}, "ImportFile", in)
 ```
 
 Check the group:

@@ -18,10 +18,10 @@ import (
 
 func ParentWorkflow(ctx sutra.Context, in ParentIn) (string, error) {
     opts := sutra.ChildOptions{
-        ID:                "webhook-" + in.GroupID, // the child's own workflow ID
+        ID:                "receipt-" + in.OrderID, // the child's own workflow ID
         ParentClosePolicy: api.ParentCloseRequestCancel,
     }
-    out, err := sutra.ExecuteChildWorkflow[string](ctx, opts, "SendReceipt", in.Child).Get(ctx)
+    out, err := sutra.ExecuteChildWorkflow[string](ctx, opts, "SendReceipt", in.Receipt).Get(ctx)
     if err != nil {
         return "", err
     }

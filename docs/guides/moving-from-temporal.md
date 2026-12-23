@@ -62,6 +62,22 @@ This page is for teams that know the Temporal Go SDK. It maps each call to its S
 | `activity.GetHeartbeatDetails(ctx, &out)` | `sutra.HeartbeatDetails(ctx, &out)` | |
 | `activity.GetInfo(ctx)` | `sutra.GetActivityInfo(ctx)` | Has `IdempotencyKey`. Same for every attempt. |
 
+## Plan the move
+
+Temporal histories cannot be imported, so run both for a while.
+
+1. Start with your simplest workflow. Send new runs to Sutra behind a flag you can turn off.
+2. Let runs that are already on Temporal finish there.
+3. Move the next workflow once the first has survived a deploy and a worker restart.
+
+### Check before you move
+
+- **Workflow IDs.** The code that sends a signal must use the same ID as the code that started the run. Compare both sides, including the prefixes on child workflow IDs.
+- **Local activities.** Use `sutra.Run` for short, safe work. Use a normal activity for anything that calls another service.
+- **Errors used as timers.** If an activity fails on purpose so that it is retried later, a loop with `sutra.Sleep` is easier to read.
+- **Limits in your own code.** If you count running workflows before starting another, a [concurrency group](../concepts/concurrency-and-queue-limits.md) can do that for you.
+- **Old version markers.** New runs on Sutra have no earlier history, so you can leave old `GetVersion` branches behind.
+
 ## See also
 
 - [Writing workflows](writing-workflows.md)
