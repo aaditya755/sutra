@@ -94,6 +94,60 @@ func TestSummaryAllowlist(t *testing.T) {
 	}
 }
 
+func TestInspectTruncation(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		blockers, pending         int
+		wantBlockers, wantPending int
+		truncated                 bool
+	}{
+		{"both at the limit", 50, 50, 50, 50, false},
+		{"both over the limit", 51, 51, 50, 50, true},
+		{"only blockers over", 51, 2, 50, 2, true},
+		{"only pending over", 2, 51, 2, 50, true},
+		{"both short", 1, 1, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blockers := make([]string, tc.blockers)
+			for i := range blockers {
+				blockers[i] = fmt.Sprintf(`{"kind":"activity","seq":%d,"name":"PRIVATE","detail":"PRIVATE"}`, i+1)
+			}
+			pending := make([]string, tc.pending)
+			for i := range pending {
+				pending[i] = fmt.Sprintf(`{"seq":%d,"name":"Charge","heartbeat_details":"PRIVATE","worker":"PRIVATE","last_failure":{"message":"PRIVATE"}}`, i+1)
+			}
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"run":{"workflow_id":"order-1","run_id":"r","status":"RUNNING"},"blockers":[%s],"pending_activities":[%s]}`,
+					strings.Join(blockers, ","), strings.Join(pending, ","))
+			})
+			out, err := c.inspect(t.Context(), workflowQuery{WorkflowID: "order-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Blockers) != tc.wantBlockers || len(out.Pending) != tc.wantPending || out.Truncated != tc.truncated {
+				t.Fatalf("got %d blockers, %d pending, truncated %v", len(out.Blockers), len(out.Pending), out.Truncated)
+			}
+			for i, b := range out.Blockers {
+				if b.Seq != i+1 {
+					t.Fatalf("blocker %d has seq %d", i, b.Seq)
+				}
+			}
+			for i, a := range out.Pending {
+				if a.Seq != i+1 {
+					t.Fatalf("pending activity %d has seq %d", i, a.Seq)
+				}
+			}
+			b, err := json.Marshal(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := string(b); strings.Contains(s, "PRIVATE") || !strings.Contains(s, fmt.Sprintf(`"truncated":%v`, tc.truncated)) {
+				t.Fatalf("unsafe or incomplete JSON: %s", s)
+			}
+		})
+	}
+}
+
 func TestInvalidInput(t *testing.T) {
 	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected data request") })
 	for _, s := range []string{"", ".", "..", "x/y", "x\\y", "a?b", "%2f", "%252e%252e", "x#y", "a\nb", strings.Repeat("x", 257)} {
