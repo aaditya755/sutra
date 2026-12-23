@@ -6,6 +6,10 @@
 
 **Durable workflows for Go, backed by PostgreSQL.**
 
+[![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
+
+**117M+ history events** &middot; Independent Mac and Windows trials, 14–15 December 2026 &middot; [Benchmark report](benchmarks/results/2026-12-14-15/report.md)
+
 An open-source, self-hosted workflow engine with retries, timers, signals, schedules and a web console.
 
 [![CI](https://github.com/debrajrout/sutra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debrajrout/sutra/actions/workflows/ci.yml)
@@ -14,7 +18,7 @@ An open-source, self-hosted workflow engine with retries, timers, signals, sched
 
 [Quickstart](#run-your-first-workflow) · [How it works](https://debrajrout.github.io/sutra/guides/how-sutra-works/) · [Tutorial](docs/guides/tutorial.md) · [Recipes](docs/guides/recipes.md) · [Integrate your service](docs/guides/service-integration.md) · [Documentation](https://debrajrout.github.io/sutra/) · [Go SDK](sdk/README.md) · [HTTP API](docs/reference/http-api.md) · [Releases](https://github.com/debrajrout/sutra/releases) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/debrajrout/sutra/discussions)
 
-[Try the browser simulation](https://debrajrout.github.io/sutra/#what-happens-if-the-worker-stops) ? [Restart a real worker](#restart-a-real-worker) ? [Good first issues](https://github.com/debrajrout/sutra/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+[Try the browser simulation](https://debrajrout.github.io/sutra/#what-happens-if-the-worker-stops) · [Restart a real worker](#restart-a-real-worker) · [Good first issues](https://github.com/debrajrout/sutra/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 
 </div>
 
@@ -200,10 +204,6 @@ flowchart LR
 Sutra targets Go teams operating a single cluster. It has no built-in cross-region replication. Temporal histories and workers require a migration plan. See [moving from Temporal](docs/guides/moving-from-temporal.md).
 
 ## Performance and recovery
-
-[![10,605,650 workflows completed across trials. All 36 Mac worker recovery drills passed and all 8,000 Windows restart workflows finished.](docs/benchmark-combined.svg)](#performance-and-recovery)
-
-**Mac and Windows** &middot; Independent trials on 14–15 December 2026 &middot; [See the evidence](benchmarks/results/2026-12-14-15/report.md)
 
 **Endurance limit.** In a separate [pre-beta.4 VM trial](https://github.com/debrajrout/sutra/blob/main/docs/testing/results/2026-12-22-vm-endurance-progress.md), the queue grew after 43.5 hours. The run stopped early with 48,905 unfinished workflows. The shorter trials below do not establish sustained throughput.
 
