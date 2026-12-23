@@ -111,3 +111,9 @@ python3 mcp/test/smoke.py
 The smoke test creates a fresh Compose project with a temporary database, starts two synthetic workflows and removes that project's volumes on exit. Pass the path to a native executable as the first argument to test it instead of the container.
 
 For an offline assistant evaluation use [the ten guide questions](test/evaluation.xml). Give the assistant only the question text and compare its answers with the reference values.
+
+## Registry preparation
+
+[server.json](server.json) describes a proposed OCI listing. Until the image is publicly available, use the local build above. The [registry](https://modelcontextprotocol.io/registry/package-types) checks the Docker image label against the manifest name. Keep the package tag, server version and manifest version together.
+
+Before submitting, verify the published image can be pulled without credentials, test the offline guide and both scoped roles, and review the image digest. The registry publisher requires an authenticated owner. Never include a real Sutra key in the manifest.

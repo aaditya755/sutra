@@ -49,6 +49,9 @@ jobs:
           go -C mcp build -o /tmp/sutra-mcp ./cmd/sutra-mcp
           python3 mcp/test/smoke.py /tmp/sutra-mcp
           docker build -t sutra-mcp:beta5 ./mcp
+          expected=$(jq -er '.name' mcp/server.json)
+          actual=$(docker image inspect sutra-mcp:beta5 --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}')
+          test "$expected" = "$actual"
           python3 mcp/test/smoke.py
       - run: make e2e
       - name: Verify access policy migration, audit rollback and deletion deadlines

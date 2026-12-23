@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.debrajrout/sutra",
+  "title": "Sutra",
+  "description": "Explore Go workflow examples offline or inspect Sutra queues and runs with a read-only key.",
+  "repository": {
+    "url": "https://github.com/debrajrout/sutra",
+    "source": "github"
+  },
+  "version": "0.1.0-beta.5",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/debrajrout/sutra-mcp:0.1.0-beta.5",
+      "transport": {"type": "stdio"},
+      "environmentVariables": [
+        {"name": "SUTRA_MCP_URL", "description": "Optional HTTPS origin. Omit all three settings for offline guides."},
+        {"name": "SUTRA_MCP_NAMESPACE", "description": "Exact Sutra namespace for live diagnostics."},
+        {"name": "SUTRA_MCP_API_KEY", "description": "Viewer or reader key scoped to that namespace.", "isSecret": true}
+      ]
+    }
+  ]
+}
