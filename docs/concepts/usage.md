@@ -113,7 +113,12 @@ The measurement reads up to 1,000 runs at a time in run ID order. It uses each r
 
 Example: 100 MB of open runs for 2 hours gives 200 MB-h of `storage_active_byte_hours`.
 
-On a big database each measurement still takes a while. Keep the interval long (hourly or more) when there is a lot of data.
+**Large databases, up to beta.5.** Every measurement reads all runs still in Postgres, and each server keeps its own timer. Three servers with a `1h` interval measure about three times an hour. On a slow disk this can hold up workflows. Set `SUTRA_STORAGE_INTERVAL=24h` on every server. The effects are:
+
+- storage numbers and storage limits update only when a measurement runs
+- storage over time is counted too low, because a gap counts as at most 2 hours
+
+`0` turns measurement off. Storage limits then keep using the last measured value.
 
 When a namespace is deleted, its usage and storage rows are deleted too. Counts still waiting in memory for a deleted namespace are dropped.
 

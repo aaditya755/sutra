@@ -71,7 +71,7 @@ These control the event history and usage counts. See [Event history](../concept
 | `SUTRA_HISTORY` | `on` | `on` writes the event history. `off` writes no events. Any other value stops the server. |
 | `SUTRA_HISTORY_MAX_ATTEMPT_EVENTS` | `50` | Per step, the first 50 failed attempts get an event. After that, only every 100th attempt does. `0` records every attempt (not recommended for retry-forever activities). |
 | `SUTRA_USAGE_FLUSH_INTERVAL` | `10s` | How often each server saves its usage counts to Postgres. A crash can lose at most this much of the counts. |
-| `SUTRA_STORAGE_INTERVAL` | `1h` | How often storage is measured per namespace. `0` turns measurement off. On big databases, keep this long. |
+| `SUTRA_STORAGE_INTERVAL` | `1h` | How often storage is measured per namespace. `0` turns measurement off. On a large database, use `24h` and read [Usage](../concepts/usage.md#storage) first. |
 
 Example: a busy namespace with long retries, and a database with a lot of data:
 
