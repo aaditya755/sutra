@@ -22,7 +22,11 @@ Authorization: Bearer sutra_0123456789abcdef0123456789abcdef01234567
 - Auth is on by default. `SUTRA_AUTH=off` turns it off for local dev only.
 - Read the full model in [Auth and namespaces](../concepts/auth-and-namespaces.md).
 
-The examples below leave out the `Authorization` header to keep them short. Add it to every call.
+The examples below read the key from `SUTRA_API_KEY`. For the local stack from [Getting started](../guides/getting-started.md), set it to the demo key:
+
+```sh
+export SUTRA_API_KEY=sutra_local_dev_admin_key  # Local demo only
+```
 
 ### Who can call which route
 
@@ -90,6 +94,52 @@ The SDK retries `5xx` and `429`, and network errors. It does not retry `4xx`, ex
 - Signal calls are safe to retry if you send the same `request_id`. The server stores the signal once.
 - Worker calls (complete, fail, heartbeat, release) are safe to repeat. The lease token protects them.
 
+## Walkthrough: run an order with curl
+
+This uses the `OrderWorkflow` from the [hello example](../../examples/hello/main.go), which charges an order, waits for an approval and ships it. Start [Sutra](../guides/getting-started.md#1-start-sutra) and set `SUTRA_API_KEY` as above.
+
+Start an order. No worker is running yet, so it waits.
+
+```bash
+curl -s -X POST http://localhost:7233/api/v1/namespaces/default/workflows \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"workflow_id":"curl-order-1","workflow_type":"OrderWorkflow","queue":"orders","input":{"id":"1","amount":499},"request_id":"start-1"}'
+```
+
+```json
+{"run_id":"01a2a307-91c0-7e77-af20-3a4f751dedc1","started":true}
+```
+
+Send the approval. It is stored until the workflow asks for it.
+
+```bash
+curl -s -X POST http://localhost:7233/api/v1/namespaces/default/workflows/curl-order-1/signals \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"approve","payload":"curl","request_id":"approve-1"}'
+```
+
+Run the example. Its worker runs your order beside its own, then stops.
+
+```sh
+docker compose run --rm hello
+```
+
+Check the status. `wait` holds the reply until the order is finished, for up to 10 seconds.
+
+```bash
+curl -s "http://localhost:7233/api/v1/namespaces/default/workflows/curl-order-1?wait=10s" \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
+The reply has `"status":"COMPLETED"` and `"result":"receipt-1-499 approved by curl, shipped TRK-1"`.
+
+Read the history. It lists the four saved steps: `Charge`, `approve`, the timer and `Ship`.
+
+```bash
+curl -s http://localhost:7233/api/v1/namespaces/default/workflows/curl-order-1/history \
+  -H "Authorization: Bearer $SUTRA_API_KEY"
+```
+
 ## Client routes
 
 ### 1. Start a workflow
@@ -116,7 +166,7 @@ Example:
 
 ```bash
 curl -s -X POST http://localhost:7233/api/v1/namespaces/default/workflows \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"workflow_id":"order-42","workflow_type":"OrderWorkflow","queue":"orders","input":{"id":"42","amount":499},"request_id":"req-42-1"}'
 ```
 
@@ -287,7 +337,7 @@ Request (`SignalRequest`):
 
 ```bash
 curl -s -X POST http://localhost:7233/api/v1/namespaces/default/workflows/order-42/signals \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"name":"approve","payload":"alice","request_id":"sig-1"}'
 ```
 
@@ -616,7 +666,7 @@ Create example:
 
 ```bash
 curl -s -X POST http://localhost:7233/api/v1/namespaces/billing/schedules \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"id":"daily-invoices",
        "spec":{"cron":"0 2 * * *","timezone":"Asia/Kolkata","jitter":"5m"},
        "overlap":"SKIP",
@@ -652,7 +702,7 @@ Fields you leave out keep their values. Any other field name gets `400`. A `max_
 
 ```bash
 curl -s -X PATCH http://localhost:7233/api/v1/namespaces/billing/queues/sync \
-  -H 'Content-Type: application/json' -d '{"paused": true}'
+  -H "Authorization: Bearer $SUTRA_API_KEY" -H 'Content-Type: application/json' -d '{"paused": true}'
 ```
 
 Response `200`: the queue's settings. The SDK has `PauseQueue` for the `paused` field only.
