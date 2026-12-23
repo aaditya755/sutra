@@ -5,7 +5,7 @@ import llmsTxt from 'starlight-llms-txt';
 import sidebar from './sidebar.mjs';
 
 const site = 'https://debrajrout.github.io';
-const image = `${site}/sutra/social-preview.png`;
+const image = `${site}/sutra/workflow-preview.png`;
 const meta = (attrs) => ({ tag: 'meta', attrs });
 
 export default defineConfig({

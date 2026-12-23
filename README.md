@@ -58,6 +58,8 @@ Your Go application runs the workers. One Sutra binary serves the API and web co
 
 ## Restart a real worker
 
+![Illustration of an order approved while its worker is down, then shipped on the same run](docs/worker-recovery.gif)
+
 From a checkout of the current main branch with Python 3.10+ and Docker Compose v2, run
 
 ```sh

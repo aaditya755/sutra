@@ -112,8 +112,14 @@ The smoke test creates a fresh Compose project with a temporary database, starts
 
 For an offline assistant evaluation use [the ten guide questions](test/evaluation.xml). Give the assistant only the question text and compare its answers with the reference values.
 
-## Registry preparation
+## Official MCP Registry
 
-[server.json](server.json) describes a proposed OCI listing. Until the image is publicly available, use the local build above. The [registry](https://modelcontextprotocol.io/registry/package-types) checks the Docker image label against the manifest name. Keep the package tag, server version and manifest version together.
+[Sutra is listed in the MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.debrajrout%2Fsutra/versions/latest). Use the published Linux amd64 image with this client configuration.
+
+```json
+{"mcpServers":{"sutra":{"command":"docker","args":["run","--rm","-i","ghcr.io/debrajrout/sutra-mcp:0.1.0-beta.5"]}}}
+```
+
+The [package manifest](server.json) declares optional credentials for live reads. The [registry](https://modelcontextprotocol.io/registry/package-types) checks the Docker image label against the manifest name. Keep the package tag, server version and manifest version together.
 
 Before submitting, verify the published image can be pulled without credentials, test the offline guide and both scoped roles, and review the image digest. The registry publisher requires an authenticated owner. Never include a real Sutra key in the manifest.

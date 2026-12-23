@@ -37,4 +37,4 @@ Put `<!-- demo: name -->` on its own line in a page. GitHub hides it, and the we
 | [astro.config.mjs](astro.config.mjs) | Site settings |
 | [src/components/Landing.astro](src/components/Landing.astro) | The home page. Its examples come from [the recipes](../docs/guides/recipes.md). |
 | [src/styles/theme.css](src/styles/theme.css) | Colors, type and demo styles |
-| [social-preview.html](social-preview.html) | Source of the share image |
+| [Render the share image and README animation](../scripts/render-recovery.py) | Run with Pillow and Segoe UI on Windows |
