@@ -81,6 +81,41 @@ func RemindCustomer(ctx sutra.Context, o Order) (string, error) {
 
 More: [timers](../concepts/timers.md).
 
+## Wait for a slow job in another service
+
+You ask a video service for an export. It says "started" and leaves you to check until it is finished. Ask once a minute, and give up after two hours.
+
+```go
+func ExportVideo(ctx sutra.Context, video string) (string, error) {
+	limited := opts
+	limited.RetryPolicy = &sutra.RetryPolicy{MaxAttempts: 5}
+	job, err := sutra.ExecuteActivity[string](ctx, "StartExport", video, limited).Get(ctx)
+	if err != nil {
+		return "", err
+	}
+	deadline := sutra.Now(ctx).Add(2 * time.Hour)
+	for sutra.Now(ctx).Before(deadline) {
+		if err := sutra.Sleep(ctx, time.Minute); err != nil {
+			return "", err // canceled while waiting
+		}
+		url, err := sutra.ExecuteActivity[string](ctx, "CheckExport", job, limited).Get(ctx)
+		if err != nil {
+			return "", err
+		}
+		if url != "" {
+			return url, nil
+		}
+	}
+	return "", sutra.NewError("ExportTimeout", "export %s did not finish in two hours", job)
+}
+```
+
+`CheckExport` returns an empty string while the job is still running, and an error only when something is wrong. Set `MaxAttempts` on it. Without it, a check that keeps failing is retried forever and the deadline is never looked at.
+
+A retry can call `StartExport` twice, so send the [idempotency key](../concepts/activities.md#idempotency) to the other service if it accepts one.
+
+More: [timers](../concepts/timers.md) and [activities and retries](../concepts/activities.md).
+
 ## Undo earlier steps when a later one fails
 
 Book a flight, then a hotel. If the hotel fails, cancel the flight. Some people call this a saga.
