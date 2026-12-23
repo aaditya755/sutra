@@ -39,6 +39,7 @@ jobs:
           docker compose up -d --wait
           docker compose run --rm hello | tee hello.txt
           grep 'shipped TRK-' hello.txt
+          go run ./examples/patterns
           docker compose down
         shell: bash
       - name: Test the optional MCP server against an isolated stack

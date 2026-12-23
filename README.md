@@ -159,6 +159,10 @@ Follow the [Go service integration guide](docs/guides/service-integration.md) to
 
 [Set up the optional MCP server](mcp/README.md) to get Go examples offline or inspect a queue from your editor. A scoped read-only key lets you ask questions like "Which orders are waiting to retry?" The server runs locally over stdio and cannot start or cancel workflows.
 
+## Try a workflow pattern
+
+[Run five Go examples](examples/patterns/) against a local server. Recover a lost payment receipt, retry a webhook, release inventory after a decline, review a draft or process CSV files in parallel. Each example checks its own result and uses local fixtures.
+
 ## Write a workflow
 
 Install the SDK in a Go 1.26 module.
