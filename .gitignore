@@ -33,3 +33,6 @@ docs-site/src/content/docs/
 docs-site/public/*.png
 docs-site/public/*.svg
 !docs-site/public/sutra-mark.svg
+
+# Python cache
+__pycache__/
