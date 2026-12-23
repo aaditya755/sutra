@@ -1,0 +1,77 @@
+name: Publish Sutra MCP
+on:
+  workflow_dispatch:
+    inputs:
+      upload_image:
+        description: Upload a new version before registering it
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  upload:
+    if: github.repository == 'debrajrout/sutra' && github.ref == 'refs/heads/main' && inputs.upload_image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify the local image
+        run: |
+          docker build -t sutra-mcp:local mcp
+          test "$(docker inspect sutra-mcp:local --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}')" = "$(jq -er .name mcp/server.json)"
+          docker save sutra-mcp:local -o /tmp/mcp.tar
+          docker run --rm -v /tmp/mcp.tar:/mcp.tar:ro aquasec/trivy:0.65.0 image --input /mcp.tar --severity HIGH,CRITICAL --exit-code 1
+      - name: Push only a new tag
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image=$(jq -er '.packages[0].identifier' mcp/server.json)
+          [[ "$image" =~ ^ghcr.io/debrajrout/sutra-mcp:[0-9a-z.-]+$ ]]
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "Tag already exists. Run with upload_image disabled."
+            exit 1
+          fi
+          docker tag sutra-mcp:local "$image"
+          docker push --platform linux/amd64 "$image"
+  register:
+    needs: upload
+    if: always() && github.repository == 'debrajrout/sutra' && github.ref == 'refs/heads/main' && (needs.upload.result == 'success' || !inputs.upload_image)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify anonymous pull and guide discovery
+        run: |
+          image=$(jq -er '.packages[0].identifier' server.json)
+          docker --config "$(mktemp -d)" pull "$image"
+          test "$(docker inspect "$image" --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}')" = "$(jq -er .name server.json)"
+          python3 - "$image" <<'PY'
+          import json, subprocess, sys
+          p = subprocess.Popen(["docker","run","--network","none","--rm","-i",sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+          for i,method,args in [(1,"initialize",dict(protocolVersion="2025-11-25",capabilities={},clientInfo=dict(name="verify",version="1"))),(0,"notifications/initialized",{}),(2,"tools/list",{})]:
+              msg = dict(jsonrpc="2.0",method=method,params=args)
+              if i: msg["id"]=i
+              print(json.dumps(msg),file=p.stdin,flush=True)
+              if i: result=json.loads(p.stdout.readline())["result"]
+          p.stdin.close()
+          assert p.wait(timeout=10)==0 and [t["name"] for t in result["tools"]]==["sutra_get_guide"]
+          PY
+      - name: Verify publisher and submit using GitHub OIDC
+        run: |
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo '19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  publisher.tar.gz' | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
