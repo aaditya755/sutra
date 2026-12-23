@@ -13,6 +13,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/check-docs.py
+      - run: python3 scripts/check-settings.py
       - run: docker compose -f compose.release.yaml --profile demo config -q
       - run: helm lint deploy/helm/sutra
   public-quickstart:

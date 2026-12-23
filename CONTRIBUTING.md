@@ -27,6 +27,7 @@ The root module uses a local replacement for the nested SDK. Run SDK checks from
 | --- | --- |
 | Documentation | `python3 scripts/check-docs.py` and exercise changed examples. Preview the [website](docs-site/README.md) and add new pages to it |
 | Worker or SDK | `go -C sdk test -race ./...` and replay affected histories |
+| Server settings | `python3 scripts/check-settings.py` compares the code with the [settings page](docs/reference/settings.md) |
 | Server | `go test -race ./internal/...` and the relevant integration cases |
 | Console | In web, run `npm ci`, `npm test` and `npm run build` |
 | Deployment | `docker compose config -q`, `helm lint deploy/helm/sutra` and render a release with `helm template beta deploy/helm/sutra` |
