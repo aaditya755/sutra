@@ -111,8 +111,8 @@ If you call the HTTP API yourself and you want safe retries, send the same `requ
 
 - A workflow that only waits for a signal uses no memory while it waits.
 - The request body is limited to about 10 MB (`SUTRA_PAYLOAD_MAX`). Keep payloads small, and send an ID if the data is large.
-- There is no API yet to list unread signals.
-- There is no signal-with-start yet. Start the run first, then signal it.
+- You can list every signal a run received, oldest first, with `GET .../workflows/{wid}/signals` (route 24 in the [HTTP API](../reference/http-api.md)).
+- If the workflow might not exist yet, use [signal-with-start](signal-with-start.md) to start the run and send the signal in one step.
 - A signal sent to a `QUEUED` run waits in the mailbox until the run starts.
 
 ## Send and start in one step
