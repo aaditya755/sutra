@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sutra · Reliability lab</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><header><nav><img src="/mark.svg" width="33" alt=""><strong>Sutra</strong><span>Reliability lab</span><a href="/samples.csv" download><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z M9 11h6m-6 4h6"/></svg>CSV</a><a class="download" href="/report.md" download><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Report</a></nav></header>
+<main><div id="alert" role="status">Reading test logs…</div>
+<div class="heading"><h1 id="title">Endurance test</h1><b id="status"></b><small id="stamp"></small></div>
+<div class="hero">
+<svg class="threads" aria-hidden="true" viewBox="0 0 700 165" preserveAspectRatio="none"></svg>
+<div><label>Completed workflows</label><div class="major"><strong id="completed">—</strong> <span id="target"></span></div></div><div class="schedule"><label id="endLabel">Scheduled end</label><strong id="end"></strong></div>
+<div class="progress"><div id="bar"></div></div><div id="time"></div><div id="percent"></div></div>
+<section id="totals"></section>
+<div class="heading"><h2><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Performance</h2><select aria-label="Chart range" id="range"><option value="3600">Last hour</option><option value="21600">Last 6 hours</option><option value="0" selected>Full run</option></select></div>
+<div id="plots"></div>
+<div class="heading"><h2>PostgreSQL</h2><small id="probe"></small></div>
+<section id="db"></section>
+<div class="heading"><h2>Fault timeline</h2><small>All times in India · IST</small></div>
+<section class="scroll"><table><thead><tr><th>Time</th><th>Service</th><th>Event</th><th>Observed time</th></tr></thead><tbody id="faults"></tbody></table></section>
+<p>Restart times include the planned 8-second pause. New work measures the first observed completion after the primary was stopped, including polling and execution.</p>
+<details><summary id="summary">Container samples</summary><table><thead><tr><th>Service</th><th>CPU, cores</th><th>Memory, MiB</th></tr></thead><tbody id="services"></tbody></table></details>
+<footer id="footer"></footer></main></body></html>

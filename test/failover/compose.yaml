@@ -1,0 +1,87 @@
+x-log: &log
+  driver: json-file
+  options: {max-size: "5m", max-file: "2"}
+x-db: &db
+  image: postgres:17-alpine
+  cpus: 2
+  mem_limit: 2g
+  shm_size: 256m
+  logging: *log
+  environment: {POSTGRES_DB: lab, POSTGRES_PASSWORD: "${DB_PASS:?}"}
+  command: [postgres, -c, max_connections=180, -c, shared_buffers=256MB, -c, wal_keep_size=256MB]
+  healthcheck:
+    test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, lab]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+x-app: &app
+  pull_policy: never
+  image: ${COMPOSE_PROJECT_NAME}:trial
+  logging: *log
+  cpus: 1
+  mem_limit: 640m
+x-server: &server
+  <<: *app
+  command: [/bin/sutra, server]
+  environment:
+    SUTRA_DATABASE_URL: "host=primary,standby port=5432 dbname=lab user=postgres password=${DB_PASS:?} sslmode=disable target_session_attrs=read-write connect_timeout=2"
+    SUTRA_BOOTSTRAP_ADMIN_KEY: "${LAB_KEY:?}"
+    SUTRA_LOG_LEVEL: warn
+    SUTRA_POLL_TIMEOUT: 8s
+    SUTRA_WORKFLOW_TASK_LEASE: 5s
+    SUTRA_STICKY_TIMEOUT: 2s
+  healthcheck:
+    test: [CMD, wget, -qO-, http://127.0.0.1:7233/readyz]
+    interval: 2s
+    timeout: 2s
+    retries: 20
+x-client: &client
+  SUTRA_URL: http://lb:7233
+  SUTRA_API_KEY: "${LAB_KEY:?}"
+  LEDGER_DB: "off"
+  QUEUE: trial
+services:
+  primary:
+    <<: *db
+    volumes: [first:/var/lib/postgresql/data]
+  standby:
+    <<: *db
+    volumes: [second:/var/lib/postgresql/data]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          chown postgres:postgres "$$PGDATA"
+          chmod 700 "$$PGDATA"
+          gosu postgres pg_basebackup -D "$$PGDATA" -X stream -R -d "host=primary user=postgres password=$$POSTGRES_PASSWORD application_name=replica"
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - sh
+  sutra-1: *server
+  sutra-2: *server
+  sutra-3: *server
+  lb:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    logging: *log
+    mem_limit: 128m
+    cpus: 0.5
+  worker-a:
+    <<: *app
+    command: [/bin/worker]
+    environment: {<<: *client, WORKER_NAME: alpha}
+  worker-b:
+    <<: *app
+    command: [/bin/worker]
+    environment: {<<: *client, WORKER_NAME: beta}
+  driver:
+    <<: *app
+    command: [/bin/traffic]
+    environment: {<<: *client, SECONDS_TO_RUN: "${DURATION:-1800}"}
+    volumes: ["./out:/out"]
+networks:
+  default: {internal: true}
+volumes:
+  first: {}
+  second: {}
