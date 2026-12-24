@@ -21,7 +21,7 @@ logs:            ## Follow server logs
 	$(COMPOSE) logs -f sutra-1 sutra-2
 
 test:            ## Unit tests
-	go test -race ./internal/...
+	go test -race ./internal/... ./cmd/sutra
 	cd sdk && go test -race ./...
 
 e2e:             ## End-to-end tests in Docker, including failure cases
