@@ -34,6 +34,19 @@ The root module uses a local replacement for the nested SDK. Run SDK checks from
 
 Use an isolated Docker environment for `make e2e`. It deliberately stops and restarts workers, servers and databases. Stop the quickstart first to free port 7233. With the integration stack healthy, run `go run ./test/load -scenario L1 -n 500`. See [testing](docs/testing/README.md) for additional workloads.
 
+## Test the MCP server
+
+The MCP server in [mcp](mcp/README.md) is a separate Go module. From the repository root, run its unit tests with the race detector and its static checks with:
+
+```sh
+go -C mcp test -race ./...
+go -C mcp vet ./...
+```
+
+The `-C mcp` flag runs each command inside the `mcp` directory, so there is no need to change directory first. No live credentials are needed for either command.
+
+For end-to-end coverage, run the [Docker smoke test](mcp/README.md#verify-locally). Beyond the unit tests, it starts the packaged server over stdio against a disposable Compose stack with a temporary database and two synthetic workflows, then checks the offline guides, the scoped viewer and reader tools, pagination, redaction of private inputs and keys, and rejection of wrong-namespace and unscoped keys. It removes the project's volumes when it finishes.
+
 ## Review checklist
 
 1. Reproduce the issue and include a regression case. Format changed Go files with gofmt.
