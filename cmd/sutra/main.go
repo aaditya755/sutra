@@ -5,6 +5,7 @@
 //	sutra verify-payloads [-ns NAME] [-json] [-concurrency N]
 //	                list stored payload references whose GCS object is missing (after a restore)
 //	sutra version
+//	sutra help | -h | --help
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -30,12 +32,22 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
+		usage(os.Stderr)
 		os.Exit(2)
 	}
-	if os.Args[1] == "version" {
+	switch os.Args[1] {
+	case "help", "-h", "--help":
+		usage(os.Stdout)
+		return
+	case "version":
 		fmt.Println(version)
 		return
+	case "server", "migrate", "verify-payloads":
+		// These commands need the server configuration below.
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
+		usage(os.Stderr)
+		os.Exit(2)
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -58,9 +70,6 @@ func main() {
 		if err == nil && missing {
 			os.Exit(1)
 		}
-	default:
-		usage()
-		os.Exit(2)
 	}
 	if err != nil {
 		log.Error("exit", "error", err)
@@ -85,8 +94,15 @@ func newLogger(level string) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sutra server | migrate | verify-payloads [-ns NAME] [-json] | version")
+func usage(w io.Writer) {
+	fmt.Fprintln(w, `usage: sutra <command> [options]
+
+commands:
+  server                                               Run the server (applies migrations first).
+  migrate                                              Apply database migrations and exit.
+  verify-payloads [-ns NAME] [-json] [-concurrency N]     Check for missing stored payload objects.
+  version                                              Print the Sutra version.
+  help | -h | --help                                    Show this help.`)
 }
 
 // verifyPayloads checks that every stored payload reference has its GCS object

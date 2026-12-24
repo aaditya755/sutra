@@ -206,3 +206,4 @@ With the example primary-pool value of 40 and the default namespace-lock pool of
 - `SUTRA_WORKFLOW_TASK_LEASE` and `SUTRA_SHUTDOWN_GRACE` are separate from the worker's `ShutdownGrace`. The worker's value controls when a worker gives up on its running activities. The server's value controls when the HTTP server stops.
 - If you change `SUTRA_POLL_TIMEOUT`, workers may see `204` after a different wait. This does not lose any work.
 - The server runs database migrations when it starts. You can also run them alone with `sutra migrate`.
+- Run `sutra --help` to list the binary's commands before configuring the server; help and `sutra version` require no settings.
