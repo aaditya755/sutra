@@ -43,7 +43,7 @@ sutra/
 ├── sdk/                      Public Go SDK, its own module: import "github.com/debrajrout/sutra/sdk"
 │   ├── cmd/
 │   │   └── sutra-history/    Downloads replay histories to a folder (see the replay testing guide)
-│   └── sutratest/            Test kit for apps: in-memory engine with time skipping
+│   └── sutratest/            Planned test kit for apps, empty today
 │
 ├── mcp/                      Optional MCP server for editors, its own module
 │   └── cmd/
@@ -87,12 +87,12 @@ The repository holds four Go modules. `go test ./...` in one of them does not to
 
 | Module | What it is | Run its tests |
 |---|---|---|
-| [`go.mod`](../../go.mod) | The server and the examples | `go test -race ./internal/...` |
+| [`go.mod`](../../go.mod) | The server and the examples | `go test -race ./internal/... ./cmd/sutra` |
 | [`sdk/go.mod`](../../sdk/go.mod) | The Go SDK | `go -C sdk test -race ./...` |
 | [`mcp/go.mod`](../../mcp/go.mod) | The MCP server | `go -C mcp test -race ./...` |
 | [`test/compare/temporal/go.mod`](../../test/compare/temporal/go.mod) | The Temporal comparison | `go -C test/compare/temporal test ./...` |
 
-`make test` covers the first two. The server and the comparison use the SDK from this checkout, so run their tests too when you change `sdk/`. `git ls-files '*go.mod'` lists every module.
+`make test` runs the first two rows. The examples have their own tests: `go test ./examples/...`. The server and the comparison use the SDK from this checkout, so run their tests too when you change `sdk/`. `git ls-files '*go.mod'` lists every module.
 
 ## Where does new code go?
 
@@ -100,7 +100,7 @@ The repository holds four Go modules. `go test ./...` in one of them does not to
 |---|---|
 | A new HTTP endpoint | handler in `internal/api/`, logic in `internal/engine/`, SQL in `internal/store/` |
 | A new MCP tool | `mcp/cmd/sutra-mcp/` |
-| A new SDK feature | `sdk/` (and a fake in `sdk/sutratest/`) |
+| A new SDK feature | `sdk/` |
 | A table or column | a new numbered file in `migrations/` (never edit an old one) |
 | A new background loop | its own package under `internal/` |
 | A new run event | a constant in `sdk/api/diagnostics.go`, and `tx.AddEvent` in the code that makes the change (same transaction) |
