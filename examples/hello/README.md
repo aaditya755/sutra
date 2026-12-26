@@ -2,10 +2,10 @@
 
 The smallest complete Sutra program. One file holds a workflow, its two activities, the worker that runs them and the client that starts an order. The order is charged, waits for an approval, sleeps for two seconds and ships. Nothing real is charged.
 
-You need a checkout of main, Go 1.26 or later and Docker Compose v2. From the repository root, start a local stack on port 7233 and run the example.
+You need a checkout of main, Go 1.26 or later and Docker Compose v2. Port 7233 must be free, so stop any other local Sutra stack first. From the repository root, start a local stack and run the example.
 
 ```sh
-docker compose -f compose.release.yaml up -d --wait
+docker compose -p sutra-hello -f compose.release.yaml up -d --wait
 go run ./examples/hello
 ```
 
@@ -22,11 +22,13 @@ To see each saved step, open the [console](http://localhost:7233/sutra-con/conso
 
 Leave `SUTRA_URL` and `SUTRA_API_KEY` unset for these commands. Set both to use another installation.
 
-When finished, remove the stack and its demo data.
+When finished, stop the stack. Your orders stay in its volume for next time.
 
 ```sh
-docker compose -f compose.release.yaml down -v
+docker compose -p sutra-hello -f compose.release.yaml down
 ```
+
+To delete this example's data as well, add `-v` to that command. The project name `sutra-hello` keeps it apart from the quickstart stack, so the quickstart data is not touched.
 
 ## Next
 

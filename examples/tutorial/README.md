@@ -2,10 +2,10 @@
 
 This is the program you end up with after the [tutorial](../../docs/guides/tutorial.md). An order gets a fraud check, is charged, waits up to a day for an approval and ships. The carrier fails twice on purpose, so you can watch the retries.
 
-You need a checkout of main, Go 1.26 or later and Docker Compose v2. From the repository root, start a local stack on port 7233, then the worker. Keep the worker running.
+You need a checkout of main, Go 1.26 or later and Docker Compose v2. Port 7233 must be free, so stop any other local Sutra stack first. From the repository root, start a local stack, then the worker. Keep the worker running.
 
 ```sh
-docker compose -f compose.release.yaml up -d --wait
+docker compose -p sutra-tutorial -f compose.release.yaml up -d --wait
 go run ./examples/tutorial worker
 ```
 
@@ -47,10 +47,12 @@ done: receipt-order-1, TRK-order-1
 - Stop the worker with Ctrl+C before you approve, approve, and start it again. The order still ships and is not charged twice.
 - Start another order with a new ID. While `order-1` is open, a second start with the same ID is refused.
 
-When finished, stop the worker and remove the stack and its demo data.
+When finished, stop the worker and the stack. Your orders stay in its volume for next time.
 
 ```sh
-docker compose -f compose.release.yaml down -v
+docker compose -p sutra-tutorial -f compose.release.yaml down
 ```
+
+To delete this example's data as well, add `-v` to that command. The project name `sutra-tutorial` keeps it apart from the quickstart stack, so the quickstart data is not touched.
 
 The [tutorial](../../docs/guides/tutorial.md) explains why each part is written this way, including `GetVersion` around the fraud check.
