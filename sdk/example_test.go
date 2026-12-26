@@ -42,8 +42,18 @@ func ExampleSleep() {
 		}).Get(ctx)
 	}
 
-	var w *sutra.Worker // see the ExecuteActivity example
+	send := func(ctx context.Context, customer string) (string, error) {
+		return "reminded " + customer, nil // send the email here
+	}
+
+	c, err := sutra.NewClient(sutra.ClientOptions{URL: "http://localhost:7233", APIKey: "YOUR_API_KEY"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	w := sutra.NewWorker(c, "reminders", sutra.WorkerOptions{})
 	sutra.RegisterWorkflow(w, "RemindCustomer", remind)
+	sutra.RegisterActivity(w, "SendReminder", send)
+	w.Run(sutra.InterruptCh())
 }
 
 // A workflow that waits for a person to decide, and the call that sends the decision.
@@ -54,12 +64,28 @@ func ExampleGetSignalChannel() {
 		return decision, nil
 	}
 
-	var w *sutra.Worker // see the ExecuteActivity example
-	sutra.RegisterWorkflow(w, "ApproveExpense", approve)
-
-	// Your app sends the decision to the workflow ID it started:
-	var c *sutra.Client
-	if err := c.SignalWorkflow(context.Background(), "expense-42", "decision", "approved"); err != nil {
+	c, err := sutra.NewClient(sutra.ClientOptions{URL: "http://localhost:7233", APIKey: "YOUR_API_KEY"})
+	if err != nil {
 		log.Fatal(err)
 	}
+	w := sutra.NewWorker(c, "expenses", sutra.WorkerOptions{})
+	sutra.RegisterWorkflow(w, "ApproveExpense", approve)
+	w.Start()
+	defer w.Stop()
+
+	ctx := context.Background()
+	// This run waits under the workflow ID "expense-42".
+	run, err := c.StartWorkflow(ctx, sutra.StartOptions{ID: "expense-42", Queue: "expenses"}, "ApproveExpense", "42")
+	if err != nil {
+		log.Panic(err)
+	}
+	// The same ID says which run receives the decision. Your app can send it from another process.
+	if err := c.SignalWorkflow(ctx, run.ID, "decision", "approved"); err != nil {
+		log.Panic(err)
+	}
+	var decision string
+	if err := run.Get(ctx, &decision); err != nil {
+		log.Panic(err)
+	}
+	log.Println(run.ID, "was", decision)
 }
